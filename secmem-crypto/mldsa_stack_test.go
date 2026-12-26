@@ -10,8 +10,6 @@ import (
 	"bytes"
 	"crypto/mldsa"
 	"testing"
-
-	"github.com/deadpoets/secmem"
 )
 
 func mldsaProbeSigner(t *testing.T, params mldsa.Parameters) (*MLDSASigner, []byte) {
@@ -87,12 +85,11 @@ func TestMLDSASign_StackDepthWithinBand(t *testing.T) {
 // to wideStackBand, must be zero (or still the paint, where nothing went).
 // That covers the per-signature secrets, which no pattern could name — the
 // masking vector y, from which one signature gives s1 away, c·s1, c·s2, w
-// and the nonce state — and the key's own words. The control signs the same
-// way under the core's Scrub window alone, whose legacy band is 32 KiB; on a
-// build where that band is all there is, the control must find bytes left
-// below it, which is both the reason Sign wipes a wider band and the proof
-// that this scan sees them. On a runtimesecret build the runtime erases the
-// stack and the control is only logged.
+// and the nonce state — and the key's own words. It runs without the Scrub
+// window runHeld adds: Scrub may put the work below empty frames of its own
+// (scrub_hold.go in the core), out of this scan's reach. The control is the
+// standard library's sign with no wipe at all, which must leave something, or
+// the scan is blind.
 func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 	for _, params := range mldsaAllParams {
 		t.Run(params.String(), func(t *testing.T) {
@@ -101,10 +98,7 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 			var control int
 			for i := range 4 {
 				snap, _ := stackProbe(t, func() {
-					_ = secmem.ScrubErr(func() error {
-						bareSign(t, k, []byte{byte(i)})
-						return nil
-					})
+					bareSign(t, k, []byte{byte(i)})
 				})
 				control = max(control, deepResidue(snap))
 			}
@@ -115,10 +109,7 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 				snap, _ := stackProbe(t, func() {
 					// The body of Sign, on this goroutine: Sign itself runs
 					// it on another, whose stack no probe here could read.
-					if err := secmem.ScrubErr(func() error {
-						_, err := k.signHere([]byte{byte(i)}, nil)
-						return err
-					}); err != nil {
+					if _, err := k.signHere([]byte{byte(i)}, nil); err != nil {
 						t.Error(err)
 					}
 				})
@@ -129,12 +120,12 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 			if where != "" {
 				t.Logf("%s: left at (depth below the probe: bytes) %s", params, where)
 			}
-			t.Logf("%s: %d bytes left on the dead stack after Sign; %d under Scrub alone", params, left, control)
+			t.Logf("%s: %d bytes left on the dead stack after Sign; %d with no wipe", params, left, control)
 			if left > 0 {
 				t.Errorf("%s: MLDSASigner.Sign left %d non-zero bytes on the dead stack between %d and %d bytes below its caller", params, left, probeSkip, wideStackBand)
 			}
-			if !secmem.RuntimeSecretActive() && secmem.Probe().FrameScrub && control == 0 {
-				t.Errorf("%s: under Scrub alone the sign left nothing below its 32 KiB band; either the standard library's sign got shallower (and wideStackBand is due a re-measure) or this scan is blind", params)
+			if control == 0 {
+				t.Errorf("%s: with no wipe the sign left nothing: this scan is blind", params)
 			}
 		})
 	}

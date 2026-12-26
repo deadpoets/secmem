@@ -79,10 +79,14 @@ mark the stability commitment.
   the message on it. Encapsulation now runs on a stack the collector does not
   move, as the ML-KEM keys and `MLDSASigner` do; on Windows it takes about 57 µs
   where it took 46. `runtime/secret` builds were never affected.
-- **Documented: the same can happen to every operation that runs in `Scrub` on
-  the caller's goroutine** on a legacy build (Ed25519, X25519, HKDF, HMAC,
-  Argon2, key parsing). It was listed as a theoretical limit; it is now measured,
-  and not fixed yet. See "A collection during an operation" in PROTECTION.md.
+- **`Scrub` and `ScrubErr` keep the collector from moving the stack on a legacy
+  build.** A garbage collection inside the window could move the goroutine to a
+  smaller stack and free the old one with `fn`'s secrets on it, out of reach of
+  the exit wipe. This was listed as a theoretical limit; measured, it left keys
+  behind from every `secmem-crypto` type that relies on `Scrub`: Ed25519, X25519,
+  HKDF, HMAC, Argon2 and key parsing. On amd64 and arm64 the window now holds
+  enough of the stack in use that the collector leaves it alone. A window costs
+  about 1.5 µs more. `runtime/secret` builds were never affected.
 
 ## [1.0.0-rc.4] - 2026-12-25
 

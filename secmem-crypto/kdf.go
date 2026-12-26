@@ -179,9 +179,9 @@ func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, 
 //     GOEXPERIMENT=runtimesecret) an asynchronous preemption can still
 //     interrupt a worker and copy its registers into runtime-owned
 //     buffers this package cannot reach; the in-place stack wipe covers
-//     the copy on the goroutine's own stack, not those. A GC stack shrink
-//     during a segment frees a worker stack unwiped for the same reason
-//     any Scrub window has that limit.
+//     the copy on the goroutine's own stack, not those. With a core older
+//     than 0.8.3, a GC stack shrink during a segment can also free a worker
+//     stack unwiped.
 //   - Scrub reserves stack headroom on entry, which can grow the calling
 //     goroutine's stack; a password held in a stack array of the caller
 //     is copied by that growth like any other frame. Keep the password in

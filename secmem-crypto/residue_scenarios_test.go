@@ -98,11 +98,9 @@ type residueScenario struct {
 	// silent — a control that is no longer preempted finds nothing, which its
 	// class asserts against.
 	needsPreemption bool
-	// heldStack marks the entry points that work on a stack the collector
-	// does not move (runHeld), which TestKeyResidue_UnderCollections checks.
-	// The others run in secmem.Scrub on the caller's goroutine, and on a
-	// legacy build a collection during the operation can free their stack
-	// unwiped: Scrub's documented limit, and measured. PROTECTION.md says so.
+	// heldStack marks the entry points that work on a stack of this module's
+	// own (runHeld), which the collector does not move whatever core release
+	// the module resolves. The others depend on scrubHoldsSince.
 	heldStack bool
 	// material runs in the parent: the secret the victim receives in a
 	// SecureBuffer, public inputs, and every encoding to hunt for.

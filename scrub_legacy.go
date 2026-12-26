@@ -38,6 +38,15 @@ package secmem
 // behind on the old one, which returns to the stack pool unwiped. Scrub cannot
 // reach it, because the runtime owns the abandoned segment and does not name it.
 //
+// # The collector
+//
+// While it scans a goroutine that uses less than a quarter of its stack, the
+// collector moves it to a smaller one and frees the old one unwiped, with
+// whatever fn had on it. On amd64 and arm64 the window prevents that by keeping
+// more than a quarter in use: it runs fn below as many empty frames as that
+// takes, usually 17 or 34 KiB of them (scrub_hold.go). An fn that goes deeper
+// than the band can still grow the stack past what was held for.
+//
 // # Registers
 //
 // On amd64 and arm64 the window also zeroes, on the thread that ran fn and as
@@ -60,8 +69,10 @@ package secmem
 // return point, and only stack memory. It does NOT cover:
 //   - a call tree deeper than 32 KiB (the tail survives);
 //   - a stack relocation triggered inside fn if fn exceeds the reserved band;
-//   - a GC stack-shrink that frees fn's segment before the wipe (asynchronous,
-//     runtime-owned, and unreachable from Go);
+//   - a window opened deep inside another one's fn, which may grow the stack
+//     and leave the outer window's secrets on the old one. One up to about
+//     14 KiB down does not, unless the outer window's caller was itself more
+//     than a quarter of the way down its stack;
 //   - the stack segment abandoned by the entry wipe's own growth, which carries
 //     a copy of whatever the CALLER already had on its stack (see above);
 //   - registers on any architecture other than amd64 and arm64, where there is
@@ -130,25 +141,13 @@ func Scrub(fn func()) {
 	suppressAsyncPreempt(&window)
 	defer window.restore()
 
-	wipeScratchFrameFull() // reserve headroom + pre-clean, before secrets exist
-
 	// Backstop for the one exit scrubCall cannot intercept (Goexit); a no-op
 	// on every other path. Registered after the pin's restore so it runs
 	// before it, on the thread that ran fn.
 	var exit scrubExit
 	defer exit.goexitBackstop()
 
-	p, panicked := scrubCall(fn)
-
-	// fn's frames are dead now — after a panic too, because scrubCall
-	// recovered it and returned. The registers are cleared first, on the
-	// thread that ran fn and before anything else runs there (proven to reach
-	// fn's residue by scrub_vecclear_test.go and scrub_gpclear_test.go — the
-	// rule for any register scrub here); then the band those frames occupied
-	// is burned in place, which the entry reserve guarantees (see "Why the
-	// wipe runs twice").
-	clearRegisters()
-	wipeScratchFrameFull()
+	p, panicked, _ := scrubHeld(fn, nil)
 	exit.done = true
 
 	if panicked {
@@ -166,20 +165,43 @@ func ScrubErr(fn func() error) error {
 	suppressAsyncPreempt(&window)
 	defer window.restore()
 
-	wipeScratchFrameFull()
 	var exit scrubExit
 	defer exit.goexitBackstop()
 
-	p, panicked, err := scrubCallErr(fn)
-
-	clearRegisters()
-	wipeScratchFrameFull()
+	p, panicked, err := scrubHeld(nil, fn)
 	exit.done = true
 
 	if panicked {
 		panic(p)
 	}
 	return err
+}
+
+// scrubHere runs fn, or fnErr if fn is nil, and then cleans what it left: the
+// registers, and the stack band directly below this frame. scrubHeld calls it
+// at a depth where the collector will not move the stack. Must not be inlined,
+// so that fn's frames and the wipe start at the same depth.
+//
+//go:noinline
+func scrubHere(fn func(), fnErr func() error) (p any, panicked bool, err error) {
+	wipeScratchFrameFull() // pre-clean the band fn is about to use
+
+	if fn != nil {
+		p, panicked = scrubCall(fn)
+	} else {
+		p, panicked, err = scrubCallErr(fnErr)
+	}
+
+	// fn's frames are dead now — after a panic too, because scrubCall
+	// recovered it and returned. The registers are cleared first, on the
+	// thread that ran fn and before anything else runs there (proven to reach
+	// fn's residue by scrub_vecclear_test.go and scrub_gpclear_test.go — the
+	// rule for any register scrub here); then the band those frames occupied
+	// is burned in place, which the entry reserve guarantees (see "Why the
+	// wipe runs twice").
+	clearRegisters()
+	wipeScratchFrameFull()
+	return p, panicked, err
 }
 
 // scrubCall runs fn and reports whether it panicked, and with what. The

@@ -86,7 +86,8 @@ go1.27.
 
 On a legacy build, a garbage collection during an operation can move the
 goroutine's stack and leave what was on the old one unwiped. The ML-KEM and
-ML-DSA types and `Encapsulate` prevent it; the others do not yet. See
+ML-DSA types and `Encapsulate` prevent it; the others need core 0.8.3,
+1.0.0-rc.5 or later for that. See
 [PROTECTION.md](../PROTECTION.md#a-collection-during-an-operation).
 
 | Type / function | Protected at rest | Per-operation copies, legacy build | Per-operation copies, runtimesecret build | Verdict, legacy | Verdict, runtimesecret |

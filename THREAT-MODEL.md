@@ -259,18 +259,18 @@ Bounded by design, and tunable in principle:
 - **A call tree deeper than the 32 KiB band** — the tail below it survives.
 - **A stack relocation triggered *inside* `fn`**, if `fn` exceeds the reserved
   headroom; the exit wipe then cleans the new stack, not the abandoned one.
+  A second window opened inside `fn` can do this too. Up to about 14 KiB down
+  it does not, unless the outer window's caller was already more than a quarter
+  of the way down its stack.
 
 Constraints of the Go runtime, not defects in this library:
 
-- **A GC stack-shrink between the entry wipe and the exit wipe**, at any call
-  `fn` makes. If `shrinkstack` frees `fn`'s segment first, the exit wipe runs
-  on the copy. This is measured, not only argued: see
-  [PROTECTION.md](PROTECTION.md#a-collection-during-an-operation). The
-  `runtime/secret` path (`Capabilities.RuntimeSecret`, i.e.
-  `GOEXPERIMENT=runtimesecret`) closes it with the runtime's cooperation.
-  secmem-crypto's ML-KEM and ML-DSA avoid it on a legacy build by keeping more
-  than a quarter of their goroutine's stack in use, which `shrinkstack` leaves
-  alone.
+- **A secret on the stack outside a `Scrub` window** when the collector shrinks
+  that stack. Inside one it does not: on amd64 and arm64 the window keeps more
+  than a quarter of the stack in use, which `shrinkstack` leaves alone, and the
+  `runtime/secret` path has the runtime erase what it moves off. Before 0.8.3
+  and 1.0.0-rc.5 the legacy window did not do this, and keys were left behind:
+  see [PROTECTION.md](PROTECTION.md#a-collection-during-an-operation).
 - **Cooperative preemption is unaffected.** A long window can still be
   descheduled at a call boundary and have its stack scanned, and possibly
   copied. Suppressing the signal removes the arbitrary-instruction register
