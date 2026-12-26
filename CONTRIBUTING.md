@@ -86,7 +86,7 @@ to contributions:
 
 `secmem-crypto` carries copies of other people's code: x/crypto's `argon2`,
 `blake2b`, `bcrypt_pbkdf`, `blowfish` and `scrypt`, the standard library's
-X25519 ladder, and the EFF wordlist. Each exists because the upstream leaves key
+X25519 ladder and ML-DSA key expansion, and the EFF wordlist. Each exists because the upstream leaves key
 material in memory that nothing exported can reach — the reasons are in each
 fork's `doc.go`. A copy means the upstream's later fixes are not ours
 automatically, so this is the standing procedure for noticing.

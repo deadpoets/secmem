@@ -96,3 +96,20 @@ to the toolchain's.
 
 The copy is not a distribution of Go and does not use the Go name or the Go
 Authors' names to endorse this project.
+
+internal/mldsa/
+----------------
+ML-DSA key expansion, a modified copy of parts of the Go standard library's
+crypto/internal/fips140/mldsa (field.go and mldsa.go, go1.27). Copyright 2025
+The Go Authors. All rights reserved.
+
+Licensed under the BSD-3-Clause licence in internal/mldsa/LICENSE, with the
+additional patent grant in internal/mldsa/PATENTS; both files are copied
+unmodified from the Go distribution and govern every file in that directory.
+Each copied source file keeps the original copyright header; the
+modifications, all made for secmem-crypto, are listed in
+internal/mldsa/doc.go, and upstream_identity_test.go checks that the
+functions copied verbatim are still text-identical to the toolchain's.
+
+The copy is not a distribution of Go and does not use the Go name or the Go
+Authors' names to endorse this project.

@@ -71,6 +71,15 @@ linters:
         linters: [errcheck, gosec]
         text: "(x1.SetBytes|G104)"
 
+      # Verbatim crypto/internal/fips140/mldsa (internal/mldsa, pinned
+      # text-identical the same way). The narrowing conversions are FIPS 204's
+      # bit packing and Montgomery reduction, and SHAKE's Write and Read never
+      # return an error; G602 cannot see that the butterflies' loop steps keep
+      # start+7 below 256; upstream names a loop variable len.
+      - path: internal/mldsa/(field|keygen)\.go
+        linters: [errcheck, gosec, predeclared]
+        text: "(Error return value of|G104|G115|G602|variable len has same name)"
+
       # Tests legitimately exercise error paths, panics, and unsafe probes.
       - path: _test\.go
         linters: [gosec, errcheck, unparam]

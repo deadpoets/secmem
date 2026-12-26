@@ -13,6 +13,26 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+### Added
+
+- **`secmem-crypto`: `MLDSASigner`, an ML-DSA (FIPS 204) signer** for
+  ML-DSA-44, -65 and -87 (`GenerateMLDSASigner`, `NewMLDSASigner`), a
+  `crypto.Signer` and `crypto.MessageSigner` that satisfies the package's
+  `Signer`. The 32-byte seed is the stored form, lent by `WithSeed`. The
+  expanded key is built directly in a second locked buffer and the standard
+  library's own hedged `Sign` runs on it there; `Seal` and `Unseal` cover both
+  buffers. It puts no key material on the heap on any build, so it needs no
+  `AllowHeapTransients`: key expansion is a copy of the standard library's
+  (`internal/mldsa`, checked against it before the first key is built),
+  because the original drops a heap copy nothing can wipe, and signing runs on
+  a stack the collector cannot move and wipes the 96 KiB below it.
+  Deterministic signing is not offered. Go 1.27 or later only: the module's
+  `go` directive stays at 1.26, where the type does not exist.
+- **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
+  on a signer from inside its own `WithSeed` closure is reported, like the
+  other keys: `Sign` asks the seed's buffer whether it is sealed, a read
+  acquire on the lock the borrow holds.
+
 ### Changed
 
 - **`golang.org/x/sys` moves to v0.51.0.**
