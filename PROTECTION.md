@@ -63,6 +63,8 @@ it.
 | `MLKEM768Key` — the decapsulation key | **Protected** (but the type is refused on a legacy build without the opt-in, for the next row) | nothing: not the seed halves, the secret polynomial s, σ, or the SHAKE state that absorbed z | `MLKEM768Key/decapsulation-key` |
 | `MLKEM768Key.Decapsulate` — each ciphertext's shared key | **Protected at rest only** (refused on a legacy build without the opt-in) | the 32-byte message decapsulation recovers, which with the public key's hash gives that ciphertext's shared key; the decapsulation key is not exposed | `MLKEM768Key/recovered-message` |
 | `Encapsulate` | **Protected** | nothing: not the message, the shared key, or the encryption randomness returned beside it, which with the public ciphertext recovers the shared key | `Encapsulate/shared-key` |
+| `MLDSASigner` — signing (Go 1.27+) | **Protected** (but the type is refused on a legacy build without the opt-in, for the next row) | nothing, after any number of signatures: not the seed, ρ′, K, or any polynomial of s1, s2 or t0. The per-signature secrets (the masking vector y, c·s1, c·s2) cannot be searched for, being random; they stay on the stack inside the 96 KiB band `Sign` wipes, which `TestMLDSASign_LeavesNoStackResidue` reads back as zero | `MLDSASigner/ML-DSA-44`, `MLDSASigner/ML-DSA-65`, `MLDSASigner/ML-DSA-87` |
+| `MLDSASigner` — construction | **Protected at rest only** (refused on a legacy build without the opt-in) | one full copy of the expanded key — seed, s1, s2, t0, K — that `mldsa.NewPrivateKey` makes inside the standard library and drops where nothing can wipe it. It lies in freed heap memory until the allocator reuses it; the scan finds it after construction on most runs, and finds that signing adds nothing to it. A runtime/secret build erases it at the first collection | the same three scenarios (class *construction-transient*) |
 | `ECDSASigner`, `GenerateECDSASigner`, EC key files | **Protected at rest only** (refused on a legacy build without the opt-in) | the private scalar, in several standard-library objects per signature | `ECDSASigner/P-256` |
 | `RSASigner`, `GenerateRSASigner`, RSA key files | **Protected at rest only** (refused on a legacy build without the opt-in) | d, p, q, dP, dQ, qInv and the FIPS-form key's limbs, per signature | `RSASigner/2048` |
 | `GenerateDicewarePassphrase` | **Protected** by construction | not scanned: the passphrase is random, so the parent cannot know what to search for. It is assembled in the buffer's own memory with no intermediate string, and word selection reads every entry of the list whatever index is drawn | — |
@@ -141,7 +143,8 @@ physical memory — the kernel's answer in both cases, never the victim's. It se
 every encoding it can derive that recovers the key: raw and little-endian
 integers, the RSA FIPS-form limbs and Montgomery constants, the Ed25519 scalars
 in `edwards25519`'s internal layout and the nonce digest, the HMAC pads and
-chaining values, the ML-KEM secret polynomial and SHAKE state, the AES round
+chaining values, the ML-KEM secret polynomial and SHAKE state, the ML-DSA seed, ρ′, K and
+polynomials of s1, s2 and t0, the AES round
 keys and GHASH table, the Poly1305 key and its clamped half, Argon2's H0, and
 each output. Every scan must also find a
 heap canary the victim keeps alive, so a scan that sees nothing fails. Controls
@@ -187,7 +190,9 @@ Its limits, which are the limits of the levels above:
   that way for every scenario except the three that exist to observe a
   preemption, so that what it reports is this module rather than the platform,
   while the platform's cost stays measured by those three.
-- **What it cannot search for.** The ECDSA nonce (random per signature), the
+- **What it cannot search for.** ML-DSA's per-signature secrets (random,
+  since signing is hedged), which an in-process test measures instead by
+  reading the dead stack below `Sign` back as zero; the ECDSA nonce (random per signature), the
   RSA signature's intermediate Montgomery tables, Argon2's memory blocks, the
   Blowfish schedule inside bcrypt_pbkdf, and the key a passphrase export derives
   from a fresh random salt. A value nobody can predict is not searched.
@@ -204,7 +209,11 @@ Its limits, which are the limits of the levels above:
 ## Choosing
 
 - **Signing:** Ed25519 is protected; ECDSA and RSA are not beyond at-rest
-  custody, and that is settled rather than pending — see below. Keys that must
+  custody, and that is settled rather than pending — see below. ML-DSA
+  (`MLDSASigner`, Go 1.27+) signs protected, but building the key leaves one
+  copy the standard library made, so it is refused on a legacy build unless
+  opted in; on a runtime/secret build it is protected from the first
+  collection after construction. For CNSA 2.0 use ML-DSA-87. Keys that must
   be ECDSA or RSA — a WebPKI certificate, UEFI Secure Boot's RSA-2048, a TPM
   policy key — belong in an HSM, a TPM, or a KMS, or in a short-lived process
   that loads the key, signs, and exits.

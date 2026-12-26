@@ -96,8 +96,10 @@ var ErrUnsupportedKey = errors.New("secmemcrypto: unsupported private key type")
 var errMalformed = errors.New("malformed private key")
 
 // Signer is what every signing key type in this package satisfies:
-// [Ed25519Signer], [ECDSASigner] and [RSASigner]. It is the static type
-// [ParsePrivateKey] returns; type-switch on it when the algorithm matters.
+// [Ed25519Signer], [ECDSASigner], [RSASigner] and, in builds made with Go
+// 1.27 or later, [MLDSASigner]. It is the static type [ParsePrivateKey]
+// returns (which never returns an ML-DSA key); type-switch on it when the
+// algorithm matters.
 type Signer interface {
 	crypto.Signer
 	// Destroy wipes and releases the key material. Idempotent.

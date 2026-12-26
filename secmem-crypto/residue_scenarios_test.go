@@ -69,6 +69,15 @@ const (
 	// depends on what reuses that stack and on when the next preemption
 	// overwrites that buffer, so only its presence is asserted.
 	residueControlSpill
+	// residueConstructionTransient: building the key may leave copies
+	// outside locked memory that nothing in this module can reach — the
+	// standard library made them and dropped them, and how long they last
+	// is the allocator's business, so they are reported, not asserted —
+	// but operations add none: every hit after use, after GC and after
+	// Destroy was there, at the same address, after construction. A
+	// runtimesecret build erases the construction copies within
+	// residueSettleRounds GC cycles and must be clean after Destroy.
+	residueConstructionTransient
 )
 
 type residueScenario struct {

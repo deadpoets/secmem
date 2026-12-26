@@ -10,8 +10,10 @@ import (
 // ErrHeapTransients is returned, wrapped, when a constructor refuses to build
 // a key type whose every operation copies secret material through the Go
 // heap on a build where nothing erases those copies: [RSASigner] and
-// [ECDSASigner], which copy the private key, and [MLKEM768Key], whose every
-// decapsulation leaves the message that gives that ciphertext's shared key.
+// [ECDSASigner], which copy the private key, [MLKEM768Key], whose every
+// decapsulation leaves the message that gives that ciphertext's shared key,
+// and [MLDSASigner] (Go 1.27+), whose construction leaves one copy of the
+// expanded key inside the standard library.
 //
 // That is every build except linux/amd64 and linux/arm64 compiled with
 // GOEXPERIMENT=runtimesecret: Windows, macOS, and Linux without the
@@ -22,7 +24,8 @@ import (
 // contains the key whether or not the durable copy lives in a SecureBuffer.
 //
 // Returned by [NewRSASigner], [GenerateRSASigner], [NewECDSASigner],
-// [GenerateECDSASigner], [NewMLKEM768Key] and [GenerateMLKEM768Key], by
+// [GenerateECDSASigner], [NewMLKEM768Key], [GenerateMLKEM768Key],
+// [NewMLDSASigner] and [GenerateMLDSASigner], by
 // [ParsePrivateKey] and
 // [ParsePrivateKeyWithPassphrase] for an RSA or EC key file, and by
 // [HKDFInto] and [HMACInto] given a hash other than SHA-2 or SHA-3, which
@@ -100,8 +103,8 @@ func BufferOptions(opts ...secmem.Option) Option {
 	}
 }
 
-// AllowHeapTransients lets [RSASigner], [ECDSASigner] and [MLKEM768Key] be
-// built, and [HKDFInto] and [HMACInto] run over a hash other than SHA-2 or
+// AllowHeapTransients lets [RSASigner], [ECDSASigner], [MLKEM768Key] and
+// [MLDSASigner] be built, and [HKDFInto] and [HMACInto] run over a hash other than SHA-2 or
 // SHA-3, on a build where their per-operation heap copies are never erased.
 // Without it, the constructors and the parsers refuse such keys there with
 // [ErrHeapTransients].
@@ -114,7 +117,10 @@ func BufferOptions(opts ...secmem.Option) Option {
 // almost every moment, and the buffer does not change that. For
 // [MLKEM768Key] the copy is not the decapsulation key but each
 // decapsulation's shared key, so the question is whether those session keys
-// may sit in unwiped heap memory until the collector reuses it. It has no
+// may sit in unwiped heap memory until the collector reuses it. For
+// [MLDSASigner] the copy is made once, when the key is built, and signing
+// adds nothing to it, so the question is whether one copy of the key may
+// stay in freed heap memory until the allocator reuses it. It has no
 // effect on a GOEXPERIMENT=runtimesecret build, where nothing is refused, nor
 // on Ed25519, X25519 or [Encapsulate], which never make the copies.
 func AllowHeapTransients() Option {
@@ -144,8 +150,8 @@ func foldOptions(opts []Option) options {
 	return o
 }
 
-// heapTransientsAllowed decides whether RSASigner, ECDSASigner and
-// MLKEM768Key may be built on this build without an explicit
+// heapTransientsAllowed decides whether RSASigner, ECDSASigner, MLKEM768Key
+// and MLDSASigner may be built on this build without an explicit
 // AllowHeapTransients. It is true exactly where the runtime erases the heap
 // copies those types make — at the next garbage collection, not when the
 // operation returns: a GOEXPERIMENT=runtimesecret build on linux/amd64 or
@@ -166,7 +172,7 @@ func (o options) checkHeapTransientsHash(op string) error {
 	return fmt.Errorf("%s: %w (use a SHA-2 or SHA-3 hash, which run in place, build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, or pass AllowHeapTransients to accept the residual)", op, ErrHeapTransients)
 }
 
-// checkHeapTransients is the gate every RSA, ECDSA and ML-KEM constructor
+// checkHeapTransients is the gate every RSA, ECDSA, ML-KEM and ML-DSA constructor
 // calls before touching key material; op names the constructor for the
 // error.
 func (o options) checkHeapTransients(op string) error {

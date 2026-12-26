@@ -1,0 +1,226 @@
+//go:build go1.27 && !race
+
+// In-process measurements of the stack ML-DSA uses: how deep the standard
+// library's sign reaches below its caller, and what it leaves there. They
+// read the dead stack below the test's own frame, which is sound only while
+// the goroutine's stack does not move; a collection can shrink it, so the
+// collector is held off for each probe and a probe whose stack moved is
+// retried. Excluded under -race, whose instrumentation changes every frame.
+
+package secmemcrypto
+
+import (
+	"bytes"
+	"crypto/mldsa"
+	"runtime/debug"
+	"testing"
+	"unsafe"
+
+	"github.com/deadpoets/secmem"
+)
+
+const (
+	// mldsaPaintSize is how much stack below the probe is painted before an
+	// operation and read back after it. It must exceed mldsaStackBand, to see
+	// past it, and stay within the compiler's 128 KiB limit for a stack
+	// variable.
+	mldsaPaintSize = 124 << 10
+	mldsaPaintByte = 0xA5
+	// mldsaProbeSkip is the top of the painted range left unread: the
+	// operation's call into it and the snapshot copy run there.
+	mldsaProbeSkip = 4 << 10
+	// mldsaSnapLo is how far above the deep end of the paint the snapshot
+	// starts, clear of the paint frame's own header.
+	mldsaSnapLo = 512
+)
+
+// mldsaSnapDepth is how far below the probe's frame snapshot byte i lies.
+func mldsaSnapDepth(i int) int { return mldsaPaintSize - mldsaSnapLo - i }
+
+var mldsaPaintSink byte
+
+//go:noinline
+func mldsaPaintStack() {
+	var b [mldsaPaintSize]byte
+	for i := range b {
+		b[i] = mldsaPaintByte
+	}
+	mldsaPaintKeep(&b)
+}
+
+//go:noinline
+func mldsaPaintKeep(b *[mldsaPaintSize]byte) { mldsaPaintSink = b[0] }
+
+// mldsaStackProbe paints the stack below its own frame, runs op, and returns
+// a snapshot of the painted range below the first mldsaProbeSkip bytes,
+// ordered from deep to shallow, and how deep op wrote: the distance from
+// the probe's frame to the deepest byte that no longer holds the paint.
+func mldsaStackProbe(t *testing.T, op func()) (snap []byte, depth int) {
+	t.Helper()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	for range 8 {
+		snap, depth, moved := mldsaStackProbeOnce(op)
+		if !moved {
+			return snap, depth
+		}
+	}
+	t.Skip("the goroutine's stack moved under every probe")
+	return nil, 0
+}
+
+//go:noinline
+func mldsaStackProbeOnce(op func()) (snap []byte, depth int, moved bool) {
+	snap = make([]byte, mldsaPaintSize-mldsaProbeSkip)
+	var anchor byte
+	//nolint:gosec // G103: the probe's own frame address, compared and used as the stack origin.
+	top := uintptr(unsafe.Pointer(&anchor))
+	mldsaPaintStack()
+	op()
+	lo := top - uintptr(mldsaPaintSize) + mldsaSnapLo
+	//nolint:gosec,govet // G103, unsafeptr: dead stack below this frame, inside the range the paint just grew the stack over.
+	copy(snap, unsafe.Slice((*byte)(unsafe.Pointer(lo)), len(snap)))
+	//nolint:gosec // G103: as above.
+	if uintptr(unsafe.Pointer(&anchor)) != top {
+		return nil, 0, true
+	}
+	for i, c := range snap {
+		if c != mldsaPaintByte {
+			return snap, int(top - (lo + uintptr(i))), false
+		}
+	}
+	return snap, 0, false
+}
+
+// mldsaDeepResidue counts the bytes of a probe's snapshot, between
+// mldsaProbeSkip and mldsaStackBand below the probe, that hold neither the
+// paint nor zero: what an operation wrote there and nothing wiped. Below
+// the band is not counted — the standard library's sign never reaches it,
+// and an asynchronous preemption landing inside the band's own wipe pushes
+// its register save there, which is not this package's residue.
+func mldsaDeepResidue(snap []byte, depthOf func(i int) int) int {
+	n := 0
+	for i, c := range snap {
+		if d := depthOf(i); d < mldsaProbeSkip || d >= mldsaStackBand {
+			continue
+		}
+		if c != 0 && c != mldsaPaintByte {
+			n++
+		}
+	}
+	return n
+}
+
+func mldsaProbeSigner(t *testing.T, params mldsa.Parameters) (*MLDSASigner, []byte) {
+	t.Helper()
+	mldsaBudget()
+	k, err := GenerateMLDSASigner(params, AllowHeapTransients())
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Skipf("GenerateMLDSASigner: %v", err)
+	}
+	t.Cleanup(func() { _ = k.Destroy() })
+	var seed []byte
+	if err := k.WithSeed(func(s []byte) error {
+		seed = bytes.Clone(s) //nolint:secmem-lint // test egress of a throwaway key, to rebuild it outside the buffer
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return k, seed
+}
+
+// bareSign is the standard library's sign on the key in the buffer, with
+// none of this package's stack hygiene: the thing mldsaStackBand is sized
+// against.
+func bareSign(t *testing.T, k *MLDSASigner, msg []byte) {
+	if err := k.keyBuf.WithBytesErr(func(region []byte) error {
+		sk, err := mldsaRegionKey(region)
+		if err != nil {
+			return err
+		}
+		_, err = sk.Sign(nil, msg, nil)
+		return err
+	}); err != nil {
+		t.Error(err)
+	}
+}
+
+// TestMLDSASign_StackDepthWithinBand measures how far below its caller the
+// standard library's ML-DSA sign and key expansion write, for every
+// parameter set, and fails when either no longer fits in mldsaStackBand
+// with a margin for the frames between the probe and the band's own call
+// and for an asynchronous preemption's register save. A new toolchain that
+// deepens either lands here, not in a residue scan.
+func TestMLDSASign_StackDepthWithinBand(t *testing.T) {
+	const margin = 12 << 10
+	for _, params := range mldsaAllParams {
+		t.Run(params.String(), func(t *testing.T) {
+			k, seed := mldsaProbeSigner(t, params)
+			maxSign := 0
+			for i := range 16 {
+				_, d := mldsaStackProbe(t, func() { bareSign(t, k, []byte{byte(i)}) })
+				maxSign = max(maxSign, d)
+			}
+			_, expand := mldsaStackProbe(t, func() {
+				if _, err := mldsa.NewPrivateKey(params, seed); err != nil {
+					t.Error(err)
+				}
+			})
+			t.Logf("%s: sign reaches %d bytes (%.1f KiB), expansion %d bytes (%.1f KiB); band %d KiB",
+				params, maxSign, float64(maxSign)/1024, expand, float64(expand)/1024, mldsaStackBand>>10)
+			if maxSign == 0 || expand == 0 {
+				t.Fatal("the probe saw no stack use: it is not measuring")
+			}
+			if maxSign+margin > mldsaStackBand || expand+margin > mldsaStackBand {
+				t.Fatalf("ML-DSA now writes %d bytes of stack below its caller; mldsaStackBand (%d) must cover it with a %d-byte margin", max(maxSign, expand), mldsaStackBand, margin)
+			}
+		})
+	}
+}
+
+// TestMLDSASign_LeavesNoStackResidue signs through MLDSASigner.Sign and then
+// reads the dead stack below: every byte the signature's frames used, down
+// to mldsaStackBand, must be zero (or still the paint, where nothing went).
+// That covers the per-signature secrets, which no pattern could name — the
+// masking vector y, from which one signature gives s1 away, c·s1, c·s2, w
+// and the nonce state — and the key's own words. The control signs the same
+// way under the core's Scrub window alone, whose legacy band is 32 KiB; on a
+// build where that band is all there is, the control must find bytes left
+// below it, which is both the reason Sign wipes a wider band and the proof
+// that this scan sees them. On a runtimesecret build the runtime erases the
+// stack and the control is only logged.
+func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
+	for _, params := range mldsaAllParams {
+		t.Run(params.String(), func(t *testing.T) {
+			k, _ := mldsaProbeSigner(t, params)
+
+			var control int
+			for i := range 4 {
+				snap, _ := mldsaStackProbe(t, func() {
+					_ = secmem.ScrubErr(func() error {
+						bareSign(t, k, []byte{byte(i)})
+						return nil
+					})
+				})
+				control = max(control, mldsaDeepResidue(snap, mldsaSnapDepth))
+			}
+
+			var left int
+			for i := range 8 {
+				snap, _ := mldsaStackProbe(t, func() {
+					if _, err := k.Sign(nil, []byte{byte(i)}, nil); err != nil {
+						t.Error(err)
+					}
+				})
+				left = max(left, mldsaDeepResidue(snap, mldsaSnapDepth))
+			}
+			t.Logf("%s: %d bytes left on the dead stack after Sign; %d under Scrub alone", params, left, control)
+			if left > 0 {
+				t.Errorf("%s: MLDSASigner.Sign left %d non-zero bytes on the dead stack between %d and %d bytes below its caller", params, left, mldsaProbeSkip, mldsaStackBand)
+			}
+			if !secmem.RuntimeSecretActive() && secmem.Probe().FrameScrub && control == 0 {
+				t.Errorf("%s: under Scrub alone the sign left nothing below its 32 KiB band; either the standard library's sign got shallower (and mldsaStackBand is due a re-measure) or this scan is blind", params)
+			}
+		})
+	}
+}

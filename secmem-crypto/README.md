@@ -67,6 +67,7 @@ So each function here derives, signs, or decrypts **into or out of** a
 | `X25519Key` | key agreement with the private scalar in a buffer, used in place: the RFC 7748 ladder (the standard library's own, copied into `internal/x25519` and pinned to the toolchain's source) runs over the borrowed scalar inside a Scrub window and writes the shared secret straight into the buffer it returns. Nothing is allocated beyond that buffer | **contained** |
 | `MLKEM768Key` | ML-KEM-768 with the 64-byte seed in a buffer. The expanded decapsulation key — which holds the seed verbatim and the secret polynomial `s` — is wiped by reflection with a tripwire after every expansion; the encapsulation key is computed once at construction; crypto/mlkem's hash states and polynomials stay on the stack in the Scrub window. What remains is the 32-byte message each `Decapsulate` recovers, a heap slice nothing can reach, which gives that ciphertext's shared key. **Refused on a legacy build** with `ErrHeapTransients` unless the caller passes `AllowHeapTransients()` | **contained** (the decapsulation key); **runtimesecret-only** (each decapsulation's shared key) |
 | `Encapsulate` | the sender side: the shared key crypto/mlkem returns shares a heap slice with the encryption randomness, which recovers it from the public ciphertext, and the whole slice is wiped; the message and the digest that absorbs it stay on the stack in the Scrub window | **contained** |
+| `MLDSASigner` (Go 1.27+) | an ML-DSA-44/65/87 (FIPS 204) `crypto.Signer` with the 32-byte seed in a buffer and the whole expanded key — `crypto/mldsa`'s `PrivateKey`, about 88 KiB of flat arrays with no pointers — copied once into a second buffer at construction, where the standard library's own hedged `Sign` runs on it. The heap key `crypto/mldsa` returns is wiped; a reflective check fails construction closed if the struct ever gains a pointer. A signature allocates only itself; its secrets (the masking vector y, c·s1, c·s2) reach 66 KiB down the stack, past the core's 32 KiB legacy band, so `Sign` wipes a 96 KiB band of its own around the call. What remains is one copy of the expanded key that `mldsa.NewPrivateKey` makes inside the standard library at construction and drops where nothing can wipe it. **Refused on a legacy build** with `ErrHeapTransients` unless the caller passes `AllowHeapTransients()`. Absent from builds made with Go 1.26 | **contained** (signing); **runtimesecret-only** (construction) |
 | `GenerateDicewarePassphrase` | assembled in the buffer's own memory, no intermediate string; every draw reads the whole wordlist | **contained** |
 | `WipeEd25519Scalar` | overwrites a `filippo.io/edwards25519` scalar with zero through its exported `Set`; the helper the in-place Ed25519 signer wipes its own scalars with | — |
 
@@ -91,6 +92,7 @@ go1.27.
 | `X25519Key` | 32-byte scalar | none on the heap: the clamped scalar and the ladder's field elements on the stack, in the Scrub band; the shared secret written into its buffer | same | contained | contained |
 | `MLKEM768Key` | 64-byte seed | **wiped:** the expanded key (seed halves and `s`). **on the stack, in the Scrub band:** the SHA3/SHAKE states, σ and the key-generation polynomials. **not wiped:** the 32-byte message each decapsulation recovers, which gives that ciphertext's shared key | the message erased at the first collection after the call | the decapsulation key contained; each decapsulation's shared key exposed; refused unless opted in | the decapsulation key contained; each shared key exposed until the next collection |
 | `Encapsulate` | the shared key it returns | none on the heap: the slice holding the shared key and the encryption randomness is wiped whole; the message and the digest that absorbs it are on the stack, in the Scrub band | same | contained | contained |
+| `MLDSASigner` | 32-byte seed, and the expanded key (~88 KiB) in a second buffer | per signature, none: the signature is the only heap object and its secrets stay on the stack inside the 96 KiB band `Sign` wipes. **Once, at construction, not wiped:** a full copy of the expanded key (seed, s1, s2, t0, K) in a heap object inside `crypto/mldsa`, left in freed memory until the allocator reuses it | per signature, none; the construction copy erased at the first collection | signing contained; one unwiped copy of the key from construction, for as long as the allocator leaves it; refused unless opted in | contained from the first collection after construction |
 | `HKDFInto`, `HMACInto` | the output (the secret is the caller's to hold in a buffer) | SHA-2 / SHA-3: none on the heap — the padded key, the pseudorandom key and the digest states are on the stack in the Scrub band or in a locked buffer. Other hashes: refused unless opted in; then the key XORed into both pads and both digest states, in heap objects | SHA-2 / SHA-3: same. Other hashes: erased once unreachable | contained over SHA-2 and SHA-3 | contained over SHA-2 and SHA-3 |
 | `Argon2Into` | output only | a heap workspace holding everything, wiped by the fork before return; dumpable and pageable during the call | same | contained, with a window during the call; use `Argon2Workspace` to close it | same |
 | `Argon2Workspace`, `BcryptPBKDFInto`, `OpenInto`, `SealFrom`, the parsers | output / working set in locked memory | none unwiped on the heap (the passphrase parser's AES key schedule is wiped by reflection before return; a `BcryptPBKDFInto` salt over 60 bytes spills to a heap buffer that is wiped) | none | contained | contained |
@@ -155,7 +157,15 @@ heap, and that message gives the ciphertext's shared key — the session key,
 not the long-term one. On a legacy build nothing erases it, so the type is
 refused the same way, and the same rule for opting in applies with "session
 keys" in place of "the key". `Encapsulate`, the sender side, leaves nothing
-and is never refused. `HKDFInto` and `HMACInto` are gated per call rather
+and is never refused. **ML-DSA is gated for its construction only.** `MLDSASigner` signs from
+locked memory and its signatures leave nothing, but building it leaves one copy
+of the expanded key — seed included — in a heap object the standard library
+allocates and drops, and on a legacy build nothing erases it. So the type is
+refused the same way. The opt-in rule is different in kind: the residual is
+one copy per key, made when it is built and never added to, so a long-lived
+signer that is built once at startup carries the same exposure as one used
+rarely. On a runtimesecret build that copy is gone at the first collection.
+`HKDFInto` and `HMACInto` are gated per call rather
 than per type: over SHA-2 and SHA-3 they run in place and are never refused,
 and over any other hash they refuse on a legacy build unless given
 `AllowHeapTransients()`.
@@ -302,6 +312,17 @@ use Argon2.
 
 Ed25519ph and Ed25519ctx requests are **refused**, not silently signed as pure
 Ed25519. A signature over the wrong scheme is worse than no signature.
+
+## ML-DSA: pure and hedged only
+
+`MLDSASigner` signs pure ML-DSA, with an optional context string
+(`*mldsa.Options`) or an externally computed μ (`crypto.MLDSAMu`), exactly as
+`crypto/mldsa` does. HashML-DSA is refused because the standard library does
+not implement it. Signing is always hedged: deterministic ML-DSA is not
+offered, because a fault induced during a deterministic signature can give the
+key away. NIST approves all three parameter sets; CNSA 2.0 allows only
+ML-DSA-87. Parsing ML-DSA keys from PKCS#8 files is not implemented — a gap,
+not a decision; the 32-byte seed is the interchange form.
 
 ## What this will not support
 

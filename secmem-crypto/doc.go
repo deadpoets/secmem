@@ -20,7 +20,10 @@
 // Because the copies it cannot reach are never erased on a build without
 // GOEXPERIMENT=runtimesecret, the ECDSA and RSA constructors and the
 // parsers refuse those keys there with [ErrHeapTransients] unless the caller
-// passes [AllowHeapTransients]. Ed25519 is never refused.
+// passes [AllowHeapTransients]. Ed25519 is never refused. [MLDSASigner]
+// (ML-DSA, FIPS 204; built with Go 1.27 or later only) signs in place from a
+// locked copy of the expanded key, but its construction leaves one copy in
+// the standard library, so it is refused there the same way.
 // [AsSSH] adapts any of them to an ssh.Signer without ever offering SHA-1
 // ssh-rsa, and [Ed25519Signer.MarshalOpenSSHPrivateKey] exports into a
 // buffer.
