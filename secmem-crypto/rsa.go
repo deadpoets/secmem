@@ -107,10 +107,9 @@ type RSASigner struct {
 // only the DER bytes in the SecureBuffer — and wipe the intermediate
 // decode, which lived on the plain heap.
 //
-// The smallest key size is not checked here: the standard library rejects
-// keys smaller than 1024 bits at Sign time (see the crypto/rsa package
-// documentation, including the rsa1024min GODEBUG escape hatch for tests).
-// The largest is: a modulus over 16384 bits, a prime over 8192, a public
+// A modulus under 2048 bits is refused with an error wrapping
+// [ErrUnsupportedKey] and [ErrRetiredAlgorithm]; there is no way to opt in.
+// A modulus over 16384 bits, a prime over 8192, a public
 // exponent over 24 bits (or even, or 1), or more than five primes is refused
 // from the encoded lengths, before the standard library validates the key —
 // work that grows with the square of those sizes, on DER that may have come
@@ -192,8 +191,7 @@ func newRSASigner(derBuf *secmem.SecureBuffer, o options) (*RSASigner, error) {
 // matters to your threat model, generate RSA keys in an HSM/KMS and import
 // the DER instead.
 //
-// The standard library rejects bits < 1024, and this function rejects bits
-// over 16384, the largest key [NewRSASigner] accepts.
+// bits must be between 2048 and 16384, the sizes [NewRSASigner] accepts.
 //
 // On a build without GOEXPERIMENT=runtimesecret (Windows, macOS, and Linux
 // without the experiment) this refuses with an error wrapping
@@ -204,6 +202,9 @@ func GenerateRSASigner(bits int, opts ...Option) (*RSASigner, error) {
 	o := resolveOptions(opts)
 	if err := o.checkHeapTransients("secmemcrypto: generate rsa key"); err != nil {
 		return nil, err
+	}
+	if bits < rsaMinModulusBits {
+		return nil, fmt.Errorf("secmemcrypto: generate rsa key: %d bits: %w", bits, errWeakRSA)
 	}
 	if bits > rsaMaxModulusBits {
 		return nil, fmt.Errorf("secmemcrypto: generate rsa key: %d bits is too large (the maximum is %d)", bits, rsaMaxModulusBits)
