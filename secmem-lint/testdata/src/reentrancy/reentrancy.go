@@ -324,3 +324,12 @@ func lockFreeMethodsOK(buf *secmem.SecureBuffer, slot *secmem.ArenaSlot, sec sec
 		_ = sec.Destroy() // want `secmem-lint: Destroy called on the same buffer`
 	})
 }
+
+func mlkem1024InsideOwnBorrow(k *secmemcrypto.MLKEM1024Key, ct []byte) {
+	_ = k.WithSeed(func([]byte) error {
+		_, _ = k.Decapsulate(ct)         // want `secmem-lint: Decapsulate called on the same key`
+		_ = k.Destroy()                  // want `secmem-lint: Destroy called on the same key`
+		_, _ = k.EncapsulationKeyBytes() // ok: captured at construction
+		return nil
+	})
+}

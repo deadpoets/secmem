@@ -75,7 +75,8 @@ ECDSA key used continuously is effectively on the heap for the life of the
 process unless you build with the experiment, and belongs in your residuals
 list if you opt in. `MLKEM768Key` is refused the same way, because each
 decapsulation leaves that ciphertext's shared key on the heap; the
-decapsulation key itself stays contained.
+decapsulation key itself stays contained. `MLKEM1024Key` leaves neither and is
+never refused.
 
 **EXTERNAL**: the plaintext has to leave the process in the clear. A bearer
 token in a request header, a passphrase the user types, a key file written

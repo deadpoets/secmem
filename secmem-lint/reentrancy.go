@@ -111,6 +111,11 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 
 		"EncapsulationKeyBytes": lockFree,
 	},
+	cryptoPkg + ".MLKEM1024Key": {
+		"WithSeed": takesLock, "Destroy": takesLock, "Decapsulate": takesLock,
+
+		"EncapsulationKeyBytes": lockFree,
+	},
 	cryptoPkg + ".MLDSASigner": {
 		// Two buffers: the seed, which WithSeed lends, and the expanded key,
 		// which Sign borrows. Sign also asks the seed's buffer whether it is

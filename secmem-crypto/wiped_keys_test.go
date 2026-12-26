@@ -93,6 +93,13 @@ func TestKeysRefuseAfterWipeAllSecrets(t *testing.T) {
 	}
 	_, kemCT := ek.Encapsulate()
 
+	kem1024, err := GenerateMLKEM1024Key()
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("GenerateMLKEM1024Key: %v", err)
+	}
+	defer func() { _ = kem1024.Destroy() }()
+
 	signer, err := GenerateEd25519Signer()
 	if err != nil {
 		skipIfLockRefused(t, err)
@@ -130,6 +137,14 @@ func TestKeysRefuseAfterWipeAllSecrets(t *testing.T) {
 		}},
 		{"MLKEM768Key.Decapsulate", func() (bool, error) {
 			ss, err := kem.Decapsulate(kemCT)
+			if ss != nil {
+				_ = ss.Destroy()
+			}
+			return ss != nil, err
+		}},
+		{"MLKEM1024Key.Decapsulate", func() (bool, error) {
+			// Any ciphertext of the right length gives a key.
+			ss, err := kem1024.Decapsulate(make([]byte, mlkem.CiphertextSize1024))
 			if ss != nil {
 				_ = ss.Destroy()
 			}

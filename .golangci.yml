@@ -80,6 +80,12 @@ linters:
         linters: [errcheck, gosec, predeclared]
         text: "(Error return value of|G104|G115|G602|variable len has same name)"
 
+      # Verbatim or near-verbatim crypto/internal/fips140/mlkem (internal/mlkem),
+      # pinned the same way, for the same reasons.
+      - path: internal/mlkem/(field|mlkem1024)\.go
+        linters: [errcheck, gosec, predeclared, unconvert]
+        text: "(Error return value of|G104|G115|G602|variable len has same name|unnecessary conversion)"
+
       # Tests legitimately exercise error paths, panics, and unsafe probes.
       - path: _test\.go
         linters: [gosec, errcheck, unparam]

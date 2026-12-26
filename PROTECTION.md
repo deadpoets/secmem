@@ -62,8 +62,9 @@ it.
 | `BcryptPBKDFInto` | **Protected** | nothing: not the password or the output | `BcryptPBKDFInto` |
 | `MLKEM768Key` — the decapsulation key | **Protected** (but the type is refused on a legacy build without the opt-in, for the next row) | nothing: not the seed halves, the secret polynomial s, σ, or the SHAKE state that absorbed z | `MLKEM768Key/decapsulation-key` |
 | `MLKEM768Key.Decapsulate` — each ciphertext's shared key | **Protected at rest only** (refused on a legacy build without the opt-in) | the 32-byte message decapsulation recovers, which with the public key's hash gives that ciphertext's shared key; the decapsulation key is not exposed | `MLKEM768Key/recovered-message` |
-| `Encapsulate` | **Protected** | nothing: not the message, the shared key, or the encryption randomness returned beside it, which with the public ciphertext recovers the shared key | `Encapsulate/shared-key` |
-| `MLDSASigner` (Go 1.27+) | **Protected** | nothing, from construction on: not the seed, ρ′, K, or any polynomial of s1, s2 or t0. The per-signature secrets (the masking vector y, c·s1, c·s2) cannot be searched for, being random; they stay on the stack inside the 96 KiB band `Sign` wipes, which `TestMLDSASign_LeavesNoStackResidue` reads back as zero, on a stack `TestMLDSA_StackStaysPut` shows the collector does not move | `MLDSASigner/ML-DSA-44`, `MLDSASigner/ML-DSA-65`, `MLDSASigner/ML-DSA-87` |
+| `MLKEM1024Key` — the decapsulation key and each shared key | **Protected** | nothing: not the seed halves, s, σ, the recovered message, the encryption randomness, the SHAKE state that absorbed z, or the shared key. The stack that held them reads back as zero (`TestMLKEM1024_LeavesNoStackResidue`), and the collector does not move it (`TestHeldStack_StaysPut`) | `MLKEM1024Key` |
+| `Encapsulate`, `Encapsulate1024` | **Protected** | nothing: not the message, the shared key, or the encryption randomness returned beside it, which with the public ciphertext recovers the shared key | `Encapsulate/shared-key`, `Encapsulate1024/shared-key` |
+| `MLDSASigner` (Go 1.27+) | **Protected** | nothing, from construction on: not the seed, ρ′, K, or any polynomial of s1, s2 or t0. The per-signature secrets (the masking vector y, c·s1, c·s2) cannot be searched for, being random; they stay on the stack inside the 96 KiB band `Sign` wipes, which `TestMLDSASign_LeavesNoStackResidue` reads back as zero, on a stack `TestHeldStack_StaysPut` shows the collector does not move | `MLDSASigner/ML-DSA-44`, `MLDSASigner/ML-DSA-65`, `MLDSASigner/ML-DSA-87` |
 | `ECDSASigner`, `GenerateECDSASigner`, EC key files | **Protected at rest only** (refused on a legacy build without the opt-in) | the private scalar, in several standard-library objects per signature | `ECDSASigner/P-256` |
 | `RSASigner`, `GenerateRSASigner`, RSA key files | **Protected at rest only** (refused on a legacy build without the opt-in) | d, p, q, dP, dQ, qInv and the FIPS-form key's limbs, per signature | `RSASigner/2048` |
 | `GenerateDicewarePassphrase` | **Protected** by construction | not scanned: the passphrase is random, so the parent cannot know what to search for. It is assembled in the buffer's own memory with no intermediate string, and word selection reads every entry of the list whatever index is drawn | — |
@@ -213,7 +214,9 @@ Its limits, which are the limits of the levels above:
   be ECDSA or RSA — a WebPKI certificate, UEFI Secure Boot's RSA-2048, a TPM
   policy key — belong in an HSM, a TPM, or a KMS, or in a short-lived process
   that loads the key, signs, and exits.
-- **Key agreement:** X25519 is protected. For ML-KEM the decapsulation key and
+- **Key agreement:** X25519 and ML-KEM-1024 (`MLKEM1024Key`, the set CNSA 2.0
+  requires) are protected; ML-KEM-1024's decapsulation runs outside Go's FIPS
+  140-3 module. For ML-KEM-768 the decapsulation key and
   the sender side are protected, but each decapsulation's shared key is exposed
   as the table says, so `MLKEM768Key` is refused on a legacy build like RSA and
   ECDSA.

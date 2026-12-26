@@ -160,6 +160,14 @@ func TestHeapTransientsPolicy_LegacyRefusesConstructors(t *testing.T) {
 			_ = k.Destroy()
 		}
 
+		// ML-KEM-1024 leaves no such copy and is not gated.
+		if k, err := GenerateMLKEM1024Key(); err != nil {
+			skipIfLockRefused(t, err)
+			t.Errorf("GenerateMLKEM1024Key under a refusing policy: %v, want success", err)
+		} else {
+			_ = k.Destroy()
+		}
+
 		// The error tells the caller every way out, the opt-in included.
 		_, err = GenerateECDSASigner(elliptic.P256())
 		for _, want := range []string{"GOEXPERIMENT=runtimesecret", "HSM", "AllowHeapTransients"} {

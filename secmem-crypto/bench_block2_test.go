@@ -100,3 +100,24 @@ func BenchmarkMLKEM768Decapsulate(b *testing.B) {
 		shared.Destroy()
 	}
 }
+
+func BenchmarkMLKEM1024Decapsulate(b *testing.B) {
+	k, err := GenerateMLKEM1024Key()
+	if err != nil {
+		skipIfLockRefused(b, err)
+		b.Fatal(err)
+	}
+	defer k.Destroy()
+	ct := make([]byte, mlkem.CiphertextSize1024) // rejected in the same time
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		shared, err := k.Decapsulate(ct)
+		if err != nil {
+			skipIfLockRefused(b, err)
+			b.Fatal(err)
+		}
+		shared.Destroy()
+	}
+}

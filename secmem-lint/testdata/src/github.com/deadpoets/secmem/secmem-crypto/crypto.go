@@ -82,6 +82,16 @@ func (k *MLKEM768Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, erro
 	return nil, nil
 }
 
+type MLKEM1024Key struct{}
+
+func (k *MLKEM1024Key) WithSeed(fn func(seed []byte) error) error { return nil }
+func (k *MLKEM1024Key) Destroy() error                            { return nil }
+func (k *MLKEM1024Key) EncapsulationKeyBytes() ([]byte, error)    { return nil, nil }
+
+func (k *MLKEM1024Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
 // MLDSASigner's Parameters returns crypto/mldsa.Parameters in the library;
 // the stub returns a stand-in, since only the shape is compared and
 // crypto/mldsa is not in every toolchain this fixture builds with.

@@ -113,3 +113,20 @@ functions copied verbatim are still text-identical to the toolchain's.
 
 The copy is not a distribution of Go and does not use the Go name or the Go
 Authors' names to endorse this project.
+
+internal/mlkem/
+----------------
+ML-KEM-1024 key expansion and decapsulation, a modified copy of parts of the Go
+standard library's crypto/internal/fips140/mlkem (field.go and mlkem1024.go,
+go1.27). Copyright 2023, 2024 The Go Authors. All rights reserved.
+
+Licensed under the BSD-3-Clause licence in internal/mlkem/LICENSE, with the
+additional patent grant in internal/mlkem/PATENTS; both files are copied
+unmodified from the Go distribution and govern every file in that directory.
+Each copied source file keeps the original copyright header; the
+modifications, all made for secmem-crypto, are listed in
+internal/mlkem/doc.go, and upstream_identity_test.go checks that the
+functions copied verbatim are still text-identical to the toolchain's.
+
+The copy is not a distribution of Go and does not use the Go name or the Go
+Authors' names to endorse this project.
