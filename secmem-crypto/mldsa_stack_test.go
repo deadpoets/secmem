@@ -174,10 +174,10 @@ func mldsaResidueWhere(s mldsaSnap) string {
 func mldsaProbeSigner(t *testing.T, params mldsa.Parameters) (*MLDSASigner, []byte) {
 	t.Helper()
 	mldsaBudget()
-	k, err := GenerateMLDSASigner(params, AllowHeapTransients())
+	k, err := GenerateMLDSASigner(params)
 	if err != nil {
 		skipIfLockRefused(t, err)
-		t.Skipf("GenerateMLDSASigner: %v", err)
+		t.Fatalf("GenerateMLDSASigner: %v", err)
 	}
 	t.Cleanup(func() { _ = k.Destroy() })
 	var seed []byte
@@ -239,7 +239,7 @@ func TestMLDSASign_StackDepthWithinBand(t *testing.T) {
 	}
 }
 
-// TestMLDSASign_LeavesNoStackResidue signs through MLDSASigner.Sign and then
+// TestMLDSASign_LeavesNoStackResidue signs with the body of MLDSASigner.Sign and then
 // reads the dead stack below: every byte the signature's frames used, down
 // to mldsaStackBand, must be zero (or still the paint, where nothing went).
 // That covers the per-signature secrets, which no pattern could name — the
@@ -270,7 +270,12 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 			var where string
 			for i := range 8 {
 				snap, _ := mldsaStackProbe(t, func() {
-					if _, err := k.Sign(nil, []byte{byte(i)}, nil); err != nil {
+					// The body of Sign, on this goroutine: Sign itself runs
+					// it on another, whose stack no probe here could read.
+					if err := secmem.ScrubErr(func() error {
+						_, err := k.signHere([]byte{byte(i)}, nil)
+						return err
+					}); err != nil {
 						t.Error(err)
 					}
 				})
@@ -289,5 +294,52 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 				t.Errorf("%s: under Scrub alone the sign left nothing below its 32 KiB band; either the standard library's sign got shallower (and mldsaStackBand is due a re-measure) or this scan is blind", params)
 			}
 		})
+	}
+}
+
+// mldsaFrameAddr is an address in its caller's stack, to tell whether the
+// stack moved between two calls from one frame.
+//
+//go:noinline
+func mldsaFrameAddr() uintptr {
+	var b byte
+	//nolint:gosec // G103: an address, compared and never dereferenced.
+	return uintptr(unsafe.Pointer(&b))
+}
+
+// mldsaMoves grows the stack to the signing band, as the entry wipe does,
+// then forces collections from a shallow frame — the state between the
+// standard library's return and the exit wipe, when the secrets are dead
+// stack and the least of it is in use — and reports whether the stack moved.
+func mldsaMoves() bool {
+	wipeMLDSAStackBand()
+	before := mldsaFrameAddr()
+	for range 4 {
+		runtime.GC()
+	}
+	return mldsaFrameAddr() != before
+}
+
+// TestMLDSA_StackStaysPut: the collector does not shrink the stack runMLDSA
+// provides, which would free the signature's secrets unwiped. The control is
+// the same work on a goroutine without the held frame, which must be moved:
+// if it is not, the collections shrink nothing and the test proves nothing.
+func TestMLDSA_StackStaysPut(t *testing.T) {
+	if secmem.RuntimeSecretActive() {
+		t.Skip("the runtime erases the stacks it moves a secret window off")
+	}
+	control := make(chan bool)
+	go func() { control <- mldsaMoves() }()
+	if !<-control {
+		t.Fatal("a stack with nothing held on it did not shrink under a forced collection: this test is not measuring")
+	}
+	for range 8 {
+		var moved bool
+		if err := runMLDSA(func() error { moved = mldsaMoves(); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if moved {
+			t.Fatal("the collector moved the signing stack: mldsaStackHold no longer keeps a quarter of it in use")
+		}
 	}
 }

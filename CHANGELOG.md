@@ -18,20 +18,16 @@ mark the stability commitment.
 - **`secmem-crypto`: `MLDSASigner`, an ML-DSA (FIPS 204) signer** for
   ML-DSA-44, -65 and -87 (`GenerateMLDSASigner`, `NewMLDSASigner`), a
   `crypto.Signer` and `crypto.MessageSigner` that satisfies the package's
-  `Signer`. The 32-byte seed is the stored form, lent by `WithSeed`.
-  `crypto/mldsa`'s expanded key holds no pointers, so it is copied once into
-  a second locked buffer and the standard library's own hedged `Sign` runs on
-  it there; a reflective check fails construction if that ever changes.
-  Signing leaves nothing outside locked memory: the signature is its only
-  heap object, and its secrets reach 66 KiB down the stack, so `Sign` wipes a
-  96 KiB band of its own on top of the core's 32 KiB one, measured by a new
-  in-process stack test and the residue scan. Construction is the exception:
-  `mldsa.NewPrivateKey` leaves one copy of the expanded key inside the
-  standard library that nothing can wipe, so the type is refused on a legacy
-  build with `ErrHeapTransients` unless the caller passes
-  `AllowHeapTransients()`. Deterministic signing is not offered. Built with
-  Go 1.27 or later only: the module's `go` directive stays at 1.26, where the
-  type does not exist. Adding API makes this a minor release.
+  `Signer`. The 32-byte seed is the stored form, lent by `WithSeed`. The
+  expanded key is built directly in a second locked buffer and the standard
+  library's own hedged `Sign` runs on it there; `Seal` and `Unseal` cover both
+  buffers. It puts no key material on the heap on any build, so it needs no
+  `AllowHeapTransients`: key expansion is a copy of the standard library's
+  (`internal/mldsa`, checked against it before the first key is built),
+  because the original drops a heap copy nothing can wipe, and signing runs on
+  a stack the collector cannot move and wipes the 96 KiB below it.
+  Deterministic signing is not offered. Go 1.27 or later only: the module's
+  `go` directive stays at 1.26, where the type does not exist.
 - **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
   on a signer from inside its own `WithSeed` closure is reported, like the
   other keys: `Sign` asks the seed's buffer whether it is sealed, a read

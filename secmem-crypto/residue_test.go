@@ -413,23 +413,6 @@ func runResidueScenario(t *testing.T, exe string, sc residueScenario) {
 	v.do('c')
 	r = scanResidue(t, v.pid, pats)
 	logf("constructed: %s", r)
-	constructed := r
-	// onlyConstruction asserts that a later scan adds nothing to what
-	// construction left: every hit is one that was there then, at the same
-	// address.
-	onlyConstruction := func(phase string, r residueScan) {
-		t.Helper()
-		for hit := range r.at {
-			if !constructed.at[hit] {
-				t.Errorf("%s: %s left %s, which was not there after construction: this key's operations are not contained", sc.name, phase, hit)
-			}
-		}
-	}
-	// A construction-transient key's copy is not asserted present: it lies
-	// in a freed large-object span, and whether the scan still finds it
-	// depends on whether the allocator has already reused or released those
-	// pages (measured on windows/amd64: ML-DSA-87 found none on one run in
-	// three, ML-DSA-44 and -65 found the whole copy).
 	if class == residueContained {
 		none("construction", r)
 	}
@@ -442,8 +425,6 @@ func runResidueScenario(t *testing.T, exe string, sc residueScenario) {
 		none("use", r)
 	case residueTransient:
 		some("use", "this entry point is classified transient: every operation copies the key through the heap", r)
-	case residueConstructionTransient:
-		onlyConstruction("use", r)
 	case residueControlScrub, residueControlPlain, residueControlSpill:
 		some("use", "the control puts a copy of the secret outside locked memory on every operation", r)
 	}
@@ -462,11 +443,6 @@ func runResidueScenario(t *testing.T, exe string, sc residueScenario) {
 		none("after GC", r)
 	case class == residueControlPlain:
 		some("after GC", "a heap copy made outside Scrub is never erased by the runtime, on any build", r)
-	case class == residueConstructionTransient && !rs:
-		// The construction copy lies in freed heap memory until the
-		// allocator reuses it, which no number of collections forces; only
-		// that nothing was added is asserted.
-		onlyConstruction("GC", r)
 	case class == residueControlSpill:
 		// Not asserted: a spill made outside any Scrub window is not the
 		// runtime's to erase, and whether it outlives GC depends on what
@@ -485,11 +461,8 @@ func runResidueScenario(t *testing.T, exe string, sc residueScenario) {
 	if r.locked > 0 {
 		t.Errorf("%s: after Destroy the secret is still in locked memory: %s", sc.name, r)
 	}
-	switch {
-	case class == residueContained, class == residueConstructionTransient && rs:
+	if class == residueContained {
 		none("after Destroy", r)
-	case class == residueConstructionTransient:
-		onlyConstruction("Destroy", r)
 	}
 }
 
@@ -551,9 +524,6 @@ type residueScan struct {
 	// only when an assertion fails on them, so a failure names pages
 	// instead of a count.
 	where []string
-	// at is every hit outside locked memory, as its label and address, so
-	// that two scans of one victim can be compared hit for hit.
-	at map[string]bool
 }
 
 const residueWhereMax = 16
@@ -606,13 +576,8 @@ func residueCount(img []byte, windows []residueWindow, canary []byte, lockedAt f
 				res.locked++
 			} else {
 				res.byLabel[w.label]++
-				desc := describe(off + i)
-				if res.at == nil {
-					res.at = map[string]bool{}
-				}
-				res.at[w.label+" at "+strings.Fields(desc)[0]] = true
 				if len(res.where) < residueWhereMax {
-					res.where = append(res.where, w.label+" at "+desc)
+					res.where = append(res.where, w.label+" at "+describe(off+i))
 				}
 			}
 			off += i + 1

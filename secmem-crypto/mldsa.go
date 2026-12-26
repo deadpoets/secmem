@@ -7,6 +7,7 @@
 package secmemcrypto
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/mldsa"
 	"crypto/rand"
@@ -19,6 +20,8 @@ import (
 	"unsafe"
 
 	"github.com/deadpoets/secmem"
+
+	keygen "github.com/deadpoets/secmem/secmem-crypto/internal/mldsa"
 )
 
 // MLDSASigner is a [crypto.Signer] for ML-DSA (FIPS 204, the NIST
@@ -37,71 +40,69 @@ import (
 //
 // crypto/mldsa keeps the expanded key in a [mldsa.PrivateKey]: the seed,
 // the secret vectors s1 and s2, t0, the signing seed K, the matrix A and
-// the public key, about 88 KiB whatever the parameter set. Unlike every
-// other key type crypto/ wraps, that struct holds no pointers — it is flat
-// arrays of integers. So this type expands the seed once, at construction,
-// copies the value into a locked buffer, wipes the heap original, and from
-// then on calls the standard library's own Sign on the copy in the buffer.
-// No per-signature expansion happens and Sign reads the key where it lies.
-// The "no pointers" property is checked by reflection before any key is
-// built (construction fails closed otherwise) and pinned by a test, so a
-// toolchain that gives the struct a pointer field fails construction rather
-// than placing a Go pointer in memory the collector does not scan.
+// the public key, about 88 KiB whatever the parameter set. That struct holds
+// no pointers, so it can live in a locked buffer. This type expands the seed
+// into one once, at construction, and from then on calls the standard
+// library's own Sign on the key where it lies.
 //
-// What Sign leaves behind, measured on go1.27.5: the signature (public) and
-// a 16-byte empty options value are its only heap allocations; the
-// per-signature secrets — the nonce derivation's SHAKE state, y, c·s1,
-// c·s2, c·t0, and the copies of s1, s2 and t0 its arithmetic passes by
-// value — stay on the goroutine stack, up to about 66 KiB of it. That is
-// wider than the 32 KiB band [secmem.Scrub] wipes on a build without
-// GOEXPERIMENT=runtimesecret, so Sign wipes a wider band of its own (see
-// mldsaStackBand) before and after the standard library runs. Measured:
-// after Sign the dead stack it used reads back as zero, and the residue
-// scan finds that signatures add no encoding of the key outside locked
-// memory, on either kind of build.
+// [mldsa.NewPrivateKey] cannot be used for the expansion: it builds the key
+// in a heap object of its own that nothing outside the standard library can
+// wipe. internal/mldsa carries the standard library's key expansion, changed
+// only to write into the buffer; see its doc.go. Before the first key is
+// built, the process expands a fixed public seed both ways and compares
+// every byte, and construction fails if they differ, so a toolchain that
+// lays the key out differently is refused rather than signed with. Because
+// the expansion runs outside the standard library's FIPS 140-3 module, a key
+// built here is, to that module, an imported one.
+//
+// # What it leaves behind
+//
+// Nothing that gives the key away is put on the heap, by construction or by
+// Sign, so unlike [RSASigner], [ECDSASigner] and [MLKEM768Key] this type is
+// not refused on a legacy build and [AllowHeapTransients] has no effect on
+// it. The per-signature secrets — the masking vector y, from which a single
+// signature gives s1 away, c·s1, c·s2, c·t0 and the nonce state — are on the
+// stack, up to about 66 KiB of it. That is wider than the 32 KiB band
+// [secmem.Scrub] wipes on a build without GOEXPERIMENT=runtimesecret, so a
+// wider one is wiped before and after the standard library runs.
+//
+// A stack wipe is only good for the stack it runs on, and the collector may
+// move a goroutine to a smaller stack at almost any call, freeing the old one
+// as it is. It does so only while less than a quarter of the stack is in use.
+// On a legacy build construction and Sign therefore run on a goroutine of
+// their own, whose stack is always more than a quarter full while it holds a
+// secret; see runMLDSA. On a runtimesecret build the runtime erases a stack
+// it moves off, and no goroutine is started.
+//
+// What remains is the platform's: where [secmem.Capabilities] reports
+// AsyncPreemptSuppressed false (Windows, for one), an asynchronous preemption
+// inside the window can save registers to memory nothing here reaches.
 //
 // Signing is hedged ([mldsa.PrivateKey.Sign]): the randomness comes from
 // the standard library's internal generator, not from the io.Reader
 // argument. Deterministic ML-DSA is deliberately not offered — without
 // fresh randomness, a fault induced during signing can reveal the key.
 //
-// # Refused on a legacy build — construction only
-//
-// Construction is the one moment the key transits the unprotected heap.
-// crypto/mldsa has no in-place constructor: [mldsa.NewPrivateKey] expands
-// the seed into a heap object inside crypto/internal/fips140/mldsa and then
-// copies it into the heap object it returns. The second copy is this
-// type's to wipe and is wiped. The first is unreachable from any package
-// but the standard library's, and on a build without GOEXPERIMENT=runtimesecret
-// it stays in freed heap memory, seed and secrets included, until the
-// allocator reuses those pages. On a runtimesecret build the runtime erases
-// it at the next garbage collection.
-//
-// Because of that copy, [GenerateMLDSASigner] and [NewMLDSASigner] refuse
-// with [ErrHeapTransients] on every build without GOEXPERIMENT=runtimesecret
-// on linux/amd64 or linux/arm64, like [RSASigner], [ECDSASigner] and
-// [MLKEM768Key], unless the caller passes [AllowHeapTransients]. The
-// refusal comes before the seed is read. Unlike those types, the residual
-// is one copy per key, made when the key is built, not one per operation:
-// signing adds nothing to it.
-//
-// # Memory
+// # Memory, sealing and concurrency
 //
 // The expanded key needs about 88 KiB of locked memory per signer in
 // addition to the seed's buffer; see [secmem.EnsureMemlockLimit] for a
 // process that holds many.
 //
+// The key is in two buffers, and the expanded one contains the seed, so
+// sealing the seed's buffer through a retained reference protects nothing at
+// rest: use [MLDSASigner.Seal], which seals both. Sign refuses if either
+// buffer is sealed or destroyed, but only [MLDSASigner.Destroy] releases
+// the expanded key.
+//
 // Concurrent Sign calls are safe: the standard library only reads the key,
-// and each call borrows the buffer under its read lock. Sealing the seed
-// buffer (through a retained reference) makes Sign return an error wrapping
-// [secmem.ErrSealed] until Unseal, as for [Ed25519Signer]; the expanded
-// key's buffer is the signer's own and is released by
-// [MLDSASigner.Destroy].
+// and each call borrows the buffer under its read lock.
 type MLDSASigner struct {
 	seedBuf *secmem.SecureBuffer
 	keyBuf  *secmem.SecureBuffer // holds one mldsa.PrivateKey value
 	params  mldsa.Parameters
 	pub     *mldsa.PublicKey // public, captured at construction
+	sealMu  sync.Mutex       // makes Seal and Unseal of the two buffers one step
 }
 
 var _ Signer = (*MLDSASigner)(nil)
@@ -113,7 +114,7 @@ const mldsaKeySize = int(unsafe.Sizeof(mldsa.PrivateKey{}))
 // before and after the standard library runs. go1.27.5's ML-DSA sign
 // reaches about 66 KiB below its caller (signInternal's own frame is 62.6
 // KiB: every polynomial vector it works on is a stack array) and key
-// expansion about 30 KiB; TestMLDSASign_StackDepthWithinBand measures the
+// expansion less; TestMLDSASign_StackDepthWithinBand measures the
 // depth on every run and fails when it no longer fits. The band is a
 // single local array, so it must stay within the compiler's 128 KiB limit
 // for stack-allocated variables; above that it would move to the heap and
@@ -121,8 +122,8 @@ const mldsaKeySize = int(unsafe.Sizeof(mldsa.PrivateKey{}))
 //
 // The entry wipe also grows the goroutine's stack to the band's depth
 // before any secret is on it, so that the standard library's deep frames
-// do not trigger a stack copy mid-signature, which would leave a copy of
-// the live frames on the abandoned segment.
+// do not trigger a stack copy mid-signature. runMLDSA keeps the collector
+// from shrinking it again.
 const mldsaStackBand = 96 << 10
 
 // wipeMLDSAStackBand zeroes mldsaStackBand bytes of stack directly below
@@ -146,14 +147,112 @@ func wipeMLDSAStackBand() {
 //go:noinline
 func mldsaBandKeep(*[mldsaStackBand]byte) {}
 
-// mldsaLayoutErr reports, once per process, whether mldsa.PrivateKey is
-// still a value that may be placed in memory the garbage collector does not
-// scan and wiped with plain stores: no pointer, slice, string, map,
-// interface, channel or function anywhere inside it. A package var so a
-// test can simulate a toolchain where it is not.
+// mldsaStackHold is the frame runMLDSA keeps live above the work on its
+// goroutine. A goroutine's stack is a power of two and grows only as far as
+// it must: the hold and the band together need more than 128 KiB and, with
+// everything else on that stack, less than 256, so the stack is 256 KiB
+// once the entry wipe has run. shrinkstack leaves a stack alone while a
+// quarter of it, 64 KiB, is in use, and the hold alone is more than that.
+// TestMLDSA_StackStaysPut forces collections inside the window to check it.
+const mldsaStackHold = 72 << 10
+
+// runMLDSA runs fn, which handles key material through frames up to
+// mldsaStackBand deep, inside a Scrub window on a stack the collector will
+// not move while fn or its wipes run.
+//
+// On a runtimesecret build the runtime erases a stack it moves a secret
+// window off, so fn runs on the caller's goroutine. On any other it runs on
+// a new one: how much of the caller's stack is in use, and how large that
+// stack is, are not this package's to know, and holding a quarter of an
+// arbitrary stack is not possible.
+//
+// A panic in fn (only a caller's SignerOpts can raise one) is re-raised on
+// the caller's goroutine. A runtime.Goexit there ends the new goroutine and
+// is reported as an error.
+func runMLDSA(fn func() error) error {
+	if secmem.RuntimeSecretActive() {
+		return secmem.ScrubErr(fn)
+	}
+	err := errMLDSAGoexit
+	var panicked any
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { panicked = recover() }()
+		err = holdMLDSAStack(fn)
+	}()
+	<-done
+	if panicked != nil {
+		panic(panicked)
+	}
+	return err
+}
+
+var errMLDSAGoexit = errors.New("secmemcrypto: ML-DSA: runtime.Goexit called during the operation")
+
+// holdMLDSAStack runs fn under a frame of mldsaStackHold bytes. The array
+// holds nothing; its place on the stack is the point.
+//
+//go:noinline
+func holdMLDSAStack(fn func() error) error {
+	var hold [mldsaStackHold]byte
+	mldsaHoldKeep(&hold)
+	err := secmem.ScrubErr(fn)
+	mldsaHoldKeep(&hold)
+	return err
+}
+
+//go:noinline
+func mldsaHoldKeep(*[mldsaStackHold]byte) {}
+
+// mldsaLayoutErr reports, once per process, whether the standard library's
+// mldsa.PrivateKey is still the value this package builds. First, that it
+// may be placed in memory the garbage collector does not scan: no pointer,
+// slice, string, map, interface, channel or function anywhere inside it.
+// Then, that internal/mldsa's expansion of a fixed, public seed is byte for
+// byte the standard library's, for every parameter set: the copy is written
+// by one and read by the other, and equal bytes is the whole contract
+// between them. A package var so a test can simulate a toolchain where it
+// does not hold.
 var mldsaLayoutErr = sync.OnceValue(func() error {
-	return mldsaPointerFree(reflect.TypeFor[mldsa.PrivateKey](), "mldsa.PrivateKey")
+	if err := mldsaPointerFree(reflect.TypeFor[mldsa.PrivateKey](), "mldsa.PrivateKey"); err != nil {
+		return err
+	}
+	if got := int(unsafe.Sizeof(keygen.PrivateKey{})); got != mldsaKeySize {
+		return fmt.Errorf("secmemcrypto: ML-DSA: the standard library's key is %d bytes and this package's is %d on %s", mldsaKeySize, got, runtime.Version())
+	}
+	var seed [mldsa.PrivateKeySize]byte
+	for i := range seed {
+		seed[i] = byte(i)
+	}
+	ours := new(keygen.PrivateKey)
+	for _, params := range []mldsa.Parameters{mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87()} {
+		theirs, err := mldsa.NewPrivateKey(params, seed[:])
+		if err != nil {
+			return fmt.Errorf("secmemcrypto: ML-DSA: key expansion self-check: %w", err)
+		}
+		//nolint:gosec // G103: audited — a pointer-free value's own memory, exactly its size (checked above).
+		if b := unsafe.Slice((*byte)(unsafe.Pointer(ours)), mldsaKeySize); !keygen.ExpandInto(ours, &seed, mldsaSet(params)) || !bytes.Equal(b, mldsaKeyBytes(theirs)) {
+			return fmt.Errorf("secmemcrypto: ML-DSA: this package expands %s keys differently from %s's standard library; refusing to build one", params, runtime.Version())
+		}
+	}
+	return nil
 })
+
+// mldsaSet is internal/mldsa's number for params, 0 if it is not one of the
+// three sets.
+func mldsaSet(params mldsa.Parameters) int {
+	switch params {
+	case mldsa.MLDSA44():
+		return keygen.MLDSA44
+	case mldsa.MLDSA65():
+		return keygen.MLDSA65
+	case mldsa.MLDSA87():
+		return keygen.MLDSA87
+	default:
+		return 0
+	}
+}
 
 // mldsaPointerFree returns an error naming the first field of t, at path,
 // that is or contains a reference type.
@@ -196,15 +295,10 @@ func mldsaRegionKey(region []byte) (*mldsa.PrivateKey, error) {
 	return (*mldsa.PrivateKey)(p), nil
 }
 
-// mldsaKeyBytes is the memory of a heap mldsa.PrivateKey, for the copy into
-// the buffer and the wipe that follows it.
+// mldsaKeyBytes is the memory of a heap mldsa.PrivateKey, for the self-check.
 func mldsaKeyBytes(sk *mldsa.PrivateKey) []byte {
 	//nolint:gosec // G103: audited — the key's own memory, exactly its size; it holds no pointers (mldsaLayoutErr).
 	return unsafe.Slice((*byte)(unsafe.Pointer(sk)), mldsaKeySize)
-}
-
-func mldsaParamsValid(params mldsa.Parameters) bool {
-	return params == mldsa.MLDSA44() || params == mldsa.MLDSA65() || params == mldsa.MLDSA87()
 }
 
 var errMLDSAParams = errors.New("secmemcrypto: ML-DSA: parameters must be mldsa.MLDSA44(), MLDSA65() or MLDSA87()")
@@ -212,23 +306,14 @@ var errMLDSAParams = errors.New("secmemcrypto: ML-DSA: parameters must be mldsa.
 // GenerateMLDSASigner generates a fresh 32-byte ML-DSA seed directly into a
 // new SecureBuffer using crypto/rand, and expands it for params. With the
 // default [crypto/rand.Reader] the seed is never materialized on the Go heap
-// by the generation itself; see [GenerateEd25519Signer] for the caveat
-// about a replaced Reader, and the type comment for the expansion that
-// follows.
+// at all; see [GenerateEd25519Signer] for the caveat about a replaced Reader.
 //
 // To persist the generated key, use [MLDSASigner.WithSeed]; the seed is
 // ML-DSA's standard private key encoding, the one [mldsa.NewPrivateKey]
 // takes. opts may carry [BufferOptions] for both of the key's buffers.
-//
-// On a build without GOEXPERIMENT=runtimesecret it returns an error wrapping
-// [ErrHeapTransients] unless opts include [AllowHeapTransients]; see the
-// type comment.
 func GenerateMLDSASigner(params mldsa.Parameters, opts ...Option) (*MLDSASigner, error) {
 	o := resolveOptions(opts)
-	if err := o.checkHeapTransients("secmemcrypto: generate ML-DSA key"); err != nil {
-		return nil, err
-	}
-	if !mldsaParamsValid(params) {
+	if mldsaSet(params) == 0 {
 		return nil, errMLDSAParams
 	}
 	seedBuf, err := o.buf.newEmptyBuffer(mldsa.PrivateKeySize)
@@ -257,16 +342,9 @@ func GenerateMLDSASigner(params mldsa.Parameters, opts ...Option) (*MLDSASigner,
 // signer allocates (see the type comment). On success, the MLDSASigner owns
 // seedBuf — call [MLDSASigner.Destroy] to release it. On failure, ownership
 // is not transferred.
-//
-// On a build without GOEXPERIMENT=runtimesecret it returns an error wrapping
-// [ErrHeapTransients] unless opts include [AllowHeapTransients]; see the
-// type comment.
 func NewMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, opts ...Option) (*MLDSASigner, error) {
 	o := resolveOptions(opts)
-	if err := o.checkHeapTransients("secmemcrypto: new ML-DSA key"); err != nil {
-		return nil, err
-	}
-	if !mldsaParamsValid(params) {
+	if mldsaSet(params) == 0 {
 		return nil, errMLDSAParams
 	}
 	return newMLDSASigner(params, seedBuf, o.buf)
@@ -290,7 +368,7 @@ func newMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, b buf
 		return nil, fmt.Errorf("secmemcrypto: allocate ML-DSA key buffer: %w", err)
 	}
 	var pubBytes []byte
-	err = secmem.ScrubErr(func() error {
+	err = runMLDSA(func() error {
 		return seedBuf.WithBytesErr(func(seed []byte) error {
 			return keyBuf.WithBytesErr(func(region []byte) error {
 				var e error
@@ -312,33 +390,21 @@ func newMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, b buf
 }
 
 // expandMLDSAInto expands seed into region and returns the public key's
-// encoding. The heap key crypto/mldsa returns is wiped before return; the
-// one it copied that from is out of reach (see the type comment).
+// encoding.
 //
 //go:noinline
 func expandMLDSAInto(region []byte, params mldsa.Parameters, seed []byte) (pub []byte, err error) {
-	dst, err := mldsaRegionKey(region)
-	if err != nil {
+	if _, err := mldsaRegionKey(region); err != nil {
 		return nil, err
 	}
+	//nolint:gosec // G103: audited — the same view mldsaRegionKey just checked, as the type of identical layout this package writes (mldsaLayoutErr).
+	dst := (*keygen.PrivateKey)(unsafe.Pointer(unsafe.SliceData(region)))
 	wipeMLDSAStackBand()
 	defer wipeMLDSAStackBand()
-	sk, err := mldsa.NewPrivateKey(params, seed)
-	if err != nil {
-		return nil, err
+	if !keygen.ExpandInto(dst, (*[mldsa.PrivateKeySize]byte)(seed), mldsaSet(params)) {
+		return nil, errMLDSAParams
 	}
-	copy(region, mldsaKeyBytes(sk))
-	wipeMLDSAHeapKey(sk)
-	return dst.PublicKey().Bytes(), nil
-}
-
-// wipeMLDSAHeapKey zeroes a heap mldsa.PrivateKey, all of it: the value
-// holds no pointers (mldsaLayoutErr), so a plain wipe of its memory is
-// sound. A package var so a test can wrap it to prove construction wipes
-// the live heap copy; production always runs the value defined here.
-var wipeMLDSAHeapKey = func(sk *mldsa.PrivateKey) {
-	secmem.SecureWipe(mldsaKeyBytes(sk))
-	runtime.KeepAlive(sk)
+	return dst.PublicBytes(), nil
 }
 
 // Public implements crypto.Signer. It returns a fresh *[mldsa.PublicKey] on
@@ -376,21 +442,33 @@ func (s *MLDSASigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) 
 	if s == nil || s.keyBuf == nil {
 		return nil, fmt.Errorf("secmemcrypto: sign: %w", secmem.ErrDestroyed)
 	}
+	if s.seedBuf.IsDestroyed() {
+		return nil, fmt.Errorf("secmemcrypto: sign: %w", secmem.ErrDestroyed)
+	}
 	if s.seedBuf.IsSealed() {
 		return nil, fmt.Errorf("secmemcrypto: sign: %w", secmem.ErrSealed)
 	}
 	var sig []byte
-	err := secmem.ScrubErr(func() error {
-		return s.keyBuf.WithBytesErr(func(region []byte) error {
-			var e error
-			sig, e = signMLDSAInPlace(region, message, opts)
-			return e
-		})
+	err := runMLDSA(func() error {
+		var e error
+		sig, e = s.signHere(message, opts)
+		return e
 	})
 	if err != nil {
 		return nil, fmt.Errorf("secmemcrypto: sign: %w", err)
 	}
 	return sig, nil
+}
+
+// signHere signs on the current goroutine's stack; runMLDSA supplies one it
+// is safe on.
+func (s *MLDSASigner) signHere(message []byte, opts crypto.SignerOpts) (sig []byte, err error) {
+	err = s.keyBuf.WithBytesErr(func(region []byte) error {
+		var e error
+		sig, e = signMLDSAInPlace(region, message, opts)
+		return e
+	})
+	return sig, err
 }
 
 // signMLDSAInPlace runs the standard library's hedged Sign on the key in
@@ -433,6 +511,45 @@ func (s *MLDSASigner) Equal(x crypto.PublicKey) bool {
 		return false
 	}
 	return s.pub.Equal(x)
+}
+
+// Seal seals both of the key's buffers, as [secmem.SecureBuffer.Seal] does
+// one: until [MLDSASigner.Unseal], Sign and WithSeed return an error wrapping
+// [secmem.ErrSealed]; Public, Equal and Parameters keep working. It waits for
+// a Sign in progress. If either buffer cannot be sealed Seal returns an error
+// and unseals the other, so the signer is left usable rather than half
+// sealed; if that fails too the error says so and Sign refuses. Idempotent.
+func (s *MLDSASigner) Seal() error {
+	if s == nil || s.keyBuf == nil {
+		return fmt.Errorf("secmemcrypto: seal: %w", secmem.ErrDestroyed)
+	}
+	s.sealMu.Lock()
+	defer s.sealMu.Unlock()
+	if err := s.keyBuf.Seal(); err != nil {
+		return fmt.Errorf("secmemcrypto: seal: %w", err)
+	}
+	if err := s.seedBuf.Seal(); err != nil {
+		return fmt.Errorf("secmemcrypto: seal: %w", errors.Join(err, s.keyBuf.Unseal()))
+	}
+	return nil
+}
+
+// Unseal reverses [MLDSASigner.Seal]. If either buffer cannot be unsealed —
+// one whose contents changed while sealed fails with [secmem.ErrIntegrity] —
+// it returns an error and leaves the signer sealed. Idempotent.
+func (s *MLDSASigner) Unseal() error {
+	if s == nil || s.keyBuf == nil {
+		return fmt.Errorf("secmemcrypto: unseal: %w", secmem.ErrDestroyed)
+	}
+	s.sealMu.Lock()
+	defer s.sealMu.Unlock()
+	if err := s.seedBuf.Unseal(); err != nil {
+		return fmt.Errorf("secmemcrypto: unseal: %w", err)
+	}
+	if err := s.keyBuf.Unseal(); err != nil {
+		return fmt.Errorf("secmemcrypto: unseal: %w", errors.Join(err, s.seedBuf.Seal()))
+	}
+	return nil
 }
 
 // Destroy wipes and releases the expanded key's buffer and the seed's.

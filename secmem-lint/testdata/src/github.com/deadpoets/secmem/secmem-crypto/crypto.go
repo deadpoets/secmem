@@ -88,6 +88,8 @@ func (k *MLKEM768Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, erro
 type MLDSASigner struct{}
 
 func (s *MLDSASigner) WithSeed(fn func(seed []byte) error) error { return nil }
+func (s *MLDSASigner) Seal() error                               { return nil }
+func (s *MLDSASigner) Unseal() error                             { return nil }
 func (s *MLDSASigner) Destroy() error                            { return nil }
 func (s *MLDSASigner) Public() crypto.PublicKey                  { return nil }
 func (s *MLDSASigner) Equal(x crypto.PublicKey) bool             { return false }

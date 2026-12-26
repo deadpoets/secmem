@@ -283,6 +283,7 @@ func mldsaInsideOwnBorrow(s *secmemcrypto.MLDSASigner, msg []byte) {
 		_, _ = s.SignMessage(nil, msg, nil) // want `secmem-lint: SignMessage called on the same key`
 		_ = s.Public()                      // ok
 		_ = s.Parameters()                  // ok
+		_ = s.Seal()                        // want `secmem-lint: Seal called on the same key`
 		return nil
 	})
 }

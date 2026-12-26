@@ -26,13 +26,22 @@ func init() {
 			// go1.27 the per-signature secrets stay on the stack inside the
 			// band Sign wipes, which TestMLDSASign_LeavesNoStackResidue
 			// measures; this scan measures the heap and every other page.
-			name: "MLDSASigner/" + params.String(), class: residueConstructionTransient,
+			name: "MLDSASigner/" + params.String(), class: residueContained,
 			material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
-				seed := residueRandom(t, mldsa.PrivateKeySize)
-				return seed, nil, mldsaResiduePatterns(t, params, seed)
+				// One key in some hundreds has a polynomial that starts with
+				// too little entropy to search for; draw another.
+				for range 100 {
+					seed := residueRandom(t, mldsa.PrivateKeySize)
+					pats := mldsaResiduePatterns(t, params, seed)
+					if _, err := residueWindows(pats); err == nil {
+						return seed, nil, pats
+					}
+				}
+				t.Fatal("no searchable key in 100 draws")
+				return nil, nil, nil
 			},
 			victim: func(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
-				s, err := NewMLDSASigner(params, buf, AllowHeapTransients())
+				s, err := NewMLDSASigner(params, buf)
 				if err != nil {
 					return nil, nil, err
 				}

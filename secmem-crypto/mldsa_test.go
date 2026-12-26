@@ -13,11 +13,15 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"unsafe"
 
 	"github.com/deadpoets/secmem"
+
+	keygen "github.com/deadpoets/secmem/secmem-crypto/internal/mldsa"
 )
 
 var (
@@ -44,8 +48,7 @@ func mldsaEach(t *testing.T, f func(t *testing.T, params mldsa.Parameters)) {
 	}
 }
 
-// mldsaSignerFromSeed builds a signer from seed, opted in to the heap
-// transients the constructor documents.
+// mldsaSignerFromSeed builds a signer from seed.
 func mldsaSignerFromSeed(t testing.TB, params mldsa.Parameters, seed []byte) *MLDSASigner {
 	t.Helper()
 	buf, err := secmem.NewBuffer(bytes.Clone(seed))
@@ -53,7 +56,7 @@ func mldsaSignerFromSeed(t testing.TB, params mldsa.Parameters, seed []byte) *ML
 		skipIfLockRefused(t, err)
 		t.Skipf("NewBuffer: %v", err)
 	}
-	s, err := NewMLDSASigner(params, buf, AllowHeapTransients())
+	s, err := NewMLDSASigner(params, buf)
 	if err != nil {
 		_ = buf.Destroy()
 		skipIfLockRefused(t, err)
@@ -119,10 +122,10 @@ func TestMLDSASigner_Accumulated(t *testing.T) {
 
 func TestMLDSASigner_SignVerify(t *testing.T) {
 	mldsaEach(t, func(t *testing.T, params mldsa.Parameters) {
-		k, err := GenerateMLDSASigner(params, AllowHeapTransients())
+		k, err := GenerateMLDSASigner(params)
 		if err != nil {
 			skipIfLockRefused(t, err)
-			t.Skipf("GenerateMLDSASigner: %v", err)
+			t.Fatalf("GenerateMLDSASigner: %v", err)
 		}
 		defer k.Destroy()
 		if k.Parameters() != params {
@@ -211,10 +214,10 @@ func TestMLDSASigner_SignVerify(t *testing.T) {
 // the same key.
 func TestMLDSASigner_SeedRoundTrip(t *testing.T) {
 	mldsaEach(t, func(t *testing.T, params mldsa.Parameters) {
-		k, err := GenerateMLDSASigner(params, AllowHeapTransients())
+		k, err := GenerateMLDSASigner(params)
 		if err != nil {
 			skipIfLockRefused(t, err)
-			t.Skipf("GenerateMLDSASigner: %v", err)
+			t.Fatalf("GenerateMLDSASigner: %v", err)
 		}
 		defer k.Destroy()
 		var seed []byte
@@ -277,10 +280,10 @@ func TestMLDSASigner_SeedRoundTrip(t *testing.T) {
 func TestMLDSASigner_Validation(t *testing.T) {
 	mldsaBudget()
 	t.Parallel()
-	if _, err := GenerateMLDSASigner(mldsa.Parameters{}, AllowHeapTransients()); !errors.Is(err, errMLDSAParams) {
+	if _, err := GenerateMLDSASigner(mldsa.Parameters{}); !errors.Is(err, errMLDSAParams) {
 		t.Errorf("GenerateMLDSASigner(zero params) = %v", err)
 	}
-	if _, err := NewMLDSASigner(mldsa.MLDSA65(), nil, AllowHeapTransients()); err == nil {
+	if _, err := NewMLDSASigner(mldsa.MLDSA65(), nil); err == nil {
 		t.Error("NewMLDSASigner(nil) succeeded")
 	}
 	short, err := secmem.NewBuffer(make([]byte, 31))
@@ -289,7 +292,7 @@ func TestMLDSASigner_Validation(t *testing.T) {
 		t.Skipf("NewBuffer: %v", err)
 	}
 	defer short.Destroy()
-	if _, err := NewMLDSASigner(mldsa.MLDSA65(), short, AllowHeapTransients()); !errors.Is(err, ErrBadSeedLength) {
+	if _, err := NewMLDSASigner(mldsa.MLDSA65(), short); !errors.Is(err, ErrBadSeedLength) {
 		t.Errorf("31-byte seed: %v, want ErrBadSeedLength", err)
 	}
 	if short.IsDestroyed() {
@@ -301,14 +304,14 @@ func TestMLDSASigner_Validation(t *testing.T) {
 		t.Skipf("NewBuffer: %v", err)
 	}
 	defer seed.Destroy()
-	if _, err := NewMLDSASigner(mldsa.Parameters{}, seed, AllowHeapTransients()); !errors.Is(err, errMLDSAParams) {
+	if _, err := NewMLDSASigner(mldsa.Parameters{}, seed); !errors.Is(err, errMLDSAParams) {
 		t.Errorf("NewMLDSASigner(zero params) = %v", err)
 	}
 	if seed.IsDestroyed() {
 		t.Error("a failed constructor destroyed the caller's buffer")
 	}
 	_ = seed.Destroy()
-	if _, err := NewMLDSASigner(mldsa.MLDSA65(), seed, AllowHeapTransients()); !errors.Is(err, secmem.ErrDestroyed) {
+	if _, err := NewMLDSASigner(mldsa.MLDSA65(), seed); !errors.Is(err, secmem.ErrDestroyed) {
 		t.Errorf("destroyed seed: %v, want ErrDestroyed", err)
 	}
 
@@ -330,10 +333,10 @@ func TestMLDSASigner_Validation(t *testing.T) {
 func TestMLDSASigner_DestroyRefuses(t *testing.T) {
 	mldsaBudget()
 	t.Parallel()
-	k, err := GenerateMLDSASigner(mldsa.MLDSA87(), AllowHeapTransients())
+	k, err := GenerateMLDSASigner(mldsa.MLDSA87())
 	if err != nil {
 		skipIfLockRefused(t, err)
-		t.Skipf("GenerateMLDSASigner: %v", err)
+		t.Fatalf("GenerateMLDSASigner: %v", err)
 	}
 	pub := k.Public()
 	if err := k.Destroy(); err != nil {
@@ -356,47 +359,74 @@ func TestMLDSASigner_DestroyRefuses(t *testing.T) {
 	}
 }
 
-// TestMLDSASigner_WipesHeapExpansion wraps the heap-key wipe to alias the
-// key crypto/mldsa returned at the moment construction wipes it, and checks
-// that those bytes are zero once construction has returned — while the
-// signer still signs, from the copy in its buffer. Swaps a package var; not
-// parallel.
-func TestMLDSASigner_WipesHeapExpansion(t *testing.T) {
-	var aliased [][]byte
-	orig := wipeMLDSAHeapKey
-	wipeMLDSAHeapKey = func(sk *mldsa.PrivateKey) {
-		b := mldsaKeyBytes(sk)
-		if bytes.Equal(b, make([]byte, len(b))) {
-			t.Error("the heap key is already zero when the wipe runs")
-		}
-		aliased = append(aliased, b)
-		orig(sk)
+// TestMLDSASigner_NoHeapExpansion: neither construction nor Sign puts an
+// expanded key on the heap. crypto/mldsa's own constructor allocates two, 88
+// KiB each, and is measured beside it as the control. The residue scan is
+// what looks for the key's bytes; this fails faster and says why. Not
+// parallel: it reads the process's allocation total.
+func TestMLDSASigner_NoHeapExpansion(t *testing.T) {
+	mldsaBudget()
+	seed := bytes.Repeat([]byte{0x42}, mldsa.PrivateKeySize)
+	warm := mldsaSignerFromSeed(t, mldsa.MLDSA87(), seed) // the self-check allocates, once
+	defer warm.Destroy()
+	allocated := func(f func()) uint64 {
+		var a, b runtime.MemStats
+		runtime.ReadMemStats(&a)
+		f()
+		runtime.ReadMemStats(&b)
+		return b.TotalAlloc - a.TotalAlloc
 	}
-	defer func() { wipeMLDSAHeapKey = orig }()
-
-	k, err := GenerateMLDSASigner(mldsa.MLDSA65(), AllowHeapTransients())
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Skipf("GenerateMLDSASigner: %v", err)
+	control := allocated(func() {
+		if _, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), seed); err != nil {
+			t.Error(err)
+		}
+	})
+	if control < uint64(mldsaKeySize) {
+		t.Fatalf("the control allocated %d bytes: this test is not measuring", control)
+	}
+	var k *MLDSASigner
+	if n := allocated(func() { k = mldsaSignerFromSeed(t, mldsa.MLDSA87(), seed) }); n >= uint64(mldsaKeySize)/2 {
+		t.Errorf("construction allocated %d heap bytes: room for expanded key material", n)
 	}
 	defer k.Destroy()
-	if len(aliased) != 1 {
-		t.Fatalf("construction wiped %d heap keys, want 1", len(aliased))
+	if n := allocated(func() {
+		if _, err := k.Sign(nil, []byte("x"), nil); err != nil {
+			skipIfLockRefused(t, err)
+			t.Error(err)
+		}
+	}); n >= uint64(mldsaKeySize)/2 {
+		t.Errorf("Sign allocated %d heap bytes: room for expanded key material", n)
 	}
-	if !bytes.Equal(aliased[0], make([]byte, len(aliased[0]))) {
-		t.Fatal("the heap key crypto/mldsa returned is not zero after construction")
+}
+
+// TestMLDSAExpansion_MatchesStandardLibrary compares internal/mldsa's
+// expanded key with crypto/mldsa's, every byte, for random seeds. The
+// self-check in mldsaLayoutErr does this once per process for one seed.
+func TestMLDSAExpansion_MatchesStandardLibrary(t *testing.T) {
+	t.Parallel()
+	ours := new(keygen.PrivateKey)
+	view := unsafe.Slice((*byte)(unsafe.Pointer(ours)), mldsaKeySize)
+	for _, params := range mldsaAllParams {
+		for range 200 {
+			var seed [32]byte
+			_, _ = rand.Read(seed[:])
+			theirs, err := mldsa.NewPrivateKey(params, seed[:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !keygen.ExpandInto(ours, &seed, mldsaSet(params)) {
+				t.Fatalf("%s refused", params)
+			}
+			if !bytes.Equal(view, mldsaKeyBytes(theirs)) {
+				t.Fatalf("%s: expansion of %x differs from the standard library's", params, seed)
+			}
+			if !bytes.Equal(ours.PublicBytes(), theirs.PublicKey().Bytes()) {
+				t.Fatalf("%s: public key of %x differs", params, seed)
+			}
+		}
 	}
-	msg := []byte("signed from the buffer")
-	sig, err := k.Sign(nil, msg, nil)
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatal(err)
-	}
-	if err := mldsa.Verify(k.Public().(*mldsa.PublicKey), msg, sig, nil); err != nil {
-		t.Fatal(err)
-	}
-	if len(aliased) != 1 {
-		t.Fatalf("Sign expanded the key again (%d wipes); it must sign from the buffer", len(aliased))
+	if keygen.ExpandInto(ours, new([32]byte), 0) {
+		t.Error("an unknown parameter set was accepted")
 	}
 }
 
@@ -446,7 +476,7 @@ func TestMLDSASigner_LayoutFailureRefuses(t *testing.T) {
 	orig := mldsaLayoutErr
 	defer func() { mldsaLayoutErr = orig }()
 	mldsaLayoutErr = func() error { return errors.New("simulated pointer field") }
-	if k, err := GenerateMLDSASigner(mldsa.MLDSA44(), AllowHeapTransients()); err == nil {
+	if k, err := GenerateMLDSASigner(mldsa.MLDSA44()); err == nil {
 		_ = k.Destroy()
 		t.Fatal("constructor succeeded with a failing layout check")
 	} else if !strings.Contains(err.Error(), "simulated") {
@@ -455,43 +485,148 @@ func TestMLDSASigner_LayoutFailureRefuses(t *testing.T) {
 	}
 }
 
-func TestMLDSASigner_HeapTransientsGate(t *testing.T) {
+// TestMLDSASigner_NotGated: nothing this type does leaves the key on the
+// heap, so a build that refuses RSA and ECDSA keys builds it without opt-in.
+func TestMLDSASigner_NotGated(t *testing.T) {
 	mldsaBudget()
 	withPolicy(t, false, func() {
-		if _, err := GenerateMLDSASigner(mldsa.MLDSA65()); !errors.Is(err, ErrHeapTransients) {
+		k, err := GenerateMLDSASigner(mldsa.MLDSA65())
+		if err != nil {
 			skipIfLockRefused(t, err)
-			t.Errorf("GenerateMLDSASigner: %v, want ErrHeapTransients", err)
+			t.Fatalf("GenerateMLDSASigner under a refusing policy: %v", err)
 		}
-		if _, err := NewMLDSASigner(mldsa.MLDSA65(), nil); !errors.Is(err, ErrHeapTransients) {
-			t.Errorf("NewMLDSASigner(nil): %v, want ErrHeapTransients before input validation", err)
-		}
+		_ = k.Destroy()
 		seed, err := secmem.NewBuffer(bytes.Repeat([]byte{0x5A}, 32))
 		if err != nil {
 			skipIfLockRefused(t, err)
 			t.Skipf("NewBuffer: %v", err)
 		}
-		defer seed.Destroy()
-		if _, err := NewMLDSASigner(mldsa.MLDSA65(), seed); !errors.Is(err, ErrHeapTransients) {
-			t.Fatalf("NewMLDSASigner: %v, want ErrHeapTransients", err)
-		}
-		if seed.IsDestroyed() {
-			t.Error("a refused NewMLDSASigner destroyed the caller's buffer")
-		}
-		k, err := NewMLDSASigner(mldsa.MLDSA65(), seed, AllowHeapTransients())
+		k, err = NewMLDSASigner(mldsa.MLDSA65(), seed)
 		if err != nil {
+			_ = seed.Destroy()
 			skipIfLockRefused(t, err)
-			t.Fatalf("NewMLDSASigner with the opt-in: %v", err)
+			t.Fatalf("NewMLDSASigner under a refusing policy: %v", err)
 		}
 		_ = k.Destroy()
 	})
-	withPolicy(t, true, func() {
-		k, err := GenerateMLDSASigner(mldsa.MLDSA44())
+}
+
+// TestMLDSASigner_Seal: Seal closes both buffers, the expanded key's too,
+// and Unseal gives a working signer back. Both are idempotent.
+func TestMLDSASigner_Seal(t *testing.T) {
+	mldsaBudget()
+	t.Parallel()
+	k, err := GenerateMLDSASigner(mldsa.MLDSA65())
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("GenerateMLDSASigner: %v", err)
+	}
+	defer k.Destroy()
+	for range 2 {
+		for range 2 {
+			if err := k.Seal(); err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatalf("Seal: %v", err)
+			}
+		}
+		if !k.keyBuf.IsSealed() || !k.seedBuf.IsSealed() {
+			t.Fatalf("after Seal: expanded key sealed=%v, seed sealed=%v", k.keyBuf.IsSealed(), k.seedBuf.IsSealed())
+		}
+		if _, err := k.Sign(nil, []byte("x"), nil); !errors.Is(err, secmem.ErrSealed) {
+			t.Errorf("Sign while sealed: %v, want ErrSealed", err)
+		}
+		if err := k.WithSeed(func([]byte) error { return nil }); !errors.Is(err, secmem.ErrSealed) {
+			t.Errorf("WithSeed while sealed: %v, want ErrSealed", err)
+		}
+		for range 2 {
+			if err := k.Unseal(); err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatalf("Unseal: %v", err)
+			}
+		}
+		sig, err := k.Sign(nil, []byte("x"), nil)
 		if err != nil {
 			skipIfLockRefused(t, err)
-			t.Fatalf("GenerateMLDSASigner under a permitting policy: %v", err)
+			t.Fatalf("Sign after Unseal: %v", err)
 		}
-		_ = k.Destroy()
-	})
+		if err := mldsa.Verify(k.Public().(*mldsa.PublicKey), []byte("x"), sig, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := k.Seal(); err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatal(err)
+	}
+	if err := k.Destroy(); err != nil {
+		t.Fatalf("Destroy while sealed: %v", err)
+	}
+	var none *MLDSASigner
+	for name, err := range map[string]error{"Seal": k.Seal(), "Unseal": k.Unseal(), "nil Seal": none.Seal(), "nil Unseal": none.Unseal()} {
+		if !errors.Is(err, secmem.ErrDestroyed) {
+			t.Errorf("%s after Destroy: %v, want ErrDestroyed", name, err)
+		}
+	}
+}
+
+// TestMLDSASigner_SealFailureLeavesItUsable: the seed's buffer is gone, so
+// Seal cannot finish, and must not leave the expanded key's sealed alone.
+func TestMLDSASigner_SealFailureLeavesItUsable(t *testing.T) {
+	mldsaBudget()
+	t.Parallel()
+	k := mldsaSignerFromSeed(t, mldsa.MLDSA44(), bytes.Repeat([]byte{0x11}, 32))
+	defer k.Destroy()
+	_ = k.seedBuf.Destroy()
+	if err := k.Seal(); !errors.Is(err, secmem.ErrDestroyed) {
+		skipIfLockRefused(t, err)
+		t.Errorf("Seal: %v, want ErrDestroyed", err)
+	}
+	if k.keyBuf.IsSealed() {
+		t.Error("a failed Seal left the expanded key's buffer sealed")
+	}
+}
+
+// TestMLDSASigner_DestroyedSeedRefuses: destroying the seed's buffer through
+// a retained reference stops Sign, as for Ed25519Signer.
+func TestMLDSASigner_DestroyedSeedRefuses(t *testing.T) {
+	mldsaBudget()
+	t.Parallel()
+	k := mldsaSignerFromSeed(t, mldsa.MLDSA44(), bytes.Repeat([]byte{0x22}, 32))
+	defer k.Destroy()
+	_ = k.seedBuf.Destroy()
+	if _, err := k.Sign(nil, []byte("x"), nil); !errors.Is(err, secmem.ErrDestroyed) {
+		t.Errorf("Sign with a destroyed seed: %v, want ErrDestroyed", err)
+	}
+}
+
+type mldsaHostileOpts struct{ f func() }
+
+func (o mldsaHostileOpts) HashFunc() crypto.Hash { o.f(); return 0 }
+
+// TestMLDSASigner_OptsPanicAndGoexit: SignerOpts is the caller's code. Its
+// panic reaches the caller although Sign runs on another goroutine, a Goexit
+// is an error and not a nil signature, and the signer still works.
+func TestMLDSASigner_OptsPanicAndGoexit(t *testing.T) {
+	mldsaBudget()
+	t.Parallel()
+	k := mldsaSignerFromSeed(t, mldsa.MLDSA44(), bytes.Repeat([]byte{0x44}, 32))
+	defer k.Destroy()
+	func() {
+		defer func() {
+			if r := recover(); r != "from opts" {
+				t.Errorf("recovered %v, want the panic from opts", r)
+			}
+		}()
+		_, _ = k.Sign(nil, []byte("x"), mldsaHostileOpts{func() { panic("from opts") }})
+	}()
+	if !secmem.RuntimeSecretActive() { // there it is the caller's goroutine that exits
+		if sig, err := k.Sign(nil, []byte("x"), mldsaHostileOpts{runtime.Goexit}); err == nil || sig != nil {
+			t.Errorf("Sign with a Goexit in opts = %d bytes, %v; want an error", len(sig), err)
+		}
+	}
+	if _, err := k.Sign(nil, []byte("x"), nil); err != nil {
+		skipIfLockRefused(t, err)
+		t.Errorf("Sign afterwards: %v", err)
+	}
 }
 
 // TestMLDSASigner_SealedSeedRefuses: sealing the seed buffer through a
@@ -504,7 +639,7 @@ func TestMLDSASigner_SealedSeedRefuses(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Skipf("NewBuffer: %v", err)
 	}
-	k, err := NewMLDSASigner(mldsa.MLDSA44(), seed, AllowHeapTransients())
+	k, err := NewMLDSASigner(mldsa.MLDSA44(), seed)
 	if err != nil {
 		_ = seed.Destroy()
 		skipIfLockRefused(t, err)
@@ -528,10 +663,10 @@ func TestMLDSASigner_SealedSeedRefuses(t *testing.T) {
 func TestMLDSASigner_ConcurrentSign(t *testing.T) {
 	mldsaBudget()
 	t.Parallel()
-	k, err := GenerateMLDSASigner(mldsa.MLDSA65(), AllowHeapTransients())
+	k, err := GenerateMLDSASigner(mldsa.MLDSA65())
 	if err != nil {
 		skipIfLockRefused(t, err)
-		t.Skipf("GenerateMLDSASigner: %v", err)
+		t.Fatalf("GenerateMLDSASigner: %v", err)
 	}
 	defer k.Destroy()
 	pub := k.Public().(*mldsa.PublicKey)
@@ -586,10 +721,10 @@ func TestMLDSASignerRefusesAfterWipeAllSecrets(t *testing.T) {
 		return
 	}
 
-	k, err := GenerateMLDSASigner(mldsa.MLDSA44(), AllowHeapTransients())
+	k, err := GenerateMLDSASigner(mldsa.MLDSA44())
 	if err != nil {
 		skipIfLockRefused(t, err)
-		t.Skipf("GenerateMLDSASigner: %v", err)
+		t.Fatalf("GenerateMLDSASigner: %v", err)
 	}
 	defer func() { _ = k.Destroy() }()
 	var keyView, seedView []byte

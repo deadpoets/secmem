@@ -128,6 +128,43 @@
       ]
     },
     {
+      "id": "mldsa",
+      "path": "internal/mldsa",
+      "notes": "ML-DSA key expansion (FIPS 204) from the standard library's crypto/internal/fips140/mldsa, changed to write the expanded key into the caller's memory instead of a heap object nothing can wipe. Signing is not copied.",
+      "upstream": {
+        "kind": "goroot",
+        "paths": ["src/crypto/internal/fips140/mldsa/field.go", "src/crypto/internal/fips140/mldsa/mldsa.go"]
+      },
+      "fork_point": "go1.27",
+      "unchanged_through": "go1.27",
+      "claims": ["internal/mldsa/doc.go", "internal/mldsa/field.go", "NOTICE"],
+      "identity": [
+        { "mode": "func", "name": "fieldToMontgomery", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldSubToMontgomery", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldFromMontgomery", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldReduceOnce", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldAdd", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldSub", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldMontgomeryMul", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldMontgomeryReduce", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "fieldMontgomeryMulSub", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "polyAdd[T ~[n]fieldElement]", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "ntt", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "inverseNTT", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "nttMul", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "sampleNTT", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "sampleBoundedPoly", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "coeffFromHalfByte", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "power2Round", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "func", "name": "pubKeySize", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
+        { "mode": "func", "name": "computeMatrixA", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
+        { "mode": "func", "name": "computePublicKeyHash", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
+        { "mode": "func", "name": "computeT1Hat", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
+        { "mode": "func", "name": "pkEncode", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
+        { "mode": "block", "name": "^var zetas = [^\\n]*$", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" }
+      ]
+    },
+    {
       "id": "eff-wordlist",
       "path": "eff_large_wordlist.txt",
       "notes": "The EFF long wordlist, embedded byte-for-byte as distributed, under CC BY 3.0. Not code: the check is that the file still hashes to what NOTICE's claim of byte identity rests on.",

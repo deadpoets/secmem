@@ -115,8 +115,9 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		// Two buffers: the seed, which WithSeed lends, and the expanded key,
 		// which Sign borrows. Sign also asks the seed's buffer whether it is
 		// sealed — a read acquire on the lock WithSeed holds — and Destroy
-		// takes both exclusively.
+		// takes both exclusively, as Seal and Unseal do.
 		"WithSeed": takesLock, "Destroy": takesLock, "Sign": takesLock, "SignMessage": takesLock,
+		"Seal": takesLock, "Unseal": takesLock,
 
 		"Public": lockFree, "Equal": lockFree, "Parameters": lockFree,
 	},
