@@ -11,8 +11,10 @@ package secmemcrypto
 
 import (
 	"bytes"
-	"fmt"
 	"crypto/mldsa"
+	"encoding/binary"
+	"fmt"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -36,9 +38,6 @@ const (
 	mldsaSnapLo = 512
 )
 
-// mldsaSnapDepth is how far below the probe's frame snapshot byte i lies.
-func mldsaSnapDepth(i int) int { return mldsaPaintSize - mldsaSnapLo - i }
-
 var mldsaPaintSink byte
 
 //go:noinline
@@ -57,7 +56,7 @@ func mldsaPaintKeep(b *[mldsaPaintSize]byte) { mldsaPaintSink = b[0] }
 // a snapshot of the painted range below the first mldsaProbeSkip bytes,
 // ordered from deep to shallow, and how deep op wrote: the distance from
 // the probe's frame to the deepest byte that no longer holds the paint.
-func mldsaStackProbe(t *testing.T, op func()) (snap []byte, depth int) {
+func mldsaStackProbe(t *testing.T, op func()) (snap mldsaSnap, depth int) {
 	t.Helper()
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for range 8 {
@@ -67,12 +66,12 @@ func mldsaStackProbe(t *testing.T, op func()) (snap []byte, depth int) {
 		}
 	}
 	t.Skip("the goroutine's stack moved under every probe")
-	return nil, 0
+	return mldsaSnap{}, 0
 }
 
 //go:noinline
-func mldsaStackProbeOnce(op func()) (snap []byte, depth int, moved bool) {
-	snap = make([]byte, mldsaPaintSize-mldsaProbeSkip)
+func mldsaStackProbeOnce(op func()) (snap mldsaSnap, depth int, moved bool) {
+	snap.b = make([]byte, mldsaPaintSize-mldsaProbeSkip)
 	var anchor byte
 	//nolint:gosec // G103: the probe's own frame address, compared and used as the stack origin.
 	top := uintptr(unsafe.Pointer(&anchor))
@@ -80,16 +79,17 @@ func mldsaStackProbeOnce(op func()) (snap []byte, depth int, moved bool) {
 	op()
 	//nolint:gosec // G103: as above.
 	if uintptr(unsafe.Pointer(&anchor)) != top {
-		return nil, 0, true // checked before the read: a moved stack may not extend this far down
+		return mldsaSnap{}, 0, true // checked before the read: a moved stack may not extend this far down
 	}
 	// Dead stack below this frame, inside the range the paint just grew the
 	// stack over. unsafe.Add from the anchor's own pointer, not a uintptr
 	// turned back into one, which vet's unsafeptr check rightly rejects.
 	//nolint:gosec // G103: audited, as above.
 	low := unsafe.Add(unsafe.Pointer(&anchor), -(mldsaPaintSize - mldsaSnapLo))
-	copy(snap, unsafe.Slice((*byte)(low), len(snap)))
+	copy(snap.b, unsafe.Slice((*byte)(low), len(snap.b)))
 	lo := uintptr(low)
-	for i, c := range snap {
+	snap.base, snap.top = lo, top
+	for i, c := range snap.b {
 		if c != mldsaPaintByte {
 			return snap, int(top - (lo + uintptr(i))), false
 		}
@@ -97,40 +97,74 @@ func mldsaStackProbeOnce(op func()) (snap []byte, depth int, moved bool) {
 	return snap, 0, false
 }
 
-// mldsaDeepResidue counts the bytes of a probe's snapshot, between
-// mldsaProbeSkip and mldsaStackBand below the probe, that hold neither the
-// paint nor zero: what an operation wrote there and nothing wiped. Below
-// the band is not counted — the standard library's sign never reaches it,
-// and an asynchronous preemption landing inside the band's own wipe pushes
-// its register save there, which is not this package's residue.
-func mldsaDeepResidue(snap []byte, depthOf func(i int) int) int {
+// mldsaSnap is a probe's copy of the dead stack: b[i] was at address
+// base+i, and top is the probe frame's address.
+type mldsaSnap struct {
+	b         []byte
+	base, top uintptr
+}
+
+func (s mldsaSnap) depth(i int) int { return int(s.top - (s.base + uintptr(i))) }
+
+// linkage reports whether byte i lies in an aligned word that is a frame
+// link — a code address or an address in this goroutine's stack — rather
+// than data. A frame's saved return address and frame pointer are written
+// by its own call, so they are what a function leaves below a wipe it runs
+// itself: on arm64 the core's 32 KiB Scrub band leaves its own LR and FP
+// just below the band (measured: a return address and a stack pointer at
+// 33.4 KiB, nothing else). They locate code and stack; they hold no key.
+func (s mldsaSnap) linkage(i int) bool {
+	w := (s.base + uintptr(i)) &^ 7
+	if w < s.base || w+8 > s.base+uintptr(len(s.b)) {
+		return false
+	}
+	off := int(w - s.base)
+	v := uintptr(binary.LittleEndian.Uint64(s.b[off : off+8]))
+	if v > s.top-1<<20 && v < s.top+1<<20 {
+		return true
+	}
+	return runtime.FuncForPC(v) != nil
+}
+
+// residue reports whether byte i, between mldsaProbeSkip and mldsaStackBand
+// below the probe, holds something an operation wrote and nothing wiped:
+// not the paint, not zero, not a frame link. Below the band is not counted
+// — the standard library's sign never reaches it, and an asynchronous
+// preemption landing inside the band's own wipe pushes its register save
+// there, which is not this package's residue.
+func (s mldsaSnap) residue(i int) bool {
+	if d := s.depth(i); d < mldsaProbeSkip || d >= mldsaStackBand {
+		return false
+	}
+	c := s.b[i]
+	return c != 0 && c != mldsaPaintByte && !s.linkage(i)
+}
+
+// mldsaDeepResidue counts the residue bytes of a snapshot.
+func mldsaDeepResidue(s mldsaSnap) int {
 	n := 0
-	for i, c := range snap {
-		if d := depthOf(i); d < mldsaProbeSkip || d >= mldsaStackBand {
-			continue
-		}
-		if c != 0 && c != mldsaPaintByte {
+	for i := range s.b {
+		if s.residue(i) {
 			n++
 		}
 	}
 	return n
 }
 
-// mldsaResidueWhere describes, for a failure message, the runs of bytes
-// mldsaDeepResidue counts: each run's depth and its bytes, first 16 runs.
-func mldsaResidueWhere(snap []byte, depthOf func(i int) int) string {
+// mldsaResidueWhere describes, for a failure message, the runs of residue
+// bytes: each run's depth and its bytes, first 16 runs.
+func mldsaResidueWhere(s mldsaSnap) string {
 	var b strings.Builder
 	runs := 0
-	for i := 0; i < len(snap) && runs < 16; i++ {
-		d := depthOf(i)
-		if d < mldsaProbeSkip || d >= mldsaStackBand || snap[i] == 0 || snap[i] == mldsaPaintByte {
+	for i := 0; i < len(s.b) && runs < 16; i++ {
+		if !s.residue(i) {
 			continue
 		}
 		j := i
-		for j < len(snap) && snap[j] != 0 && snap[j] != mldsaPaintByte {
+		for j < len(s.b) && s.residue(j) {
 			j++
 		}
-		fmt.Fprintf(&b, "%d: %x; ", d, snap[i:j])
+		fmt.Fprintf(&b, "%d: %x; ", s.depth(i), s.b[i:j])
 		runs++
 		i = j
 	}
@@ -229,7 +263,7 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 						return nil
 					})
 				})
-				control = max(control, mldsaDeepResidue(snap, mldsaSnapDepth))
+				control = max(control, mldsaDeepResidue(snap))
 			}
 
 			var left int
@@ -240,8 +274,8 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 						t.Error(err)
 					}
 				})
-				if n := mldsaDeepResidue(snap, mldsaSnapDepth); n > left {
-					left, where = n, mldsaResidueWhere(snap, mldsaSnapDepth)
+				if n := mldsaDeepResidue(snap); n > left {
+					left, where = n, mldsaResidueWhere(snap)
 				}
 			}
 			if where != "" {
