@@ -125,6 +125,16 @@ Ed25519 and X25519 have in-place implementations here and are never refused,
 so where the protocol allows a choice, they are the choice that this library
 can actually protect.
 
+## Build the program with inlining on
+
+The levels above hold for a normal build. With inlining turned off
+(`-gcflags=-l`, and the `-gcflags='all=-N -l'` a debugger uses), objects the
+compiler otherwise keeps on the stack move to the heap, among them the standard
+library's hash states and Ed25519's scalars. They hold key material, and nothing
+wipes them. This applies to every type here that works on the stack: Ed25519,
+X25519, ML-KEM, ML-DSA, HKDF and HMAC. Do not run a debugger's build on real
+keys. The allocation tests fail in such a build, which is how it was measured.
+
 ## How the levels are measured
 
 `secmem-crypto`'s out-of-process residue test (`residue_test.go` and its
@@ -208,14 +218,17 @@ Its limits, which are the limits of the levels above:
 
 - **Signing:** Ed25519 and ML-DSA (`MLDSASigner`, Go 1.27+) are protected;
   ECDSA and RSA are not beyond at-rest custody, and that is settled rather than
-  pending — see below. For CNSA 2.0 use ML-DSA-87. Keys that must
+  pending — see below. CNSA 2.0 specifies ML-DSA-87. Keys that must
   be ECDSA or RSA — a WebPKI certificate, UEFI Secure Boot's RSA-2048, a TPM
   policy key — belong in an HSM, a TPM, or a KMS, or in a short-lived process
   that loads the key, signs, and exits.
 - **Key agreement:** X25519, ML-KEM-768 and ML-KEM-1024 are protected. CNSA 2.0
-  requires ML-KEM-1024 (`MLKEM1024Key`). ML-KEM decapsulation runs outside
-  Go's FIPS 140-3 module; where a validated module must do it, use
-  `crypto/mlkem`.
+  specifies ML-KEM-1024. NSA's guidance is that a national security system
+  normally also needs a CMVP-validated module, and `MLKEM768Key` and
+  `MLKEM1024Key` are not one: their
+  decapsulation runs outside Go's FIPS 140-3 module, and they do not refuse to
+  run in FIPS mode. Where validation is required use `crypto/mlkem` in a program
+  built with `GOFIPS140=certified`.
 - **Derivation:** HKDF and HMAC over SHA-2 or SHA-3, Argon2 and bcrypt_pbkdf
   are protected.
 - **Encryption:** use `WithAESGCM` per use, with `OpenInto` and `SealFrom` for

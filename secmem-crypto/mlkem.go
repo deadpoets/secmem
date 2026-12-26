@@ -5,6 +5,7 @@
 package secmemcrypto
 
 import (
+	"bytes"
 	"crypto/mlkem"
 	"crypto/rand"
 	"errors"
@@ -54,7 +55,11 @@ import (
 // doc.go. The arithmetic is the same code, checked against the standard
 // library's, but it is outside the module Go submits for FIPS 140-3
 // validation. Where a validated module must perform the decapsulation, use
-// [crypto/mlkem] itself. [Encapsulate] does use the standard library.
+// [crypto/mlkem] itself in a program built with GOFIPS140=certified or a
+// validated version. [Encapsulate] does use the standard library.
+//
+// It is not a [crypto.Decapsulator] either, and so not a key crypto/hpke
+// takes: that interface returns the shared key as a heap slice.
 //
 // Concurrent Decapsulate calls are safe.
 type MLKEM768Key struct {
@@ -97,7 +102,7 @@ func NewMLKEM768Key(seedBuf *secmem.SecureBuffer, opts ...Option) (*MLKEM768Key,
 // [Encapsulate]). It is not secret. It was computed once at construction,
 // so — like [Ed25519Signer.Public] — it keeps working after Destroy and
 // while the seed is sealed, and touches no secret material. Returns an
-// error only on a nil receiver.
+// error only on a nil or zero-value receiver.
 func (k *MLKEM768Key) EncapsulationKeyBytes() ([]byte, error) {
 	if k == nil || k.ek == nil {
 		return nil, fmt.Errorf("secmemcrypto: encapsulation key: %w", secmem.ErrDestroyed)
@@ -321,11 +326,16 @@ func (p *mlkemSet) decapsulate(seedBuf *secmem.SecureBuffer, b bufferOptions, ci
 	if n := len(ciphertext); n != p.ctSize {
 		return nil, fmt.Errorf("secmemcrypto: decapsulate: ciphertext is %d bytes, want %d", n, p.ctSize)
 	}
+	// Decapsulation reads the ciphertext three times: to decrypt, to derive the
+	// rejection key and to compare. Taking a copy (it is public) means a caller
+	// whose slice changes meanwhile cannot have one ciphertext decrypted and
+	// another compared.
+	ct := bytes.Clone(ciphertext)
 	out, err := b.newEmptyBuffer(kem.SharedKeySize)
 	if err != nil {
 		return nil, fmt.Errorf("secmemcrypto: allocate shared key buffer: %w", err)
 	}
-	if err := runHeld(func() error { return p.decapsulateInto(out, seedBuf, ciphertext) }); err != nil {
+	if err := runHeld(func() error { return p.decapsulateInto(out, seedBuf, ct) }); err != nil {
 		_ = out.Destroy()
 		return nil, fmt.Errorf("secmemcrypto: decapsulate: %w", err)
 	}

@@ -136,8 +136,35 @@ func TestMLKEM_MatchesStandardLibrary(t *testing.T) {
 						t.Fatalf("seed %d: the rejection key for a %s ciphertext differs from crypto/mlkem's", i, name)
 					}
 				}
+				if i == 0 {
+					rejectsEveryByte(t, k, ct, sent, std.decaps)
+				}
 				_ = k.Destroy()
 			}
 		})
+	}
+}
+
+// rejectsEveryByte changes one byte of a valid ciphertext at a time, every
+// position in turn. The least significant bit of a compressed coefficient
+// rarely changes the message it decrypts to, so what rejects such a ciphertext
+// is that one byte of the comparison with the re-encryption: a comparison that
+// skipped it would accept a forged ciphertext.
+func rejectsEveryByte(t *testing.T, k mlkemKey, ct, sent []byte, std func([]byte) ([]byte, error)) {
+	t.Helper()
+	for i := range ct {
+		ct[i] ^= 1
+		want, err := std(ct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := sharedKeyCopy(t, k.Decapsulate, ct)
+		if bytes.Equal(got, sent) {
+			t.Fatalf("a ciphertext changed at byte %d was accepted", i)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("the rejection key for a ciphertext changed at byte %d differs from crypto/mlkem's", i)
+		}
+		ct[i] ^= 1
 	}
 }

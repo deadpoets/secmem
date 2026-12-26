@@ -15,7 +15,8 @@ import (
 
 // MLKEM1024Key is an ML-KEM-1024 (FIPS 203) decapsulation key whose 64-byte
 // seed is held in a [secmem.SecureBuffer]. It is the parameter set CNSA 2.0
-// (US national security systems) requires; [MLKEM768Key] is the usual
+// (US national security systems) specifies, though such a system normally also
+// needs a CMVP-validated module, which this type is not; [MLKEM768Key] is the usual
 // general-purpose one, and its documentation applies here too: only the seed
 // is kept between operations, nothing secret is put on the heap on any build,
 // and decapsulation is performed by a copy of the standard library's code
@@ -63,8 +64,8 @@ func NewMLKEM1024Key(seedBuf *secmem.SecureBuffer, opts ...Option) (*MLKEM1024Ke
 // encapsulation key, which a peer uses to produce ciphertexts (see
 // [Encapsulate1024]). It is not secret. It was computed once at
 // construction, so it keeps working after Destroy and while the seed is
-// sealed, and touches no secret material. Returns an error only on a nil
-// receiver.
+// sealed, and touches no secret material. Returns an error only on a nil or
+// zero-value receiver.
 func (k *MLKEM1024Key) EncapsulationKeyBytes() ([]byte, error) {
 	if k == nil || k.ek == nil {
 		return nil, fmt.Errorf("secmemcrypto: encapsulation key: %w", secmem.ErrDestroyed)

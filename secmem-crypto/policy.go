@@ -99,8 +99,9 @@ func BufferOptions(opts ...secmem.Option) Option {
 	}
 }
 
-// AllowHeapTransients lets [RSASigner] and [ECDSASigner] be built, and [HKDFInto] and [HMACInto] run over a hash other than SHA-2 or
-// SHA-3, on a build where their per-operation heap copies are never erased.
+// AllowHeapTransients lets [RSASigner] and [ECDSASigner] be built, and
+// [HKDFInto] and [HMACInto] run over a hash other than SHA-2 or SHA-3, on a
+// build where their per-operation heap copies are never erased.
 // Without it, the constructors and the parsers refuse such keys there with
 // [ErrHeapTransients].
 //
@@ -140,8 +141,8 @@ func foldOptions(opts []Option) options {
 	return o
 }
 
-// heapTransientsAllowed decides whether RSASigner and ECDSASigner may be built on this build without an explicit
-// AllowHeapTransients. It is true exactly where the runtime erases the heap
+// heapTransientsAllowed decides whether RSASigner and ECDSASigner may be built
+// on this build without an explicit AllowHeapTransients. It is true exactly where the runtime erases the heap
 // copies those types make — at the next garbage collection, not when the
 // operation returns: a GOEXPERIMENT=runtimesecret build on linux/amd64 or
 // linux/arm64.

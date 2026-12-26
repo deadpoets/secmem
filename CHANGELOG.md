@@ -36,7 +36,7 @@ mark the stability commitment.
   decapsulation runs on a copy of its code that keeps the message on the stack
   (`internal/mlkem`, pinned to the original and compared with it). That copy is
   outside Go's FIPS 140-3 module; where a validated module must decapsulate, use
-  `crypto/mlkem`.
+  `crypto/mlkem` in a `GOFIPS140` build.
 - **`secmem-lint`: knows `MLKEM1024Key`.** Calling `Decapsulate` or `Destroy`
   on a key from inside its own `WithSeed` closure is reported.
 - **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
@@ -53,7 +53,11 @@ mark the stability commitment.
   `GenerateMLKEM768Key` and `NewMLKEM768Key` never return `ErrHeapTransients`;
   `AllowHeapTransients` is accepted and does nothing. Keys, ciphertexts and
   seeds are unchanged. **Its decapsulation is now outside Go's FIPS 140-3
-  module**: where a validated module must perform it, use `crypto/mlkem`.
+  module, and nothing reports that at run time**, not even
+  `GODEBUG=fips140=only`: a program that needs a validated module to decapsulate
+  must move to `crypto/mlkem` in a `GOFIPS140` build. On Windows a decapsulation
+  takes about 86 µs where it took 77, and makes under 1 KB of garbage where it
+  made 9.
 - **`golang.org/x/sys` moves to v0.51.0.**
 - **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
   change the forked packages between v0.59.0 and v0.62.0; `forks.json` records

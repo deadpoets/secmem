@@ -11,7 +11,7 @@
 // library can reach the slice to wipe it, so on a build without
 // GOEXPERIMENT=runtimesecret it stayed in freed heap memory until the
 // allocator reused it. Here it is on the stack, and nothing in this package
-// allocates.
+// allocates, in a build with inlining on (the default; see PROTECTION.md).
 //
 // # What changed relative to upstream
 //
@@ -21,8 +21,11 @@
 //     instead of returning a new slice.
 //   - kemKeyGen encodes the public key into a local array to hash it,
 //     instead of allocating one.
-//   - The FIPS module's bookkeeping is gone: service indicators, self-tests,
-//     and the hook that lets a test replace a digest.
+//   - DecapsulationKey does not keep d, the half of the seed only upstream's
+//     Bytes method reads.
+//   - The FIPS module's bookkeeping is gone: service indicators, the power-on
+//     self-test, the pairwise consistency test upstream runs on a generated key
+//     in FIPS mode, and the hook that lets a test see the rejection outcome.
 //   - SHA-3 and SHAKE come from crypto/sha3 through the shims in shims.go,
 //     since crypto/internal/fips140/sha3 is not importable. It is the same
 //     code.
@@ -37,7 +40,9 @@
 //
 // The code was copied from go1.27, where it is identical to go1.26's;
 // upstream_identity_test.go fails when a Go release changes a function copied
-// verbatim, and forks.json records the versions. The copy is not a
+// verbatim or one listed above as modified, and also when a modified function
+// here differs from upstream's by anything but the substitutions it lists.
+// forks.json records the versions. The copy is not a
 // distribution of Go and does not use the Go name or the Go Authors' names to
 // endorse this project.
 package mlkem

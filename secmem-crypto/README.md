@@ -65,7 +65,7 @@ So each function here derives, signs, or decrypts **into or out of** a
 | `OpenInto`, `SealFrom` | AEAD decrypt into / encrypt from secure memory; `OpenInto` errors rather than succeeding on an AEAD that did not write in place. `OpenInto` allocates nothing; `SealFrom` allocates the ciphertext unless `dst` has the capacity for it, as `cipher.AEAD.Seal` does. They keep the **plaintext** off the heap; the AEAD's key is wherever the caller's `cipher.AEAD` keeps it — on the heap, for as long as that object lives, unless it came from `WithAESGCM` | **contained** (plaintext) |
 | `WithAESGCM` | lends AES-GCM built from a key in a buffer to a callback, then wipes every copy of the key schedule — both round-key arrays of the `aes.Block`, their copy inside the GCM object, and its GHASH table — by reflection with a tripwire, on return, error or panic; the layout is checked before the key is expanded. The lent AEAD panics with `ErrAEADOutOfScope` if kept and used after the callback. Build it per use; sealing 1 KiB costs about 2.4 µs against 0.2 µs on a kept AEAD (`BenchmarkAESGCM`), mostly the cache-flushing wipe | **contained** (between uses) |
 | `X25519Key` | key agreement with the private scalar in a buffer, used in place: the RFC 7748 ladder (the standard library's own, copied into `internal/x25519` and pinned to the toolchain's source) runs over the borrowed scalar inside a Scrub window and writes the shared secret straight into the buffer it returns. Nothing is allocated beyond that buffer | **contained** |
-| `MLKEM768Key`, `MLKEM1024Key` | ML-KEM (FIPS 203) with the 64-byte seed in a buffer; CNSA 2.0 requires the 1024 set. The standard library's expansion and decapsulation are copied into `internal/mlkem`, changed to keep the recovered message on the stack, so nothing secret is put on the heap; the shared key is written straight into the buffer returned. The stack is wiped before and after, and the collector will not move it meanwhile. **Decapsulation is therefore not performed by Go's FIPS 140-3 module**; where that is required, use `crypto/mlkem` | **contained** |
+| `MLKEM768Key`, `MLKEM1024Key` | ML-KEM (FIPS 203) with the 64-byte seed in a buffer; CNSA 2.0 specifies the 1024 set. The standard library's expansion and decapsulation are copied into `internal/mlkem`, changed to keep the recovered message on the stack, so nothing secret is put on the heap; the shared key is written straight into the buffer returned. The stack is wiped before and after, and the collector will not move it meanwhile. **Decapsulation is therefore not performed by Go's FIPS 140-3 module**; where that is required, use `crypto/mlkem` in a `GOFIPS140` build | **contained** |
 | `Encapsulate`, `Encapsulate1024` | the sender side: the shared key crypto/mlkem returns shares a heap slice with the encryption randomness, which recovers it from the public ciphertext, and the whole slice is wiped; the message and the digest that absorbs it stay on the stack in the Scrub window | **contained** |
 | `MLDSASigner` (Go 1.27+) | an ML-DSA-44/65/87 (FIPS 204) `crypto.Signer` with the 32-byte seed in one buffer and the whole expanded key, about 88 KiB, in a second, where the standard library's own hedged `Sign` runs on it. The standard library's key expansion leaves a heap copy nothing can wipe, so it is copied into `internal/mldsa`, changed to write into the buffer, and checked against the standard library's in every process before a key is built. The per-signature secrets reach 66 KiB down the stack, past the core's 32 KiB legacy band, so `Sign` wipes a 96 KiB band of its own, on a stack the collector will not move meanwhile. `Seal` and `Unseal` cover both buffers. Absent from builds made with Go 1.26 | **contained** |
 | `GenerateDicewarePassphrase` | assembled in the buffer's own memory, no intermediate string; every draw reads the whole wordlist | **contained** |
@@ -235,13 +235,18 @@ The standard library returns the message it recovers in a heap slice nothing
 outside it can wipe, and with the public key that message gives the shared
 key. The copy keeps it on the stack; the arithmetic is unchanged.
 
-It is held to the original two ways: the functions copied verbatim are pinned
+It is held to the original: the functions copied verbatim are pinned
 text-identical to the toolchain's, and keys, shared keys and implicit-rejection
-keys are compared with `crypto/mlkem`'s over 100 seeds per parameter set. What
-it gives up is Go's FIPS 140-3 validation, which covers the original and not a copy. If you
-need a validated module to perform the decapsulation, use `crypto/mlkem` and
-accept the heap copy, or build with `GOEXPERIMENT=runtimesecret`, which erases
-it. Encapsulation is not copied; `Encapsulate` and `Encapsulate1024` run the
+keys are compared with `crypto/mlkem`'s over 100 seeds per parameter set. The
+modified functions may differ from the toolchain's only by the listed
+substitutions, and a change to them upstream fails the tests. What the copy
+gives up is Go's FIPS 140-3 validation, which covers the frozen module versions
+a program selects with `GOFIPS140`, not a copy. Nothing here checks for FIPS
+mode: the ML-KEM types, like the in-place Ed25519 and X25519 ones, run
+unchanged under `GODEBUG=fips140=only`. If you need a validated module to
+perform the decapsulation, use `crypto/mlkem` in a program built with
+`GOFIPS140=certified` and accept the heap copy, or add
+`GOEXPERIMENT=runtimesecret`, which erases it. Encapsulation is not copied; `Encapsulate` and `Encapsulate1024` run the
 standard library's.
 
 ### A fork of `golang.org/x/crypto/argon2`

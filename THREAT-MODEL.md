@@ -479,9 +479,10 @@ ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
   key expansion and decapsulation and leave nothing behind on any build;
   `MLDSASigner` (Go 1.27+) copies key expansion only and signs with the
   standard library's own code on a key in locked memory. The copies are
-  pinned to the toolchain's source and compared with its results. They are
+  pinned to the toolchain's source, the functions they modify included, and
+  compared with its results. They are
   outside Go's FIPS 140-3 module: a deployment that needs a validated module to
-  decapsulate must use `crypto/mlkem` directly.
+  decapsulate must use `crypto/mlkem` directly, built with `GOFIPS140`.
 
 ## Composition
 
