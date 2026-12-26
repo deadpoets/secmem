@@ -82,6 +82,25 @@ func (k *MLKEM768Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, erro
 	return nil, nil
 }
 
+// MLDSASigner's Parameters returns crypto/mldsa.Parameters in the library;
+// the stub returns a stand-in, since only the shape is compared and
+// crypto/mldsa is not in every toolchain this fixture builds with.
+type MLDSASigner struct{}
+
+func (s *MLDSASigner) WithSeed(fn func(seed []byte) error) error { return nil }
+func (s *MLDSASigner) Destroy() error                            { return nil }
+func (s *MLDSASigner) Public() crypto.PublicKey                  { return nil }
+func (s *MLDSASigner) Equal(x crypto.PublicKey) bool             { return false }
+func (s *MLDSASigner) Parameters() struct{}                      { return struct{}{} }
+
+func (s *MLDSASigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) ([]byte, error) {
+	return nil, nil
+}
+
+func (s *MLDSASigner) SignMessage(_ io.Reader, msg []byte, opts crypto.SignerOpts) ([]byte, error) {
+	return nil, nil
+}
+
 // Constructors and owned types for the strict fixtures. Every one hands the
 // caller something with a Destroy to call: a concrete key, the Signer
 // interface the parsers return, a locked Argon2 workspace.

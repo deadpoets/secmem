@@ -32,6 +32,10 @@ mark the stability commitment.
   `AllowHeapTransients()`. Deterministic signing is not offered. Built with
   Go 1.27 or later only: the module's `go` directive stays at 1.26, where the
   type does not exist. Adding API makes this a minor release.
+- **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
+  on a signer from inside its own `WithSeed` closure is reported, like the
+  other keys: `Sign` asks the seed's buffer whether it is sealed, a read
+  acquire on the lock the borrow holds.
 
 ### Changed
 

@@ -274,6 +274,19 @@ func otherKeysInsideOwnBorrow(e *secmemcrypto.ECDSASigner, r *secmemcrypto.RSASi
 	})
 }
 
+// mldsaInsideOwnBorrow: Sign borrows the expanded key's buffer, not the
+// seed's, but asks the seed's buffer whether it is sealed, a read acquire
+// on the lock WithSeed holds.
+func mldsaInsideOwnBorrow(s *secmemcrypto.MLDSASigner, msg []byte) {
+	_ = s.WithSeed(func([]byte) error {
+		_, _ = s.Sign(nil, msg, nil)        // want `secmem-lint: Sign called on the same key`
+		_, _ = s.SignMessage(nil, msg, nil) // want `secmem-lint: SignMessage called on the same key`
+		_ = s.Public()                      // ok
+		_ = s.Parameters()                  // ok
+		return nil
+	})
+}
+
 // keyBehindInterface: the same signer reached through an interface is still
 // the same key, so the method's name decides.
 func keyBehindInterface(s *secmemcrypto.Ed25519Signer, msg []byte) {

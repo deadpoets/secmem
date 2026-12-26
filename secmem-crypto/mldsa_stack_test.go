@@ -11,8 +11,10 @@ package secmemcrypto
 
 import (
 	"bytes"
+	"fmt"
 	"crypto/mldsa"
 	"runtime/debug"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -76,13 +78,17 @@ func mldsaStackProbeOnce(op func()) (snap []byte, depth int, moved bool) {
 	top := uintptr(unsafe.Pointer(&anchor))
 	mldsaPaintStack()
 	op()
-	lo := top - uintptr(mldsaPaintSize) + mldsaSnapLo
-	//nolint:gosec,govet // G103, unsafeptr: dead stack below this frame, inside the range the paint just grew the stack over.
-	copy(snap, unsafe.Slice((*byte)(unsafe.Pointer(lo)), len(snap)))
 	//nolint:gosec // G103: as above.
 	if uintptr(unsafe.Pointer(&anchor)) != top {
-		return nil, 0, true
+		return nil, 0, true // checked before the read: a moved stack may not extend this far down
 	}
+	// Dead stack below this frame, inside the range the paint just grew the
+	// stack over. unsafe.Add from the anchor's own pointer, not a uintptr
+	// turned back into one, which vet's unsafeptr check rightly rejects.
+	//nolint:gosec // G103: audited, as above.
+	low := unsafe.Add(unsafe.Pointer(&anchor), -(mldsaPaintSize - mldsaSnapLo))
+	copy(snap, unsafe.Slice((*byte)(low), len(snap)))
+	lo := uintptr(low)
 	for i, c := range snap {
 		if c != mldsaPaintByte {
 			return snap, int(top - (lo + uintptr(i))), false
@@ -108,6 +114,27 @@ func mldsaDeepResidue(snap []byte, depthOf func(i int) int) int {
 		}
 	}
 	return n
+}
+
+// mldsaResidueWhere describes, for a failure message, the runs of bytes
+// mldsaDeepResidue counts: each run's depth and its bytes, first 16 runs.
+func mldsaResidueWhere(snap []byte, depthOf func(i int) int) string {
+	var b strings.Builder
+	runs := 0
+	for i := 0; i < len(snap) && runs < 16; i++ {
+		d := depthOf(i)
+		if d < mldsaProbeSkip || d >= mldsaStackBand || snap[i] == 0 || snap[i] == mldsaPaintByte {
+			continue
+		}
+		j := i
+		for j < len(snap) && snap[j] != 0 && snap[j] != mldsaPaintByte {
+			j++
+		}
+		fmt.Fprintf(&b, "%d: %x; ", d, snap[i:j])
+		runs++
+		i = j
+	}
+	return b.String()
 }
 
 func mldsaProbeSigner(t *testing.T, params mldsa.Parameters) (*MLDSASigner, []byte) {
@@ -206,13 +233,19 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 			}
 
 			var left int
+			var where string
 			for i := range 8 {
 				snap, _ := mldsaStackProbe(t, func() {
 					if _, err := k.Sign(nil, []byte{byte(i)}, nil); err != nil {
 						t.Error(err)
 					}
 				})
-				left = max(left, mldsaDeepResidue(snap, mldsaSnapDepth))
+				if n := mldsaDeepResidue(snap, mldsaSnapDepth); n > left {
+					left, where = n, mldsaResidueWhere(snap, mldsaSnapDepth)
+				}
+			}
+			if where != "" {
+				t.Logf("%s: left at (depth below the probe: bytes) %s", params, where)
 			}
 			t.Logf("%s: %d bytes left on the dead stack after Sign; %d under Scrub alone", params, left, control)
 			if left > 0 {
