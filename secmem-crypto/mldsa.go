@@ -55,9 +55,10 @@ import (
 // value — stay on the goroutine stack, up to about 66 KiB of it. That is
 // wider than the 32 KiB band [secmem.Scrub] wipes on a build without
 // GOEXPERIMENT=runtimesecret, so Sign wipes a wider band of its own (see
-// mldsaStackBand) before and after the standard library runs. The residue
-// tests find none of the key's encodings outside locked memory after any
-// number of signatures, on either kind of build.
+// mldsaStackBand) before and after the standard library runs. Measured:
+// after Sign the dead stack it used reads back as zero, and the residue
+// scan finds that signatures add no encoding of the key outside locked
+// memory, on either kind of build.
 //
 // Signing is hedged ([mldsa.PrivateKey.Sign]): the randomness comes from
 // the standard library's internal generator, not from the io.Reader
