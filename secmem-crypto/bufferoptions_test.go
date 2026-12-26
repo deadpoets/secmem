@@ -200,7 +200,7 @@ func TestAllocatingEntryPointsTakeOptions(t *testing.T) {
 	// string is the shape the secret scanner's generic-key rule matches.
 	for _, known := range strings.Fields(`
 		GenerateEd25519Signer ParsePrivateKey ParsePrivateKeyWithPassphrase X25519Key.SharedSecret
-		MLKEM768Key.Decapsulate Ed25519Signer.MarshalOpenSSHPrivateKey BcryptPBKDFInto HKDFSHA256Into
+		MLKEM768Key.Decapsulate MLKEM1024Key.Decapsulate Encapsulate1024 Ed25519Signer.MarshalOpenSSHPrivateKey BcryptPBKDFInto HKDFSHA256Into
 		NewArgon2Pool GenerateDicewarePassphrase Encapsulate GenerateRSASigner
 	`) {
 		if !reaches[known] {
@@ -381,6 +381,19 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 		ek, err := k.EncapsulationKeyBytes()
 		ok(err)
 		ct, ss, err := Encapsulate(ek, with)
+		ok(err)
+		ss.Destroy()
+		got, err := k.Decapsulate(ct)
+		ok(err)
+		got.Destroy()
+	})
+	measure("GenerateMLKEM1024Key, Encapsulate1024, Decapsulate", 3, func() {
+		k, err := GenerateMLKEM1024Key(with)
+		ok(err)
+		defer k.Destroy()
+		ek, err := k.EncapsulationKeyBytes()
+		ok(err)
+		ct, ss, err := Encapsulate1024(ek, with)
 		ok(err)
 		ss.Destroy()
 		got, err := k.Decapsulate(ct)

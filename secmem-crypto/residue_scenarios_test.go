@@ -27,6 +27,7 @@ import (
 	"errors"
 	"hash"
 	"io"
+	"reflect"
 	"runtime"
 	"slices"
 	"sync/atomic"
@@ -718,6 +719,101 @@ var residueScenarios = []residueScenario{
 		},
 	},
 	{
+		// Everything the two MLKEM768Key scenarios hunt for, the recovered
+		// message included: internal/mlkem keeps it on the stack.
+		name: "MLKEM1024Key", class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			seed, m := residueRandom(t, 64), residueRandom(t, 32)
+			dk, err := mlkem.NewDecapsulationKey1024(seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shared, ct, err := mlkemtest.Encapsulate1024(dk.EncapsulationKey(), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The secret polynomials in the layout both the standard library
+			// and internal/mlkem use: 16-bit coefficients in memory order.
+			v, err := mlkem1024SecretVector(dk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := sha3.Sum512(append(slices.Clone(seed[:32]), 4))
+			h := sha3.Sum256(dk.EncapsulationKey().Bytes())
+			kr := sha3.Sum512(append(slices.Clone(m), h[:]...))
+			j := sha3.NewSHAKE256()
+			j.Write(seed[32:])
+			j.Write(ct)
+			absorbed := sha3State(t, j)
+			_, _ = j.Read(make([]byte, 32))
+			return seed, ct, []residuePattern{
+				{"d", seed[:32]},
+				{"z", seed[32:]},
+				{"s", v},
+				{"sigma", g[32:]},
+				{"m", m},
+				{"r", kr[32:]},
+				{"J(z||c)-absorbed", absorbed},
+				{"J(z||c)-squeezed", sha3State(t, j)},
+				{"shared-key", shared},
+			}
+		},
+		victim: func(buf *secmem.SecureBuffer, aux []byte) (func() error, func() error, error) {
+			k, err := NewMLKEM1024Key(buf)
+			if err != nil {
+				return nil, nil, err
+			}
+			op := func() error {
+				ss, err := k.Decapsulate(aux)
+				if err != nil {
+					return err
+				}
+				return ss.Destroy()
+			}
+			return op, k.Destroy, nil
+		},
+	},
+	{
+		// Encapsulate/shared-key, for Encapsulate1024.
+		name: "Encapsulate1024/shared-key", class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			seed, m := residueRandom(t, 64), residueRandom(t, 32)
+			dk, err := mlkem.NewDecapsulationKey1024(seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ek := dk.EncapsulationKey().Bytes()
+			h := sha3.Sum256(ek)
+			sum := sha3.Sum512(append(slices.Clone(m), h[:]...))
+			return m, ek, []residuePattern{
+				{"m", m},
+				{"shared-key", sum[:32]},
+				{"r", sum[32:]},
+			}
+		},
+		victim: func(buf *secmem.SecureBuffer, aux []byte) (func() error, func() error, error) {
+			ek, err := mlkem.NewEncapsulationKey1024(aux)
+			if err != nil {
+				return nil, nil, err
+			}
+			op := func() error {
+				_, ss, err := encapsulateInto(nil, func() (shared, ct []byte, err error) {
+					err = buf.WithBytesErr(func(m []byte) error {
+						var e error
+						shared, ct, e = mlkemtest.Encapsulate1024(ek, m)
+						return e
+					})
+					return shared, ct, err
+				})
+				if err != nil {
+					return err
+				}
+				return ss.Destroy()
+			}
+			return op, buf.Destroy, nil
+		},
+	},
+	{
 		name: "ECDSASigner/P-256", class: residueTransient,
 		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
 			k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -941,6 +1037,21 @@ func mlkemVictim(buf *secmem.SecureBuffer, aux []byte) (func() error, func() err
 		return ss.Destroy()
 	}
 	return op, k.Destroy, nil
+}
+
+// mlkem1024SecretVector is the decryption key s inside crypto/mlkem's
+// expanded key, found the way mlkemwipe.go finds the 768 one.
+func mlkem1024SecretVector(dk *mlkem.DecapsulationKey1024) ([]byte, error) {
+	keyOff, inner, err := mlkemInnerType(reflect.TypeOf(dk))
+	if err != nil {
+		return nil, err
+	}
+	off, size, err := mlkemArrayField(inner, "s")
+	if err != nil {
+		return nil, err
+	}
+	key := *(*unsafe.Pointer)(unsafe.Add(unsafe.Pointer(dk), keyOff))
+	return bytes.Clone(unsafe.Slice((*byte)(unsafe.Add(key, off)), size)), nil
 }
 
 var residueSink []byte

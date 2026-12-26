@@ -32,7 +32,8 @@ import (
 // accepts that residual passes [AllowHeapTransients]; a caller who does not
 // should build with the experiment or keep the key in an HSM or KMS.
 // Ed25519 and X25519 keys, which this module operates on in place, and
-// [Encapsulate], which leaves nothing behind, are never refused.
+// [MLKEM1024Key], [Encapsulate] and [Encapsulate1024], which leave nothing
+// behind, are never refused.
 var ErrHeapTransients = errors.New("secmemcrypto: operation would leave key material on the unprotected heap on this build")
 
 // Option configures a constructor, parser or derivation in this package.
@@ -67,7 +68,7 @@ func (b bufferOptions) newBuffer(raw []byte) (*secmem.SecureBuffer, error) {
 // BufferOptions passes core options to every [secmem.SecureBuffer] the call
 // allocates: the buffer a constructor or generator returns inside its key,
 // the outputs a key's methods return later ([X25519Key.SharedSecret],
-// [MLKEM768Key.Decapsulate], the Ed25519 Marshal forms — a key keeps the
+// [MLKEM768Key.Decapsulate], [MLKEM1024Key.Decapsulate], the Ed25519 Marshal forms — a key keeps the
 // options it was built with), and the locked scratch a derivation or a
 // parser uses and frees within the call.
 //
@@ -116,7 +117,8 @@ func BufferOptions(opts ...secmem.Option) Option {
 // decapsulation's shared key, so the question is whether those session keys
 // may sit in unwiped heap memory until the collector reuses it. It has no
 // effect on a GOEXPERIMENT=runtimesecret build, where nothing is refused, nor
-// on Ed25519, X25519 or [Encapsulate], which never make the copies.
+// on Ed25519, X25519, [MLKEM1024Key], [Encapsulate] or [Encapsulate1024],
+// which never make the copies.
 func AllowHeapTransients() Option {
 	return func(o *options) { o.allowHeapTransients = true }
 }
@@ -166,7 +168,7 @@ func (o options) checkHeapTransientsHash(op string) error {
 	return fmt.Errorf("%s: %w (use a SHA-2 or SHA-3 hash, which run in place, build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, or pass AllowHeapTransients to accept the residual)", op, ErrHeapTransients)
 }
 
-// checkHeapTransients is the gate every RSA, ECDSA and ML-KEM constructor
+// checkHeapTransients is the gate every RSA, ECDSA and ML-KEM-768 constructor
 // calls before touching key material; op names the constructor for the
 // error.
 func (o options) checkHeapTransients(op string) error {

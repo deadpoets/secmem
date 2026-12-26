@@ -454,9 +454,9 @@ hash. The `secmem-crypto` README lists each.
 
 ## Post-quantum posture
 
-The `secmem-crypto` module ships `MLKEM768Key`, at-rest custody for an
-ML-KEM-768 (FIPS 203) decapsulation secret. Be precise about what that is
-and is not.
+The `secmem-crypto` module ships `MLKEM768Key` and `MLKEM1024Key`, custody for
+ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
+204) signer. Be precise about what they are and are not.
 
 - **It is memory hardening applied to a post-quantum key, not a
   post-quantum protocol.** `MLKEM768Key` keeps the 64-byte KEM seed off the
@@ -486,15 +486,14 @@ and is not.
   preference) since Go 1.24. secmem-crypto hardens where a long-lived KEM
   secret *lives*; it is not a substitute for a post-quantum handshake.
 
-- **Post-quantum signatures (ML-DSA / FIPS 204) are deferred, deliberately.**
-  `crypto/mldsa` ships in the standard library from Go 1.27, but these
-  modules' floor is Go 1.26, where it does not exist, and its signing path
-  uses about 66 KiB of stack (measured on go1.27.1), twice the 32 KiB band a
-  legacy `Scrub` window wipes. secmem-crypto will not vendor a third-party PQ
-  implementation — the same discipline that governs the rest of the module:
-  work around the standard library only where it is broken for off-heap keys,
-  never merely to add an algorithm. A hardened ML-DSA signer follows once the
-  floor reaches Go 1.27 and the window covers that path.
+- **ML-KEM-1024 and ML-DSA run on code copied from the standard library,
+  where its own code leaves a secret on the heap.** `MLKEM1024Key` copies key
+  expansion and decapsulation and leaves nothing behind on any build;
+  `MLDSASigner` (Go 1.27+) copies key expansion only and signs with the
+  standard library's own code on a key in locked memory. The copies are
+  pinned to the toolchain's source and compared with its results. They are
+  outside Go's FIPS 140-3 module: a deployment that needs a validated module to
+  decapsulate must use `crypto/mlkem` directly.
 
 ## Composition
 

@@ -10,7 +10,7 @@
 // of [ParsePrivateKeyWithPassphrase]. Or copied through the Go heap by a
 // standard-library primitive that has no in-place API, with every copy this
 // module can reach wiped before return and every copy it cannot named in the
-// documentation (RSA, ECDSA, ML-KEM, and HKDF or HMAC over any other hash,
+// documentation (RSA, ECDSA, ML-KEM-768, and HKDF or HMAC over any other hash,
 // which are refused on a legacy build unless opted in). The module README
 // classifies every entry point.
 //
@@ -37,7 +37,9 @@
 // [WithAESGCM] lends AES-GCM whose key schedule is wiped when the callback
 // returns. Key agreement: [X25519Key]; ML-KEM-768 via [MLKEM768Key], refused
 // on a legacy build like RSA and ECDSA because each decapsulation leaves that
-// ciphertext's shared key on the heap, and [Encapsulate], which is not.
+// ciphertext's shared key on the heap; ML-KEM-1024 via [MLKEM1024Key], which
+// leaves nothing and is never refused; and the sender sides, [Encapsulate] and
+// [Encapsulate1024], which are not refused either.
 // Passphrases:
 // [GenerateDicewarePassphrase].
 //

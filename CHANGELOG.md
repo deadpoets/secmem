@@ -28,6 +28,17 @@ mark the stability commitment.
   a stack the collector cannot move and wipes the 96 KiB below it.
   Deterministic signing is not offered. Go 1.27 or later only: the module's
   `go` directive stays at 1.26, where the type does not exist.
+- **`secmem-crypto`: `MLKEM1024Key`, an ML-KEM-1024 (FIPS 203) decapsulation
+  key** (`GenerateMLKEM1024Key`, `NewMLKEM1024Key`), and `Encapsulate1024` for
+  the sender. It has `MLKEM768Key`'s methods, but leaves nothing on the heap on
+  any build, so it needs no `AllowHeapTransients`. The standard library leaves
+  each ciphertext's recovered message in a heap slice nothing can wipe, so
+  decapsulation runs on a copy of its code that keeps the message on the stack
+  (`internal/mlkem`, pinned to the original and compared with it). That copy is
+  outside Go's FIPS 140-3 module; where a validated module must decapsulate, use
+  `crypto/mlkem`. `MLKEM768Key` is unchanged.
+- **`secmem-lint`: knows `MLKEM1024Key`.** Calling `Decapsulate` or `Destroy`
+  on a key from inside its own `WithSeed` closure is reported.
 - **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
   on a signer from inside its own `WithSeed` closure is reported, like the
   other keys: `Sign` asks the seed's buffer whether it is sealed, a read

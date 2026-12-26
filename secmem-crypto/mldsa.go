@@ -71,7 +71,7 @@ import (
 // as it is. It does so only while less than a quarter of the stack is in use.
 // On a legacy build construction and Sign therefore run on a goroutine of
 // their own, whose stack is always more than a quarter full while it holds a
-// secret; see runMLDSA. On a runtimesecret build the runtime erases a stack
+// secret; see runHeld. On a runtimesecret build the runtime erases a stack
 // it moves off, and no goroutine is started.
 //
 // What remains is the platform's: where [secmem.Capabilities] reports
@@ -109,101 +109,6 @@ var _ Signer = (*MLDSASigner)(nil)
 
 // mldsaKeySize is the size of the value the key buffer holds.
 const mldsaKeySize = int(unsafe.Sizeof(mldsa.PrivateKey{}))
-
-// mldsaStackBand is how much stack below the signing call Sign zeroes,
-// before and after the standard library runs. go1.27.5's ML-DSA sign
-// reaches about 66 KiB below its caller (signInternal's own frame is 62.6
-// KiB: every polynomial vector it works on is a stack array) and key
-// expansion less; TestMLDSASign_StackDepthWithinBand measures the
-// depth on every run and fails when it no longer fits. The band is a
-// single local array, so it must stay within the compiler's 128 KiB limit
-// for stack-allocated variables; above that it would move to the heap and
-// wipe nothing.
-//
-// The entry wipe also grows the goroutine's stack to the band's depth
-// before any secret is on it, so that the standard library's deep frames
-// do not trigger a stack copy mid-signature. runMLDSA keeps the collector
-// from shrinking it again.
-const mldsaStackBand = 96 << 10
-
-// wipeMLDSAStackBand zeroes mldsaStackBand bytes of stack directly below
-// its caller's frame: declaring the array zeroes it, and passing it to a
-// function the compiler cannot see into keeps that zeroing from being
-// eliminated as a dead store. Plain stores, not the cache-flushing wipe
-// SecureWipe performs, because this is stack the goroutine is about to use
-// again. Must not be inlined: the band must be a frame of its own, at the
-// depth of the call it cleans.
-//
-//go:noinline
-func wipeMLDSAStackBand() {
-	var band [mldsaStackBand]byte
-	mldsaBandKeep(&band)
-}
-
-// mldsaBandKeep does nothing, out of the compiler's sight: a call it cannot
-// inline might read the array, so the zeroing before it must happen.
-// TestMLDSASign_LeavesNoStackResidue fails if it ever stops happening.
-//
-//go:noinline
-func mldsaBandKeep(*[mldsaStackBand]byte) {}
-
-// mldsaStackHold is the frame runMLDSA keeps live above the work on its
-// goroutine. A goroutine's stack is a power of two and grows only as far as
-// it must: the hold and the band together need more than 128 KiB and, with
-// everything else on that stack, less than 256, so the stack is 256 KiB
-// once the entry wipe has run. shrinkstack leaves a stack alone while a
-// quarter of it, 64 KiB, is in use, and the hold alone is more than that.
-// TestMLDSA_StackStaysPut forces collections inside the window to check it.
-const mldsaStackHold = 72 << 10
-
-// runMLDSA runs fn, which handles key material through frames up to
-// mldsaStackBand deep, inside a Scrub window on a stack the collector will
-// not move while fn or its wipes run.
-//
-// On a runtimesecret build the runtime erases a stack it moves a secret
-// window off, so fn runs on the caller's goroutine. On any other it runs on
-// a new one: how much of the caller's stack is in use, and how large that
-// stack is, are not this package's to know, and holding a quarter of an
-// arbitrary stack is not possible.
-//
-// A panic in fn (only a caller's SignerOpts can raise one) is re-raised on
-// the caller's goroutine. A runtime.Goexit there ends the new goroutine and
-// is reported as an error.
-func runMLDSA(fn func() error) error {
-	if secmem.RuntimeSecretActive() {
-		return secmem.ScrubErr(fn)
-	}
-	err := errMLDSAGoexit
-	var panicked any
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		defer func() { panicked = recover() }()
-		err = holdMLDSAStack(fn)
-	}()
-	<-done
-	if panicked != nil {
-		panic(panicked)
-	}
-	return err
-}
-
-var errMLDSAGoexit = errors.New("secmemcrypto: ML-DSA: runtime.Goexit called during the operation")
-
-// holdMLDSAStack runs fn under a frame of mldsaStackHold bytes. The array
-// holds nothing; its place on the stack is the point.
-//
-//go:noinline
-func holdMLDSAStack(fn func() error) error {
-	var hold [mldsaStackHold]byte
-	mldsaHoldKeep(&hold)
-	err := secmem.ScrubErr(fn)
-	mldsaHoldKeep(&hold)
-	return err
-}
-
-//go:noinline
-func mldsaHoldKeep(*[mldsaStackHold]byte) {}
 
 // mldsaLayoutErr reports, once per process, whether the standard library's
 // mldsa.PrivateKey is still the value this package builds. First, that it
@@ -368,7 +273,7 @@ func newMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, b buf
 		return nil, fmt.Errorf("secmemcrypto: allocate ML-DSA key buffer: %w", err)
 	}
 	var pubBytes []byte
-	err = runMLDSA(func() error {
+	err = runHeld(func() error {
 		return seedBuf.WithBytesErr(func(seed []byte) error {
 			return keyBuf.WithBytesErr(func(region []byte) error {
 				var e error
@@ -399,8 +304,8 @@ func expandMLDSAInto(region []byte, params mldsa.Parameters, seed []byte) (pub [
 	}
 	//nolint:gosec // G103: audited — the same view mldsaRegionKey just checked, as the type of identical layout this package writes (mldsaLayoutErr).
 	dst := (*keygen.PrivateKey)(unsafe.Pointer(unsafe.SliceData(region)))
-	wipeMLDSAStackBand()
-	defer wipeMLDSAStackBand()
+	wipeWideBand()
+	defer wipeWideBand()
 	if !keygen.ExpandInto(dst, (*[mldsa.PrivateKeySize]byte)(seed), mldsaSet(params)) {
 		return nil, errMLDSAParams
 	}
@@ -449,7 +354,7 @@ func (s *MLDSASigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) 
 		return nil, fmt.Errorf("secmemcrypto: sign: %w", secmem.ErrSealed)
 	}
 	var sig []byte
-	err := runMLDSA(func() error {
+	err := runHeld(func() error {
 		var e error
 		sig, e = s.signHere(message, opts)
 		return e
@@ -460,7 +365,7 @@ func (s *MLDSASigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) 
 	return sig, nil
 }
 
-// signHere signs on the current goroutine's stack; runMLDSA supplies one it
+// signHere signs on the current goroutine's stack; runHeld supplies one it
 // is safe on.
 func (s *MLDSASigner) signHere(message []byte, opts crypto.SignerOpts) (sig []byte, err error) {
 	err = s.keyBuf.WithBytesErr(func(region []byte) error {
@@ -480,8 +385,8 @@ func signMLDSAInPlace(region, message []byte, opts crypto.SignerOpts) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	wipeMLDSAStackBand()
-	defer wipeMLDSAStackBand()
+	wipeWideBand()
+	defer wipeWideBand()
 	return sk.Sign(nil, message, opts)
 }
 
