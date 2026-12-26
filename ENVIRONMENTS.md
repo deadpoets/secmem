@@ -105,7 +105,7 @@ in force" — which `Probe` answers.
 
 Run on 2026-11-21 at commit `6de8fc3`: rootless podman 6.0.2 (a podman machine
 on WSL2, kernel 6.18.26.1-microsoft-standard-WSL2, which charges secretmem at
-`mmap`), image `golang:1.27.4-bookworm`, podman's default seccomp profile in
+`mmap`), image `golang:1.27.5-bookworm`, podman's default seccomp profile in
 filter mode, container uid 0 mapped to an ordinary host uid, no
 `CAP_IPC_LOCK` in the container's capability set. `Probe` inside it:
 

@@ -13,7 +13,7 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
-## [1.0.0-rc.4] - 2026-11-23
+## [1.0.0-rc.4] - 2026-12-25
 
 The fourth release candidate for 1.0: one fix on top of rc.3, for Linux
 kernels with pages larger than 16 KiB. The same fix is in 0.8.2 for the 0.8
@@ -25,6 +25,8 @@ line. A pre-release is never selected by `go get` on its own; ask for
 - **`KERNELS.md`: the first row for 1.0.0-rc.3**, Ubuntu 26.04.1's
   7.0.0-44-generic on amd64, a kernel that charges `memfd_secret` per fault.
   Every stage passed, 3/3 proofs.
+- **`go.mod` carries `toolchain go1.27.5`**, the release CI pins. CI moves to
+  go1.27.5 and go1.26.12, both security releases.
 
 ### Fixed
 
@@ -38,10 +40,15 @@ line. A pre-release is never selected by `go get` on its own; ask for
   gauntlet on Ubuntu's 7.0.0-38-generic-64k; 4 KiB and 16 KiB pages were
   never affected.
 
-## [0.8.2] - 2026-11-23
+## [0.8.2] - 2026-12-25
 
 A maintenance release from the `release/v0.8` branch: the one fix below, on
-top of 0.8.1.
+top of 0.8.1, and the Go toolchain move.
+
+### Changed
+
+- **`go.mod` carries `toolchain go1.27.5`**, the release CI pins. CI moves to
+  go1.27.5 and go1.26.12, both security releases.
 
 ### Fixed
 
