@@ -10,17 +10,30 @@ const vecClearControlAvailable = true
 // nothing else changed: same pin, same reserve-then-wipe, same recover-then-
 // re-raise through scrubCall. It is the control for the vector-clear proof —
 // what the window's exit sequence leaves in the registers when nothing clears
-// them — and it must stay in step with Scrub in scrub_legacy.go, minus the
-// one line under test.
+// them. It runs scrubHereNoClear without the held frames above it, which play
+// no part between fn's return and the clear. TestVecClearControl_IsScrubMinusTheClear
+// keeps both in step with scrub_legacy.go.
 func legacyWindowNoClear(fn func()) {
 	var window preemptWindow
 	suppressAsyncPreempt(&window)
 	defer window.restore()
 
-	wipeScratchFrameFull()
-	p, panicked := scrubCall(fn)
-	wipeScratchFrameFull()
+	p, panicked, _ := scrubHereNoClear(fn, nil)
 	if panicked {
 		panic(p)
 	}
+}
+
+// scrubHereNoClear is scrubHere minus the one line under test.
+//
+//go:noinline
+func scrubHereNoClear(fn func(), fnErr func() error) (p any, panicked bool, err error) {
+	wipeScratchFrameFull()
+	if fn != nil {
+		p, panicked = scrubCall(fn)
+	} else {
+		p, panicked, err = scrubCallErr(fnErr)
+	}
+	wipeScratchFrameFull()
+	return p, panicked, err
 }

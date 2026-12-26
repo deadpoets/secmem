@@ -17,8 +17,8 @@ locks: nothing outside it after construction, between operations, after garbage
 collection, or after `Destroy`, on both kinds of build. During an operation the
 key is in the stack and registers of the goroutine running it (for `WithAESGCM`,
 also in two heap objects for the length of the callback), and those are wiped
-when the operation returns. On a legacy build a garbage collection *during* an
-operation can defeat that wipe for the older types: see
+when the operation returns. Whether that also holds when a garbage collection
+lands *during* an operation depends on the core release in use: see
 [A collection during an operation](#a-collection-during-an-operation).
 
 **Protected at rest only.** The durable copy is protected as above, but every
@@ -135,18 +135,21 @@ happens while an operation has key material on the stack, the wipe at the end
 cleans the new stack and the old one keeps what it held until it is reused.
 
 - **`runtime/secret` builds** are not affected: the runtime erases the old stack.
-- **`MLKEM768Key`, `MLKEM1024Key`, `Encapsulate`, `Encapsulate1024` and
-  `MLDSASigner`** are not affected on any build with inlining on: they work on
-  a goroutine that keeps more than a quarter of its stack in use.
-- **Everything else that works on the stack is affected on a legacy build**:
-  Ed25519, X25519, HKDF, HMAC, Argon2, and parsing key files. They run inside
-  `secmem.Scrub` on the caller's goroutine. With the collector running without
-  pause and every operation on a new goroutine, the residue scan finds Ed25519
-  scalars and nonces, X25519 scalars, HMAC states and derived keys within a
-  second. An ordinary program collects far less often, so the chance per
-  operation is small, but it is not zero, and a long-running signer performs
-  many. The *Protected* rows for these types were measured with collections
-  between operations, not during them.
+- **Legacy builds on amd64 and arm64** are not affected with core 0.8.3,
+  1.0.0-rc.5 or later. `secmem.Scrub`, which every operation here runs in, keeps
+  more than a quarter of the stack in use while its window is open, so the
+  collector leaves it alone. `MLKEM768Key`, `MLKEM1024Key`, `Encapsulate`,
+  `Encapsulate1024` and `MLDSASigner` need more stack than `Scrub` covers and do
+  the same themselves, whatever the core release.
+- **With an older core, the other types are affected on a legacy build**:
+  Ed25519, X25519, HKDF, HMAC, Argon2, and parsing key files. With the collector
+  running without pause and every operation on a new goroutine, the residue scan
+  finds Ed25519 scalars and nonces, X25519 scalars, HMAC states and derived keys
+  within a second. An ordinary program collects far less often, so the chance
+  per operation is small, but a long-running signer performs many. Upgrade the
+  core: `go get github.com/deadpoets/secmem@v0.8.3`.
+- **Your own code** is covered inside `Scrub`, not outside it: a secret on the
+  stack in a bare `WithBytes` callback can be left behind this way.
 
 ## Build the program with inlining on
 

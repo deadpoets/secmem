@@ -192,6 +192,9 @@ func TestKeyResidueVictim(t *testing.T) {
 }
 
 const (
+	// scrubHoldsSince is the first core release whose legacy Scrub keeps the
+	// collector from moving the stack it runs on.
+	scrubHoldsSince = "v0.8.3"
 	// residueStressTime is how long each 'x' command operates for.
 	residueStressTime = 300 * time.Millisecond
 	// residueDeepStack is the stack 'p' parks a goroutine on. A victim has
@@ -239,7 +242,7 @@ func residueOpsUnderGC(op func() error, d time.Duration) error {
 
 // TestKeyResidue_UnderCollections is TestKeyResidue's "used" phase with the
 // collector running during the operations, where that test runs it between
-// them, for the entry points that promise a stack it does not move. Each runs
+// them, for every entry point that promises to leave nothing. Each runs
 // with the runtime's ordinary starting stack size and with one raised by a
 // deep goroutine elsewhere in the process.
 func TestKeyResidue_UnderCollections(t *testing.T) {
@@ -252,12 +255,15 @@ func TestKeyResidue_UnderCollections(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, sc := range residueScenarios {
-		if !sc.heldStack {
+		if sc.class != residueContained || sc.needsPreemption {
 			continue
 		}
 		for _, deep := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/deep=%v", sc.name, deep), func(t *testing.T) {
 				t.Parallel()
+				if v := coreReleaseVersion(); !sc.heldStack && v != "" && releaseBefore(v, scrubHoldsSince) {
+					t.Skipf("this module resolves core %s; Scrub keeps the collector from moving the stack from %s", v, scrubHoldsSince)
+				}
 				secret, aux, pats := sc.material(t)
 				v := startResidueVictim(t, exe, sc, secret, aux)
 				if deep {
