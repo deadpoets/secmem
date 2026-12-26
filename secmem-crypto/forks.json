@@ -44,7 +44,11 @@
     "seen before a dependency bump arrives, and even if none ever does.",
     "Modes: bytes (exact), code (ignore comments, blank lines and the package",
     "clause), func (one top-level function, comment lines dropped), block (a",
-    "regexp-delimited span, for golden tables)."
+    "regexp-delimited span, for golden tables). upstream-func and",
+    "upstream-files claim nothing about our copy: they record, by sha256, the",
+    "upstream text of a function carried MODIFIED and the names of the files in",
+    "its directory, because a fix there (to timing, say) changes neither our",
+    "text nor our results. forks_test.go checks them against the toolchain."
   ],
   "forks": [
     {
@@ -133,7 +137,8 @@
       "notes": "ML-DSA key expansion (FIPS 204) from the standard library's crypto/internal/fips140/mldsa, changed to write the expanded key into the caller's memory instead of a heap object nothing can wipe. Signing is not copied.",
       "upstream": {
         "kind": "goroot",
-        "paths": ["src/crypto/internal/fips140/mldsa/field.go", "src/crypto/internal/fips140/mldsa/mldsa.go"]
+        "paths": ["src/crypto/internal/fips140/mldsa/field.go", "src/crypto/internal/fips140/mldsa/mldsa.go"],
+        "packages": ["crypto/mldsa"]
       },
       "fork_point": "go1.27",
       "unchanged_through": "go1.27",
@@ -161,7 +166,9 @@
         { "mode": "func", "name": "computePublicKeyHash", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
         { "mode": "func", "name": "computeT1Hat", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
         { "mode": "func", "name": "pkEncode", "ours": "internal/mldsa/keygen.go", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go" },
-        { "mode": "block", "name": "^var zetas = [^\\n]*$", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" }
+        { "mode": "block", "name": "^var zetas = [^\\n]*$", "ours": "internal/mldsa/field.go", "theirs": "src/crypto/internal/fips140/mldsa/field.go" },
+        { "mode": "upstream-func", "name": "newPrivateKey", "theirs": "src/crypto/internal/fips140/mldsa/mldsa.go", "sha256": "546b2870b805d5cca34972f5a0e3ae68b5450e7a4166cfef98d06641bcfbbbaa" },
+        { "mode": "upstream-files", "theirs": "src/crypto/internal/fips140/mldsa", "sha256": "a2c37af55b66e5472cf1ef827fcd1c70585ccae7e3ae9178f1829180820c5942" }
       ]
     },
     {
@@ -170,7 +177,8 @@
       "notes": "ML-KEM-768 and ML-KEM-1024 key expansion and decapsulation (FIPS 203) from the standard library's crypto/internal/fips140/mlkem, changed to keep the recovered message on the stack instead of in a heap slice nothing can wipe. Encapsulation is not copied.",
       "upstream": {
         "kind": "goroot",
-        "paths": ["src/crypto/internal/fips140/mlkem/field.go", "src/crypto/internal/fips140/mlkem/mlkem768.go", "src/crypto/internal/fips140/mlkem/mlkem1024.go"]
+        "paths": ["src/crypto/internal/fips140/mlkem/field.go", "src/crypto/internal/fips140/mlkem/mlkem768.go", "src/crypto/internal/fips140/mlkem/mlkem1024.go"],
+        "packages": ["crypto/mlkem"]
       },
       "fork_point": "go1.27",
       "unchanged_through": "go1.27",
@@ -209,7 +217,16 @@
         { "mode": "func", "name": "pkeEncrypt", "ours": "internal/mlkem/mlkem768.go", "theirs": "src/crypto/internal/fips140/mlkem/mlkem768.go" },
         { "mode": "func", "name": "pkeEncrypt1024", "ours": "internal/mlkem/mlkem1024.go", "theirs": "src/crypto/internal/fips140/mlkem/mlkem1024.go" },
         { "mode": "block", "name": "^var gammas = [^\\n]*$", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
-        { "mode": "block", "name": "^var zetas = [^\\n]*$", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" }
+        { "mode": "block", "name": "^var zetas = [^\\n]*$", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
+        { "mode": "upstream-func", "name": "kemKeyGen", "theirs": "src/crypto/internal/fips140/mlkem/mlkem768.go", "sha256": "c4a9739307ad8f751c3e5c3e87f1c383d70cdd5c7331b5dae75d352eeebeac4f" },
+        { "mode": "upstream-func", "name": "kemDecaps", "theirs": "src/crypto/internal/fips140/mlkem/mlkem768.go", "sha256": "afae8da227c33fd5783def987d29c95fc2731e45f41b582e6d323bb720c62245" },
+        { "mode": "upstream-func", "name": "pkeDecrypt", "theirs": "src/crypto/internal/fips140/mlkem/mlkem768.go", "sha256": "2440a8f6a702f316ca24a10cd916ffb6f50a0f0bf0fd67a214aeeec2b27ec60e" },
+        { "mode": "upstream-func", "name": "(ek *EncapsulationKey768) bytes", "theirs": "src/crypto/internal/fips140/mlkem/mlkem768.go", "sha256": "e4d9263498363fc7bda1b414004c85b96d704c9fe30644bb65e00cd22b13c447" },
+        { "mode": "upstream-func", "name": "kemKeyGen1024", "theirs": "src/crypto/internal/fips140/mlkem/mlkem1024.go", "sha256": "5c7502bda05a17e9975439fa5826fdc2a9754f8da2e57997ee32bdffc711e578" },
+        { "mode": "upstream-func", "name": "kemDecaps1024", "theirs": "src/crypto/internal/fips140/mlkem/mlkem1024.go", "sha256": "7c761337c5d96a835efcb07ab1a56c0f8460414cbcddb3f5a16952b8aa917d29" },
+        { "mode": "upstream-func", "name": "pkeDecrypt1024", "theirs": "src/crypto/internal/fips140/mlkem/mlkem1024.go", "sha256": "92439ccee64923ee1a5e444467ab9c9e662263236bbca886ad45085b9aa0e675" },
+        { "mode": "upstream-func", "name": "(ek *EncapsulationKey1024) bytes", "theirs": "src/crypto/internal/fips140/mlkem/mlkem1024.go", "sha256": "dac6aa1c952f907c8c8a0f33fc1c8482e7e1ef13330b197594e0e6753b2f4097" },
+        { "mode": "upstream-files", "theirs": "src/crypto/internal/fips140/mlkem", "sha256": "bde53a595cf59c9bd349d154c13de07f2054be767420dc4de97e3770dfb46629" }
       ]
     },
     {

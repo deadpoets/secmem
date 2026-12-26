@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -37,6 +38,13 @@ const (
 	ModeCode  = "code"  // ignoring comments, blank lines and the package clause
 	ModeFunc  = "func"  // one top-level function, comment lines dropped
 	ModeBlock = "block" // the span matched by Name as a regexp
+
+	// The two below make no claim about our copy. They record what upstream
+	// looked like when it was taken, by hash, so that an upstream change to
+	// code this module modified, which no comparison with our text can show,
+	// is still seen.
+	ModeUpstreamFunc  = "upstream-func"  // one function of Theirs, as ModeFunc reads it
+	ModeUpstreamFiles = "upstream-files" // the names of the non-test files in directory Theirs
 )
 
 type Manifest struct {
@@ -155,14 +163,61 @@ type Upstream struct {
 	Module string   `json:"module,omitempty"`
 	Paths  []string `json:"paths,omitempty"`
 	URL    string   `json:"url,omitempty"`
+	// Packages are further import paths whose advisories concern a goroot
+	// copy: the public package in front of the internal one it came from.
+	Packages []string `json:"packages,omitempty"`
 }
 
-// Identity is one claim that a piece of this copy is unmodified.
+// Identity is one claim that a piece of this copy is unmodified, or, in the
+// upstream modes, a record of the upstream text a modified piece came from.
 type Identity struct {
 	Mode   string `json:"mode"`
 	Name   string `json:"name,omitempty"`
-	Ours   string `json:"ours"`
+	Ours   string `json:"ours,omitempty"`
 	Theirs string `json:"theirs"`
+	SHA256 string `json:"sha256,omitempty"` // the upstream modes only
+}
+
+// RecordsUpstream reports whether id is in one of the upstream modes.
+func (id Identity) RecordsUpstream() bool {
+	return id.Mode == ModeUpstreamFunc || id.Mode == ModeUpstreamFiles
+}
+
+// CheckUpstream compares an upstream-mode record with the upstream tree at
+// root. The error says what changed and gives the hash to record once the
+// change has been read and ported, or found not to apply.
+func CheckUpstream(id Identity, root string) error {
+	theirs := filepath.Join(root, filepath.FromSlash(id.Theirs))
+	var text, what string
+	switch id.Mode {
+	case ModeUpstreamFunc:
+		src, err := ReadFile(theirs)
+		if err != nil {
+			return err
+		}
+		if text, err = FuncText(src, id.Name); err != nil {
+			return fmt.Errorf("%s: %w", id.Theirs, err)
+		}
+		what = id.Name + " in " + id.Theirs + ", which this module carries modified,"
+	case ModeUpstreamFiles:
+		entries, err := os.ReadDir(theirs)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), "_test.go") {
+				text += e.Name() + "\n"
+			}
+		}
+		what = "the set of files in " + id.Theirs
+	default:
+		return fmt.Errorf("mode %q does not record upstream", id.Mode)
+	}
+	sum := sha256.Sum256([]byte(text))
+	if got := hex.EncodeToString(sum[:]); got != id.SHA256 {
+		return fmt.Errorf("%s has changed upstream: read the change and port it if it applies, then record sha256 %s", what, got)
+	}
+	return nil
 }
 
 // ReadFile reads a file this repository owns: a path named by forks.json, a

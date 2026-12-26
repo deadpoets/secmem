@@ -86,9 +86,10 @@ to contributions:
 
 `secmem-crypto` carries copies of other people's code: x/crypto's `argon2`,
 `blake2b`, `bcrypt_pbkdf`, `blowfish` and `scrypt`, the standard library's
-X25519 ladder and ML-DSA key expansion, and the EFF wordlist. Each exists because the upstream leaves key
-material in memory that nothing exported can reach — the reasons are in each
-fork's `doc.go`. A copy means the upstream's later fixes are not ours
+X25519 ladder, ML-DSA key expansion and ML-KEM decapsulation, and the EFF
+wordlist. Each code copy exists because the upstream leaves key material in
+memory that nothing exported can reach — the reasons are in each fork's
+`doc.go`. A copy means the upstream's later fixes are not ours
 automatically, so this is the standing procedure for noticing.
 
 **What watches what.**
@@ -97,8 +98,9 @@ automatically, so this is the standing procedure for noticing.
 |---|---|---|
 | Does the manifest still match the tree and its own prose? | `secmem-crypto/forks_test.go` | every CI run, offline |
 | Are the verbatim parts still identical to the x/crypto the module resolves? | each fork's `upstream_identity_test.go` | every CI run, and on every Dependabot bump |
+| Has the standard library changed a function we carry *modified*, or the files beside it? | `TestForks_UpstreamOfModifiedCode`, by recorded hash | every CI run, against the newest Go release |
 | Has upstream changed the copied packages since the fork point? | `internal/forkcheck`, via the **Fork Watch** workflow | weekly, and on demand |
-| Is there an advisory against the forked code at its fork point? | the same workflow | weekly |
+| Is there an advisory against the forked code at its fork point (for a standard library copy, in the current Go release)? | the same workflow | weekly |
 | Would the next Go release break a stdlib copy or a reflection layout? | Fork Watch's canary job | weekly, against the newest toolchain including release candidates |
 
 `forks.json` is the manifest all of that reads. Run the checker by hand with:

@@ -2,8 +2,10 @@ package secmemcrypto
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,6 +46,9 @@ func TestForks_PathsExist(t *testing.T) {
 			t.Errorf("%s: path %s: %v", f.ID, f.Path, err)
 		}
 		for _, id := range f.Identity {
+			if id.RecordsUpstream() {
+				continue // nothing of ours to find
+			}
 			if _, err := os.Stat(id.Ours); err != nil {
 				skipIfLockRefused(t, err)
 				t.Errorf("%s: identity claim on %s: %v", f.ID, id.Ours, err)
@@ -114,6 +119,51 @@ func TestForks_NoOtherUpstreamVersionInForkDir(t *testing.T) {
 			skipIfLockRefused(t, err)
 			t.Errorf("%s: %v", f.ID, err)
 		}
+	}
+}
+
+// TestForks_UpstreamOfModifiedCode: the functions this module copied from the
+// standard library and changed are, upstream, what they were when they were
+// copied. Comparing them with ours cannot show an upstream fix, and a test of
+// their results cannot either when the fix is to timing. A toolchain older than
+// the fork point is skipped: it differs because the copy is newer. Skips when
+// the toolchain's source tree is unavailable.
+func TestForks_UpstreamOfModifiedCode(t *testing.T) {
+	t.Parallel()
+	out, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Skipf("go env GOROOT: %v", err)
+	}
+	root := strings.TrimSpace(string(out))
+	if _, err := os.Stat(filepath.Join(root, "src", "crypto")); err != nil {
+		t.Skipf("toolchain source unavailable: %v", err)
+	}
+	minor := func(v string) int {
+		m := regexp.MustCompile(`^go1\.(\d+)`).FindStringSubmatch(v)
+		if m == nil {
+			t.Skipf("cannot tell which Go line %q is", v)
+		}
+		n, _ := strconv.Atoi(m[1])
+		return n
+	}
+	running := minor(runtime.Version())
+	checked := 0
+	for _, f := range loadForks(t).Forks {
+		for _, id := range f.Identity {
+			if !id.RecordsUpstream() || f.Upstream.Kind != forks.KindGoroot {
+				continue
+			}
+			checked++
+			if running < minor(f.ForkPoint) {
+				continue
+			}
+			if err := forks.CheckUpstream(id, root); err != nil {
+				t.Errorf("%s: %v", f.ID, err)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Error("no fork records the upstream of its modified functions: this test checks nothing")
 	}
 }
 
@@ -266,6 +316,7 @@ func TestForks_EntriesAreUsable(t *testing.T) {
 			switch id.Mode {
 			case forks.ModeBytes:
 			case forks.ModeCode:
+			case forks.ModeUpstreamFunc, forks.ModeUpstreamFiles:
 			case forks.ModeFunc, forks.ModeBlock:
 				if id.Name == "" {
 					t.Errorf("%s: mode %s needs a name", f.ID, id.Mode)
@@ -273,7 +324,11 @@ func TestForks_EntriesAreUsable(t *testing.T) {
 			default:
 				t.Errorf("%s: unknown identity mode %q", f.ID, id.Mode)
 			}
-			if id.Ours == "" || id.Theirs == "" {
+			if id.RecordsUpstream() {
+				if id.Theirs == "" || len(id.SHA256) != 64 || (id.Mode == forks.ModeUpstreamFunc && id.Name == "") {
+					t.Errorf("%s: mode %s needs theirs, a sha256 and, for a function, its name", f.ID, id.Mode)
+				}
+			} else if id.Ours == "" || id.Theirs == "" {
 				t.Errorf("%s: an identity claim needs both sides", f.ID)
 			}
 		}
