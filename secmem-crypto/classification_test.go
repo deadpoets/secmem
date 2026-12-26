@@ -28,8 +28,8 @@ import (
 // allocation, the public signature. A "transient" entry point copies the
 // secret through the heap by construction — the count here only records
 // that it does; what is wiped and what is not is pinned by the live-wipe
-// and tripwire tests (livewipe_test.go, rsawipe_test.go, mlkemwipe_test.go)
-// and the docs name the remainder. A count that moves in either direction
+// and tripwire tests (livewipe_test.go, rsawipe_test.go) and the docs name
+// the remainder. A count that moves in either direction
 // means the table needs re-reading, not the assertion loosening.
 
 func TestClassification_Contained_SealFrom(t *testing.T) {
@@ -113,29 +113,12 @@ func TestClassification_Transient(t *testing.T) {
 	}
 	defer ec.Destroy()
 	rs := testRSASigner(t)
-	mk, err := GenerateMLKEM768Key(AllowHeapTransients())
-	if err != nil {
-		t.Skipf("GenerateMLKEM768Key: %v", err)
-	}
-	defer mk.Destroy()
-	ek, err := mk.EncapsulationKeyBytes()
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatal(err)
-	}
-	ct, ss, err := Encapsulate(ek)
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatal(err)
-	}
-	ss.Destroy()
 	for _, tc := range []struct {
 		name string
 		op   func()
 	}{
 		{"ECDSASigner.Sign", func() { _, _ = ec.Sign(rand.Reader, digest[:], crypto.SHA256) }},
 		{"RSASigner.Sign", func() { _, _ = rs.Sign(rand.Reader, digest[:], crypto.SHA256) }},
-		{"MLKEM768Key.Decapsulate", func() { s, _ := mk.Decapsulate(ct); s.Destroy() }},
 	} {
 		tc.op()
 		if got := testing.AllocsPerRun(5, tc.op); got == 0 {
@@ -215,10 +198,10 @@ func TestClassification_Contained_HKDFHMAC(t *testing.T) {
 }
 
 // TestClassification_EncapsulationKeyBytesDoesNotExpand pins the cache:
-// the public key costs one allocation (the returned copy) and no seed
-// expansion — TestMLKEM768Key_WipesLiveExpansion pins the second half.
+// the public key costs one allocation (the returned copy), where an expansion
+// would add a goroutine and its closure.
 func TestClassification_EncapsulationKeyBytesDoesNotExpand(t *testing.T) {
-	mk, err := GenerateMLKEM768Key(AllowHeapTransients())
+	mk, err := GenerateMLKEM768Key()
 	if err != nil {
 		t.Skipf("GenerateMLKEM768Key: %v", err)
 	}

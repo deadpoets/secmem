@@ -60,9 +60,7 @@ it.
 | `Argon2Into`, `Argon2IDKeyInto`, `Argon2DeriveInto` | **Protected** after the call | nothing: not the password, H0, or the output. During the call the working set is a heap allocation, pageable and dumpable, wiped before return | `Argon2IDKeyInto` |
 | `Argon2Workspace`, `Argon2Pool` | **Protected** | nothing; the working set is locked memory | `Argon2Workspace` |
 | `BcryptPBKDFInto` | **Protected** | nothing: not the password or the output | `BcryptPBKDFInto` |
-| `MLKEM768Key` — the decapsulation key | **Protected** (but the type is refused on a legacy build without the opt-in, for the next row) | nothing: not the seed halves, the secret polynomial s, σ, or the SHAKE state that absorbed z | `MLKEM768Key/decapsulation-key` |
-| `MLKEM768Key.Decapsulate` — each ciphertext's shared key | **Protected at rest only** (refused on a legacy build without the opt-in) | the 32-byte message decapsulation recovers, which with the public key's hash gives that ciphertext's shared key; the decapsulation key is not exposed | `MLKEM768Key/recovered-message` |
-| `MLKEM1024Key` — the decapsulation key and each shared key | **Protected** | nothing: not the seed halves, s, σ, the recovered message, the encryption randomness, the SHAKE state that absorbed z, or the shared key. The stack that held them reads back as zero (`TestMLKEM1024_LeavesNoStackResidue`), and the collector does not move it (`TestHeldStack_StaysPut`) | `MLKEM1024Key` |
+| `MLKEM768Key`, `MLKEM1024Key` — the decapsulation key and each shared key | **Protected** | nothing: not the seed halves, s, σ, the recovered message, the encryption randomness, the SHAKE state that absorbed z, or the shared key. The stack that held them reads back as zero (`TestMLKEM_LeavesNoStackResidue`), and the collector does not move it (`TestHeldStack_StaysPut`) | `MLKEM768Key`, `MLKEM1024Key` |
 | `Encapsulate`, `Encapsulate1024` | **Protected** | nothing: not the message, the shared key, or the encryption randomness returned beside it, which with the public ciphertext recovers the shared key | `Encapsulate/shared-key`, `Encapsulate1024/shared-key` |
 | `MLDSASigner` (Go 1.27+) | **Protected** | nothing, from construction on: not the seed, ρ′, K, or any polynomial of s1, s2 or t0. The per-signature secrets (the masking vector y, c·s1, c·s2) cannot be searched for, being random; they stay on the stack inside the 96 KiB band `Sign` wipes, which `TestMLDSASign_LeavesNoStackResidue` reads back as zero, on a stack `TestHeldStack_StaysPut` shows the collector does not move | `MLDSASigner/ML-DSA-44`, `MLDSASigner/ML-DSA-65`, `MLDSASigner/ML-DSA-87` |
 | `ECDSASigner`, `GenerateECDSASigner`, EC key files | **Protected at rest only** (refused on a legacy build without the opt-in) | the private scalar, in several standard-library objects per signature | `ECDSASigner/P-256` |
@@ -214,12 +212,10 @@ Its limits, which are the limits of the levels above:
   be ECDSA or RSA — a WebPKI certificate, UEFI Secure Boot's RSA-2048, a TPM
   policy key — belong in an HSM, a TPM, or a KMS, or in a short-lived process
   that loads the key, signs, and exits.
-- **Key agreement:** X25519 and ML-KEM-1024 (`MLKEM1024Key`, the set CNSA 2.0
-  requires) are protected; ML-KEM-1024's decapsulation runs outside Go's FIPS
-  140-3 module. For ML-KEM-768 the decapsulation key and
-  the sender side are protected, but each decapsulation's shared key is exposed
-  as the table says, so `MLKEM768Key` is refused on a legacy build like RSA and
-  ECDSA.
+- **Key agreement:** X25519, ML-KEM-768 and ML-KEM-1024 are protected. CNSA 2.0
+  requires ML-KEM-1024 (`MLKEM1024Key`). ML-KEM decapsulation runs outside
+  Go's FIPS 140-3 module; where a validated module must do it, use
+  `crypto/mlkem`.
 - **Derivation:** HKDF and HMAC over SHA-2 or SHA-3, Argon2 and bcrypt_pbkdf
   are protected.
 - **Encryption:** use `WithAESGCM` per use, with `OpenInto` and `SealFrom` for

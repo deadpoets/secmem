@@ -167,10 +167,10 @@
     {
       "id": "mlkem",
       "path": "internal/mlkem",
-      "notes": "ML-KEM-1024 key expansion and decapsulation (FIPS 203) from the standard library's crypto/internal/fips140/mlkem, changed to keep the recovered message on the stack instead of in a heap slice nothing can wipe. Encapsulation is not copied.",
+      "notes": "ML-KEM-768 and ML-KEM-1024 key expansion and decapsulation (FIPS 203) from the standard library's crypto/internal/fips140/mlkem, changed to keep the recovered message on the stack instead of in a heap slice nothing can wipe. Encapsulation is not copied.",
       "upstream": {
         "kind": "goroot",
-        "paths": ["src/crypto/internal/fips140/mlkem/field.go", "src/crypto/internal/fips140/mlkem/mlkem1024.go"]
+        "paths": ["src/crypto/internal/fips140/mlkem/field.go", "src/crypto/internal/fips140/mlkem/mlkem768.go", "src/crypto/internal/fips140/mlkem/mlkem1024.go"]
       },
       "fork_point": "go1.27",
       "unchanged_through": "go1.27",
@@ -193,6 +193,10 @@
         { "mode": "func", "name": "ringDecodeAndDecompress1", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "func", "name": "ringCompressAndEncode", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "func", "name": "ringDecodeAndDecompress", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
+        { "mode": "func", "name": "ringCompressAndEncode4", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
+        { "mode": "func", "name": "ringDecodeAndDecompress4", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
+        { "mode": "func", "name": "ringCompressAndEncode10", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
+        { "mode": "func", "name": "ringDecodeAndDecompress10", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "func", "name": "ringCompressAndEncode5", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "func", "name": "ringDecodeAndDecompress5", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "func", "name": "ringCompressAndEncode11", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
@@ -202,6 +206,7 @@
         { "mode": "func", "name": "ntt", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "func", "name": "inverseNTT", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "func", "name": "sampleNTT", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
+        { "mode": "func", "name": "pkeEncrypt", "ours": "internal/mlkem/mlkem768.go", "theirs": "src/crypto/internal/fips140/mlkem/mlkem768.go" },
         { "mode": "func", "name": "pkeEncrypt1024", "ours": "internal/mlkem/mlkem1024.go", "theirs": "src/crypto/internal/fips140/mlkem/mlkem1024.go" },
         { "mode": "block", "name": "^var gammas = [^\\n]*$", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" },
         { "mode": "block", "name": "^var zetas = [^\\n]*$", "ours": "internal/mlkem/field.go", "theirs": "src/crypto/internal/fips140/mlkem/field.go" }

@@ -71,7 +71,7 @@ func TestMLKEM768_AccumulatedKAT(t *testing.T) {
 			skipIfLockRefused(t, err)
 			t.Fatalf("NewBuffer: %v", err)
 		}
-		key, err := NewMLKEM768Key(buf, AllowHeapTransients())
+		key, err := NewMLKEM768Key(buf)
 		if err != nil {
 			skipIfLockRefused(t, err)
 			t.Fatalf("NewMLKEM768Key: %v", err)

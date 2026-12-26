@@ -30,13 +30,13 @@ mark the stability commitment.
   `go` directive stays at 1.26, where the type does not exist.
 - **`secmem-crypto`: `MLKEM1024Key`, an ML-KEM-1024 (FIPS 203) decapsulation
   key** (`GenerateMLKEM1024Key`, `NewMLKEM1024Key`), and `Encapsulate1024` for
-  the sender. It has `MLKEM768Key`'s methods, but leaves nothing on the heap on
+  the sender. It has `MLKEM768Key`'s methods and leaves nothing on the heap on
   any build, so it needs no `AllowHeapTransients`. The standard library leaves
   each ciphertext's recovered message in a heap slice nothing can wipe, so
   decapsulation runs on a copy of its code that keeps the message on the stack
   (`internal/mlkem`, pinned to the original and compared with it). That copy is
   outside Go's FIPS 140-3 module; where a validated module must decapsulate, use
-  `crypto/mlkem`. `MLKEM768Key` is unchanged.
+  `crypto/mlkem`.
 - **`secmem-lint`: knows `MLKEM1024Key`.** Calling `Decapsulate` or `Destroy`
   on a key from inside its own `WithSeed` closure is reported.
 - **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
@@ -46,6 +46,14 @@ mark the stability commitment.
 
 ### Changed
 
+- **`secmem-crypto`: `MLKEM768Key` leaves nothing on the heap either, and is no
+  longer refused.** It runs on the same copy of the standard library's code as
+  `MLKEM1024Key`, so the message each decapsulation recovers, which gives that
+  ciphertext's shared key, stays on a stack that is wiped.
+  `GenerateMLKEM768Key` and `NewMLKEM768Key` never return `ErrHeapTransients`;
+  `AllowHeapTransients` is accepted and does nothing. Keys, ciphertexts and
+  seeds are unchanged. **Its decapsulation is now outside Go's FIPS 140-3
+  module**: where a validated module must perform it, use `crypto/mlkem`.
 - **`golang.org/x/sys` moves to v0.51.0.**
 - **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
   change the forked packages between v0.59.0 and v0.62.0; `forks.json` records

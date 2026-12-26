@@ -13,8 +13,8 @@ import (
 // deepest thing run above it is go1.27.5's ML-DSA sign, which reaches about
 // 66 KiB below its caller (signInternal's own frame is 62.6 KiB: every
 // polynomial vector it works on is a stack array); ML-DSA key expansion and
-// ML-KEM-1024 reach less. TestMLDSASign_StackDepthWithinBand and
-// TestMLKEM1024_StackDepthWithinBand measure the depths on every run and
+// ML-KEM reach less. TestMLDSASign_StackDepthWithinBand and
+// TestMLKEM_StackDepthWithinBand measure the depths on every run and
 // fail when one no longer fits. The band is a single local array, so it must
 // stay within the compiler's 128 KiB limit for stack-allocated variables;
 // above that it would move to the heap and wipe nothing.

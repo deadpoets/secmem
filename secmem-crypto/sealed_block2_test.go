@@ -76,7 +76,7 @@ func TestMLKEM768_SealedBuffer(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatalf("NewEmptyBuffer: %v", err)
 	}
-	k, err := NewMLKEM768Key(buf, AllowHeapTransients())
+	k, err := NewMLKEM768Key(buf)
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("NewMLKEM768Key: %v", err)
@@ -138,9 +138,9 @@ func TestNewMLKEM768Key_SealedBuffer(t *testing.T) {
 	}
 	// NewMLKEM768Key reads the seed to validate expansion, so a sealed buffer
 	// must fail with ErrSealed and not transfer ownership.
-	if _, err := NewMLKEM768Key(buf, AllowHeapTransients()); !errors.Is(err, secmem.ErrSealed) {
+	if _, err := NewMLKEM768Key(buf); !errors.Is(err, secmem.ErrSealed) {
 		skipIfLockRefused(t, err)
-		t.Errorf("NewMLKEM768Key(sealed, AllowHeapTransients()): error = %v, want ErrSealed", err)
+		t.Errorf("NewMLKEM768Key(sealed): error = %v, want ErrSealed", err)
 	}
 	if buf.IsDestroyed() {
 		t.Error("ownership transferred on failure")

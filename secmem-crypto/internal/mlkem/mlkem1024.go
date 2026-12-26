@@ -18,7 +18,9 @@ const (
 	// by ByteEncode_X (FIPS 203, Algorithm 5).
 	encodingSize12 = n * 12 / 8
 	encodingSize11 = n * 11 / 8
+	encodingSize10 = n * 10 / 8
 	encodingSize5  = n * 5 / 8
+	encodingSize4  = n * 4 / 8
 	encodingSize1  = n * 1 / 8
 
 	messageSize = encodingSize1

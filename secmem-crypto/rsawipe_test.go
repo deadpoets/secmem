@@ -12,8 +12,7 @@ import (
 )
 
 // These tests pin wipeRSAFIPSKey to the current toolchain, the way
-// aeswipe_test.go and mlkemwipe_test.go pin the other reflection wipes:
-// the helper reaches crypto/rsa's unexported FIPS-form key and the bigmod
+// aeswipe_test.go pins the other reflection wipes: the helper reaches crypto/rsa's unexported FIPS-form key and the bigmod
 // types inside it by name, which no compiler check protects, so a stdlib
 // refactor must turn into a red run on the first CI pass of a new Go
 // version — not into a Sign that still succeeds over a copy of d, p and q

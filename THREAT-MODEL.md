@@ -444,10 +444,7 @@ ECDSA, RSA and bigmod paths into this module — thousands of lines where a
 mistake leaks the key rather than failing a test. [PROTECTION.md](PROTECTION.md)
 sets out what to do instead. The gate does not make these types safe to use
 continuously on a runtime/secret build either — it only stops a legacy build
-from using them without saying so. `MLKEM768Key` is gated the same way for a smaller copy:
-its decapsulation key is contained, but each `Decapsulate` leaves the message
-it recovers on the heap, and that message gives the ciphertext's shared key.
-`Encapsulate` leaves nothing and is not gated. `HKDFInto` and `HMACInto` run
+from using them without saying so. `HKDFInto` and `HMACInto` run
 in place over SHA-2 and SHA-3, the standard library's one-shot hash calls
 keeping their state on the stack, and are gated only when given another
 hash. The `secmem-crypto` README lists each.
@@ -459,25 +456,16 @@ ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
 204) signer. Be precise about what they are and are not.
 
 - **It is memory hardening applied to a post-quantum key, not a
-  post-quantum protocol.** `MLKEM768Key` keeps the 64-byte KEM seed off the
+  post-quantum protocol.** Each ML-KEM key keeps its 64-byte seed off the
   GC heap for its lifetime and expands it per operation; it does not perform
   key agreement, negotiate parameters, or make a surrounding protocol
-  quantum-resistant on its own. `crypto/mlkem` exposes no in-place path, so
-  each `Decapsulate` (and construction, once) expands the seed into a heap
-  key that holds the seed verbatim and the secret polynomial `s`; that
-  object is wiped by reflection through its unexported fields before the
-  call returns, with a tripwire test on the layout and a call that fails
-  closed. crypto/mlkem's hash states and polynomials stay on the stack in
-  the Scrub window, and the out-of-process residue test finds none of the
-  key's secrets outside locked memory. What remains on the heap is the
-  message each decapsulation recovers, which gives that ciphertext's shared
-  key: erased by the runtime at the next collection on a
-  `GOEXPERIMENT=runtimesecret` build, left to the collector elsewhere, which
-  is why the type is refused on a legacy build unless the caller opts in.
-  The sender side, `Encapsulate`, wipes the heap slice that holds both the
-  shared key and the randomness that recovers it, and leaves nothing. The
-  type's godoc states this inline, and [PROTECTION.md](PROTECTION.md)
-  classifies it with every other entry point.
+  quantum-resistant on its own. Nothing it derives reaches the heap: the
+  expanded key, the recovered message and the hash states are on a stack that
+  is wiped, and the out-of-process residue test finds none of them outside
+  locked memory. The sender side, `Encapsulate`, wipes the heap slice that
+  holds both the shared key and the randomness that recovers it, and leaves
+  nothing. The type's godoc states this inline, and
+  [PROTECTION.md](PROTECTION.md) classifies it with every other entry point.
 
 - **The urgent PQ threat is a transport concern secmem does not own.**
   "Harvest now, decrypt later" — recording ciphertext today to break with a
@@ -486,9 +474,9 @@ ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
   preference) since Go 1.24. secmem-crypto hardens where a long-lived KEM
   secret *lives*; it is not a substitute for a post-quantum handshake.
 
-- **ML-KEM-1024 and ML-DSA run on code copied from the standard library,
-  where its own code leaves a secret on the heap.** `MLKEM1024Key` copies key
-  expansion and decapsulation and leaves nothing behind on any build;
+- **ML-KEM and ML-DSA run on code copied from the standard library, where its
+  own code leaves a secret on the heap.** `MLKEM768Key` and `MLKEM1024Key` copy
+  key expansion and decapsulation and leave nothing behind on any build;
   `MLDSASigner` (Go 1.27+) copies key expansion only and signs with the
   standard library's own code on a key in locked memory. The copies are
   pinned to the toolchain's source and compared with its results. They are

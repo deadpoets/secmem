@@ -18,8 +18,8 @@ import (
 // Montgomery constants derived from it, R² mod p and -p⁻¹ mod 2⁶⁴), and dP
 // and dQ as big-endian byte slices — every secret integer of the key, a
 // second time, on the heap. Zeroing the exported big.Ints (wipeRSAPrivateKey
-// in rsa.go) does not touch it. Like the AES round keys and the ML-KEM
-// expansion, it is reachable only through unexported fields, so it is
+// in rsa.go) does not touch it. Like the AES round keys, it is
+// reachable only through unexported fields, so it is
 // wiped by reflection, pinned to the toolchain by a tripwire test, and the
 // wipe fails loud when the layout it expects is not there. It walks
 // reflect.Values rather than caching offsets: an RSA operation allocates
@@ -45,7 +45,7 @@ var rsaFIPSSecretFields = [...]struct {
 
 // The fields of each struct on the way that hold nothing secret. Together
 // with the secret ones they must be every field there is (see
-// unaccountedField in mlkemwipe.go): a FIPS-form key, a Modulus or a Nat
+// unaccountedField in wipelayout.go): a FIPS-form key, a Modulus or a Nat
 // with a field in neither list is not a layout this wipe can vouch for.
 var (
 	rsaPrecomputedFields = [...]string{"Dp", "Dq", "Qinv", "CRTValues", rsaFIPSField} // the exported ones are wipeRSAPrivateKey's

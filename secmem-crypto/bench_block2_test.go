@@ -71,7 +71,7 @@ func BenchmarkX25519KeySharedSecret(b *testing.B) {
 }
 
 func BenchmarkMLKEM768Decapsulate(b *testing.B) {
-	k, err := GenerateMLKEM768Key(AllowHeapTransients())
+	k, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(b, err)
 		b.Fatal(err)

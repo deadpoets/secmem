@@ -58,7 +58,7 @@ import (
 // # What it leaves behind
 //
 // Nothing that gives the key away is put on the heap, by construction or by
-// Sign, so unlike [RSASigner], [ECDSASigner] and [MLKEM768Key] this type is
+// Sign, so unlike [RSASigner] and [ECDSASigner] this type is
 // not refused on a legacy build and [AllowHeapTransients] has no effect on
 // it. The per-signature secrets — the masking vector y, from which a single
 // signature gives s1 away, c·s1, c·s2, c·t0 and the nonce state — are on the

@@ -14,7 +14,7 @@ import (
 // function copied verbatim, and the two tables, are still text-identical to
 // the toolchain's own. Skips, not fails, when the toolchain's source tree is
 // unavailable. That the modified functions still compute what upstream's do
-// is secmem-crypto's TestMLKEM1024_MatchesStandardLibrary.
+// is secmem-crypto's TestMLKEM_MatchesStandardLibrary.
 func TestUpstreamIdentity(t *testing.T) {
 	out, err := exec.Command("go", "env", "GOROOT").Output()
 	if err != nil {
@@ -44,6 +44,10 @@ func TestUpstreamIdentity(t *testing.T) {
 			"ringDecodeAndDecompress1",
 			"ringCompressAndEncode",
 			"ringDecodeAndDecompress",
+			"ringCompressAndEncode4",
+			"ringDecodeAndDecompress4",
+			"ringCompressAndEncode10",
+			"ringDecodeAndDecompress10",
 			"ringCompressAndEncode5",
 			"ringDecodeAndDecompress5",
 			"ringCompressAndEncode11",
@@ -54,6 +58,7 @@ func TestUpstreamIdentity(t *testing.T) {
 			"inverseNTT",
 			"sampleNTT",
 		}, []string{`^var gammas = [^\n]*$`, `^var zetas = [^\n]*$`}},
+		{"mlkem768.go", []string{"pkeEncrypt"}, nil},
 		{"mlkem1024.go", []string{"pkeEncrypt1024"}, nil},
 	} {
 		theirs, err := forks.ReadFile(filepath.Join(dir, f.file))
