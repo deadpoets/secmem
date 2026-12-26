@@ -41,7 +41,7 @@ type parseTestKey struct {
 	name    string
 	priv    crypto.PrivateKey
 	pub     crypto.PublicKey
-	openssh bool // x/crypto/ssh can marshal it (no P-224 in SSH)
+	openssh bool // x/crypto/ssh can marshal it
 	sec1    bool
 	pkcs1   bool
 }
@@ -58,7 +58,7 @@ func parseTestKeys(t testing.TB) []parseTestKey {
 		name  string
 		curve elliptic.Curve
 		ssh   bool
-	}{{"p224", elliptic.P224(), false}, {"p256", elliptic.P256(), true}, {"p384", elliptic.P384(), true}, {"p521", elliptic.P521(), true}} {
+	}{{"p256", elliptic.P256(), true}, {"p384", elliptic.P384(), true}, {"p521", elliptic.P521(), true}} {
 		k, err := ecdsa.GenerateKey(c.curve, rand.Reader)
 		if err != nil {
 			skipIfLockRefused(t, err)

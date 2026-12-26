@@ -45,7 +45,9 @@ var ErrEncryptedKey = errors.New("secmemcrypto: private key is passphrase-protec
 // working; test for this one when you want to tell "convert the file" from
 // "wait for a release".
 //
-// What it marks today is password-based key-file encryption of two kinds:
+// It marks keys too weak to sign with: RSA under 2048 bits and ECDSA on
+// P-224. No conversion helps those; generate a new key. The rest of what it
+// marks is password-based key-file encryption, of two kinds:
 // legacy PEM encryption, and the PKCS#8 schemes listed below. Legacy PEM
 // encryption is the Proc-Type / DEK-Info headers openssl wrote before
 // PKCS#8, and ssh-keygen before the OpenSSH format. The construction derives its key by iterating MD5 over the
@@ -86,7 +88,9 @@ var errLegacyPEM = fmt.Errorf("%w: legacy PEM encryption (Proc-Type / DEK-Info h
 // [ParsePrivateKeyWithPassphrase] for a well-formed key of a kind this
 // package has no signer for: DSA, FIDO (sk-*) keys, certificates,
 // X25519/X448 (agreement keys, not signers — see [NewX25519Key]), RSA-PSS
-// parameterised PKCS#8, and curves other than P-224/256/384/521.
+// parameterised PKCS#8, RSA under 2048 bits, and curves other
+// than P-256/384/521 (P-224 and small RSA also wrap [ErrRetiredAlgorithm],
+// except from an encrypted PKCS#8 file, whose refusals say less).
 // [ParsePrivateKeyWithPassphrase] also returns it for a protection scheme it
 // does not run, as its documentation lists.
 var ErrUnsupportedKey = errors.New("secmemcrypto: unsupported private key type")
@@ -597,7 +601,7 @@ func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 			}
 			curve := curveFromOID(curveOID)
 			if curve == nil {
-				return fmt.Errorf("%w: EC curve %s", ErrUnsupportedKey, oidForError(curveOID))
+				return unsupportedCurve(curveOID)
 			}
 			var err error
 			s, err = ecdsaFromSEC1(priv, curve, pub, o)
@@ -672,7 +676,7 @@ func ecdsaFromSEC1(der []byte, curve elliptic.Curve, outerPub []byte, o options)
 		}
 		named := curveFromOID(curveOID)
 		if named == nil {
-			return nil, fmt.Errorf("%w: EC curve %s", ErrUnsupportedKey, oidForError(curveOID))
+			return nil, unsupportedCurve(curveOID)
 		}
 		if curve != nil && curve != named {
 			return nil, fmt.Errorf("%w: curve in PKCS#8 header disagrees with SEC 1 parameters", errMalformed)
@@ -791,7 +795,7 @@ func ed25519FromSeed(seed, pub []byte, o options) (*Ed25519Signer, error) {
 	return s, nil
 }
 
-// curveFromOID maps the four named-curve OIDs this package signs with; nil
+// curveFromOID maps the three named-curve OIDs this package signs with; nil
 // for anything else.
 func curveFromOID(oid asn1.ObjectIdentifier) elliptic.Curve {
 	switch {
@@ -801,8 +805,15 @@ func curveFromOID(oid asn1.ObjectIdentifier) elliptic.Curve {
 		return elliptic.P384()
 	case oid.Equal(oidP521):
 		return elliptic.P521()
-	case oid.Equal(oidP224):
-		return elliptic.P224()
 	}
 	return nil
+}
+
+// unsupportedCurve is the refusal for a named curve curveFromOID does not
+// map. P-224 is refused by decision, so it says so.
+func unsupportedCurve(oid asn1.ObjectIdentifier) error {
+	if oid.Equal(oidP224) {
+		return fmt.Errorf("%w: EC curve P-224 (%w); generate a new key", ErrUnsupportedKey, ErrRetiredAlgorithm)
+	}
+	return fmt.Errorf("%w: EC curve %s", ErrUnsupportedKey, oidForError(oid))
 }

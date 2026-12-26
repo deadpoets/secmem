@@ -39,6 +39,14 @@ mark the stability commitment.
 - **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
   change the forked packages between v0.59.0 and v0.62.0; `forks.json` records
   them unchanged through it.
+- **`secmem-crypto`: RSA keys under 2048 bits and ECDSA on P-224 are refused**
+  (breaking). Generating, wrapping or parsing one fails, with no option to
+  allow it. The RSA constructors and the parsers return an error wrapping
+  `ErrUnsupportedKey` and `ErrRetiredAlgorithm` (only the first for an
+  encrypted PKCS#8 file); the ECDSA constructors return
+  `ErrUnsupportedCurve`. An encrypted OpenSSH RSA file is refused from its
+  cleartext public half, before the passphrase is used. Replace such a key;
+  converting the file does not help.
 
 ## [1.0.0-rc.4] - 2026-12-25
 

@@ -365,8 +365,8 @@ func parseOpenSSHEncrypted(blob *secmem.SecureBuffer, passphrase []byte, o optio
 // be one the private-block parser handles, and an RSA or EC key must pass
 // the heap-transients gate for this build and these options — the same
 // gate the signer constructors apply, with the same message, so a caller
-// sees one error for one condition whichever entry point it used. Both are
-// refused here, before the KDF, so a refused file costs no bcrypt
+// sees one error for one condition whichever entry point it used. An RSA key
+// must also meet the size floor. All are refused here, before the KDF, so a refused file costs no bcrypt
 // derivation and no byte of its key is decrypted. The private block's own
 // type field is compared with this one after decryption, so a file whose
 // halves disagree is refused there as every other post-decryption failure.
@@ -382,7 +382,19 @@ func admitOpenSSHKeyType(pubBlob []byte, o options) error {
 	case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521":
 		return o.checkHeapTransients("secmemcrypto: new ecdsa signer")
 	case "ssh-rsa":
-		return o.checkHeapTransients("secmemcrypto: new rsa signer")
+		if err := o.checkHeapTransients("secmemcrypto: new rsa signer"); err != nil {
+			return err
+		}
+		// string "ssh-rsa" | mpint e | mpint n
+		_, ok1 := pub.str()
+		n, ok2 := pub.str()
+		if !ok1 || !ok2 {
+			return fmt.Errorf("%w: public key block", errMalformed)
+		}
+		if bitLen(stripZeros(n)) < rsaMinModulusBits {
+			return errWeakRSA
+		}
+		return nil
 	default:
 		return fmt.Errorf("%w: OpenSSH key type %s", ErrUnsupportedKey, labelForError(keyType))
 	}
