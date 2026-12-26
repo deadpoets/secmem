@@ -58,7 +58,6 @@ mark the stability commitment.
   must move to `crypto/mlkem` in a `GOFIPS140` build. On Windows a decapsulation
   takes about 86 µs where it took 77, and makes under 2 KB of garbage where it
   made 9.
-- **`golang.org/x/sys` moves to v0.51.0.**
 - **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
   change the forked packages between v0.59.0 and v0.62.0; `forks.json` records
   them unchanged through it.
@@ -79,6 +78,20 @@ mark the stability commitment.
   the message on it. Encapsulation now runs on a stack the collector does not
   move, as the ML-KEM keys and `MLDSASigner` do; on Windows it takes about 57 µs
   where it took 46. `runtime/secret` builds were never affected.
+
+## [1.0.0-rc.5] - 2026-12-26
+
+The fifth release candidate for 1.0: one fix on top of rc.4, for keys left on
+the stack on builds without `GOEXPERIMENT=runtimesecret`. The same fix is in
+0.8.3 for the 0.8 line. A pre-release is never selected by `go get` on its own;
+ask for `@v1.0.0-rc.5` to try it.
+
+### Changed
+
+- **`golang.org/x/sys` moves to v0.51.0.**
+
+### Fixed
+
 - **`Scrub` and `ScrubErr` keep the collector from moving the stack on a legacy
   build.** A garbage collection inside the window could move the goroutine to a
   smaller stack and free the old one with `fn`'s secrets on it, out of reach of
@@ -87,6 +100,26 @@ mark the stability commitment.
   HKDF, HMAC, Argon2 and key parsing. On amd64 and arm64 the window now holds
   enough of the stack in use that the collector leaves it alone. A window costs
   about 1.5 µs more. `runtime/secret` builds were never affected.
+  Affected: every release before 0.8.3, and the first four 1.0 release
+  candidates.
+
+## [0.8.3] - 2026-12-26
+
+A maintenance release from the `release/v0.8` branch: the one fix below, on
+top of 0.8.2. Every program that uses `Scrub` or `secmem-crypto` on a build
+without `GOEXPERIMENT=runtimesecret` should take it.
+
+### Fixed
+
+- **`Scrub` and `ScrubErr` keep the collector from moving the stack on a legacy
+  build.** A garbage collection inside the window could move the goroutine to a
+  smaller stack and free the old one with `fn`'s secrets on it, out of reach of
+  the exit wipe. This was listed as a theoretical limit; measured, it left keys
+  behind from every `secmem-crypto` type that relies on `Scrub`: Ed25519, X25519,
+  HKDF, HMAC, Argon2 and key parsing. On amd64 and arm64 the window now holds
+  enough of the stack in use that the collector leaves it alone. A window costs
+  about 1.5 µs more. `runtime/secret` builds were never affected.
+  Affected: every release before this one.
 
 ## [1.0.0-rc.4] - 2026-12-25
 
@@ -3214,7 +3247,9 @@ First tagged release of the core `secmem` module.
 [0.8.0]: https://github.com/deadpoets/secmem/compare/v0.7.0...v0.8.0
 [secmem-crypto/v0.10.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.10.0
 [secmem-lint/v0.5.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.5.0
-[Unreleased]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.4...HEAD
+[Unreleased]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.5...HEAD
+[1.0.0-rc.5]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.4...v1.0.0-rc.5
+[0.8.3]: https://github.com/deadpoets/secmem/compare/v0.8.2...v0.8.3
 [1.0.0-rc.4]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.3...v1.0.0-rc.4
 [0.8.2]: https://github.com/deadpoets/secmem/compare/v0.8.1...v0.8.2
 [1.0.0-rc.3]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.2...v1.0.0-rc.3
