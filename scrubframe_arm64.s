@@ -77,3 +77,29 @@ loop:
 	// the SFENCE the amd64 path issues for the same reason.
 	WORD	$0xD5033ABF		// DMB ISHST
 	RET
+
+// func reserveStack()
+// func reserveStackWide()
+//
+// The prologue grows the stack to hold a frame of 34 KiB, or 48 KiB for the
+// wide one (scrub_hold.go says why those), and that is all they are for: the
+// frame is never written. Not NOSPLIT, for the reason wipeScratchFrameFull is
+// not.
+TEXT ·reserveStack(SB), $34816-0
+	RET
+
+TEXT ·reserveStackWide(SB), $49152-0
+	RET
+
+// func stackBounds() (lo, hi, sp uintptr)
+//
+// g.stack is the first field of the runtime's g; the linker, the assembler and
+// runtime/cgo already depend on it being there.
+TEXT ·stackBounds(SB), NOSPLIT, $0-24
+	MOVD	0(g), R0
+	MOVD	8(g), R1
+	MOVD	RSP, R2
+	MOVD	R0, lo+0(FP)
+	MOVD	R1, hi+8(FP)
+	MOVD	R2, sp+16(FP)
+	RET

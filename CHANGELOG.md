@@ -13,6 +13,24 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+## [0.8.3] - 2026-12-26
+
+A maintenance release from the `release/v0.8` branch: the one fix below, on
+top of 0.8.2. Every program that uses `Scrub` or `secmem-crypto` on a build
+without `GOEXPERIMENT=runtimesecret` should take it.
+
+### Fixed
+
+- **`Scrub` and `ScrubErr` keep the collector from moving the stack on a legacy
+  build.** A garbage collection inside the window could move the goroutine to a
+  smaller stack and free the old one with `fn`'s secrets on it, out of reach of
+  the exit wipe. This was listed as a theoretical limit; measured, it left keys
+  behind from every `secmem-crypto` type that relies on `Scrub`: Ed25519, X25519,
+  HKDF, HMAC, Argon2 and key parsing. On amd64 and arm64 the window now holds
+  enough of the stack in use that the collector leaves it alone. A window costs
+  about 1.5 µs more. `runtime/secret` builds were never affected.
+  Affected: every release before this one.
+
 ## [0.8.2] - 2026-12-25
 
 A maintenance release from the `release/v0.8` branch: the one fix
@@ -2768,12 +2786,13 @@ First tagged release of the core `secmem` module.
   cover all three types, both the pointer and (where a value copy is not
   itself a `go vet` copylocks violation) a dereferenced value.
 
+[0.8.3]: https://github.com/deadpoets/secmem/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/deadpoets/secmem/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/deadpoets/secmem/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/deadpoets/secmem/compare/v0.7.0...v0.8.0
 [secmem-crypto/v0.10.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.10.0
 [secmem-lint/v0.5.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.5.0
-[Unreleased]: https://github.com/deadpoets/secmem/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/deadpoets/secmem/compare/v0.8.3...HEAD
 [secmem-crypto/v0.9.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.9.0
 [0.7.0]: https://github.com/deadpoets/secmem/compare/v0.6.0...v0.7.0
 [secmem-crypto/v0.8.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.8.0

@@ -11,3 +11,9 @@ package secmem
 
 // wipeScratchFrameFull is a no-op on architectures without scrub assembly.
 func wipeScratchFrameFull() {}
+
+// scrubHeld runs fn, or fnErr if fn is nil. There is no wipe here for a moved
+// stack to escape, so nothing is held.
+func scrubHeld(fn func(), fnErr func() error) (p any, panicked bool, err error) {
+	return scrubHere(fn, fnErr)
+}
