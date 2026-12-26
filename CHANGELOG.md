@@ -13,6 +13,13 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+### Changed
+
+- **`golang.org/x/sys` moves to v0.51.0.**
+- **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
+  change the forked packages between v0.59.0 and v0.62.0; `forks.json` records
+  them unchanged through it.
+
 ## [1.0.0-rc.4] - 2026-12-25
 
 The fourth release candidate for 1.0: one fix on top of rc.3, for Linux
