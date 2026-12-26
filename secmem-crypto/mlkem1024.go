@@ -18,7 +18,7 @@ import (
 // (US national security systems) specifies, though such a system normally also
 // needs a CMVP-validated module, which this type is not; [MLKEM768Key] is the usual
 // general-purpose one, and its documentation applies here too: only the seed
-// is kept between operations, nothing secret is put on the heap on any build,
+// is kept between operations, nothing secret is put on the heap,
 // and decapsulation is performed by a copy of the standard library's code
 // that is outside Go's FIPS 140-3 module. [Encapsulate1024] does use the
 // standard library.

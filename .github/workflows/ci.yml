@@ -310,7 +310,7 @@ jobs:
           working-directory: secmem-crypto
           allowlist: linux-residue
           memlock: unlimited
-          args: "-count=1 -run ^TestKeyResidue$"
+          args: "-count=1 -run '^TestKeyResidue(_UnderCollections)?$'"
 
   # The same proof on windows/amd64, where the scan is a different mechanism:
   # every thread of the victim is suspended to freeze it, VirtualQueryEx and
@@ -336,7 +336,7 @@ jobs:
         with:
           working-directory: secmem-crypto
           allowlist: windows-residue
-          args: "-count=1 -run '^(TestKeyResidue|TestResidueLockedPages_.*)$'"
+          args: "-count=1 -run '^(TestKeyResidue(_UnderCollections)?|TestResidueLockedPages_.*)$'"
 
   # The isolation proofs as ROOT. memfd_secret's claim is that the pages are
   # unreadable through /proc/<pid>/mem and process_vm_readv even by a reader

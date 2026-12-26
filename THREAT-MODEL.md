@@ -262,11 +262,15 @@ Bounded by design, and tunable in principle:
 
 Constraints of the Go runtime, not defects in this library:
 
-- **A GC stack-shrink between `fn`'s return and the exit wipe.**
-  `shrinkstack` is asynchronous, runtime-owned, and unreachable from Go; if it
-  frees `fn`'s segment first, the wipe runs on the copy. Only the
+- **A GC stack-shrink between the entry wipe and the exit wipe**, at any call
+  `fn` makes. If `shrinkstack` frees `fn`'s segment first, the exit wipe runs
+  on the copy. This is measured, not only argued: see
+  [PROTECTION.md](PROTECTION.md#a-collection-during-an-operation). The
   `runtime/secret` path (`Capabilities.RuntimeSecret`, i.e.
-  `GOEXPERIMENT=runtimesecret`) closes this, because it has runtime cooperation.
+  `GOEXPERIMENT=runtimesecret`) closes it with the runtime's cooperation.
+  secmem-crypto's ML-KEM and ML-DSA avoid it on a legacy build by keeping more
+  than a quarter of their goroutine's stack in use, which `shrinkstack` leaves
+  alone.
 - **Cooperative preemption is unaffected.** A long window can still be
   descheduled at a call boundary and have its stack scanned, and possibly
   copied. Suppressing the signal removes the arbitrary-instruction register
@@ -476,7 +480,8 @@ ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
 
 - **ML-KEM and ML-DSA run on code copied from the standard library, where its
   own code leaves a secret on the heap.** `MLKEM768Key` and `MLKEM1024Key` copy
-  key expansion and decapsulation and leave nothing behind on any build;
+  key expansion and decapsulation and leave nothing behind on either kind of
+  build;
   `MLDSASigner` (Go 1.27+) copies key expansion only and signs with the
   standard library's own code on a key in locked memory. The copies are
   pinned to the toolchain's source, the functions they modify included, and

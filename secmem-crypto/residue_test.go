@@ -93,7 +93,9 @@ var residueCanaryKeep []byte
 //
 // Protocol, on stdin: a big-endian uint32 length and that many secret bytes,
 // read straight into a SecureBuffer, then one command byte at a time —
-// c(onstruct), o(perate), g(c round), d(estroy), q(uit). Every reply is one
+// c(onstruct), o(perate), g(c round), d(estroy), q(uit), and for
+// TestKeyResidue_UnderCollections p(ark a deep goroutine) and x (operate while
+// the collector runs). Every reply is one
 // stdout line: READY <pid>, OK <command>, SKIP <reason>, or ERR <reason>.
 // Nothing is read through a buffered reader, so no secret byte can be read
 // ahead onto the heap.
@@ -165,6 +167,12 @@ func TestKeyResidueVictim(t *testing.T) {
 					fail(fmt.Errorf("operation %d: %w", i, err))
 				}
 			}
+		case 'p':
+			residueParkDeep()
+		case 'x':
+			if err := residueOpsUnderGC(op, residueStressTime); err != nil {
+				fail(fmt.Errorf("operation under collections: %w", err))
+			}
 		case 'g':
 			runtime.GC()
 			time.Sleep(10 * time.Millisecond) // let cleanups queued by that cycle run
@@ -180,6 +188,95 @@ func TestKeyResidueVictim(t *testing.T) {
 			fail(fmt.Errorf("unknown command %q", cmd[0]))
 		}
 		reply("OK %c", cmd[0])
+	}
+}
+
+const (
+	// residueStressTime is how long each 'x' command operates for.
+	residueStressTime = 300 * time.Millisecond
+	// residueDeepStack is the stack 'p' parks a goroutine on. A victim has
+	// about ten goroutines, so new ones then start on megabytes.
+	residueDeepStack = 40 << 20
+)
+
+// residueParkDeep parks a goroutine on a deep stack for good, and collects so
+// that the runtime starts new goroutines on large stacks: it sizes them by the
+// average it last scanned.
+func residueParkDeep() {
+	parked := make(chan struct{})
+	go func() { descend(residueDeepStack, func() { close(parked); select {} }) }()
+	<-parked
+	runtime.GC()
+	runtime.GC()
+}
+
+// residueOpsUnderGC runs op again and again for d, each time on a new
+// goroutine, while another collects without pause. A collection is what moves
+// a goroutine to a smaller stack and frees the old one as it is.
+func residueOpsUnderGC(op func() error, d time.Duration) error {
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				runtime.GC()
+			}
+		}
+	}()
+	defer func() { close(stop); <-stopped }()
+	for end := time.Now().Add(d); time.Now().Before(end); {
+		result := make(chan error, 1)
+		go func() { result <- op() }()
+		if err := <-result; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TestKeyResidue_UnderCollections is TestKeyResidue's "used" phase with the
+// collector running during the operations, where that test runs it between
+// them, for the entry points that promise a stack it does not move. Each runs
+// with the runtime's ordinary starting stack size and with one raised by a
+// deep goroutine elsewhere in the process.
+func TestKeyResidue_UnderCollections(t *testing.T) {
+	if os.Getenv(residueVictimEnv) != "" {
+		t.Skip("running as a victim")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatal(err)
+	}
+	for _, sc := range residueScenarios {
+		if !sc.heldStack {
+			continue
+		}
+		for _, deep := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/deep=%v", sc.name, deep), func(t *testing.T) {
+				t.Parallel()
+				secret, aux, pats := sc.material(t)
+				v := startResidueVictim(t, exe, sc, secret, aux)
+				if deep {
+					v.do('p')
+				}
+				v.do('c')
+				for round := range 4 {
+					v.do('x')
+					r := scanResidue(t, v.pid, pats)
+					if r.unlocked() > 0 {
+						t.Errorf("%s: found outside locked memory in round %d: %s", sc.name, round, r)
+						for _, w := range r.where {
+							t.Logf("%s:   %s", sc.name, w)
+						}
+						return
+					}
+				}
+			})
+		}
 	}
 }
 

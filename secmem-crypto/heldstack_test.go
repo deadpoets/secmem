@@ -12,13 +12,16 @@ package secmemcrypto
 import (
 	"encoding/binary"
 	"fmt"
+	"math/bits"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"testing"
 	"unsafe"
 
 	"github.com/deadpoets/secmem"
+	"github.com/deadpoets/secmem/secmem-crypto/internal/gstack"
 )
 
 const (
@@ -67,6 +70,10 @@ func stackProbe(t *testing.T, op func()) (snap stackSnap, depth int) {
 	return stackSnap{}, 0
 }
 
+// Not checked by checkptr, which -asan turns on: it would put the anchor on
+// the heap, and the probe would read that instead of the stack.
+//
+//go:nocheckptr
 //go:noinline
 func stackProbeOnce(op func()) (snap stackSnap, depth int, moved bool) {
 	snap.b = make([]byte, paintSize-probeSkip)
@@ -169,49 +176,160 @@ func residueWhere(s stackSnap) string {
 	return b.String()
 }
 
-// frameAddr is an address in its caller's stack, to tell whether the
-// stack moved between two calls from one frame.
-//
-//go:noinline
-func frameAddr() uintptr {
-	var b byte
-	//nolint:gosec // G103: an address, compared and never dereferenced.
-	return uintptr(unsafe.Pointer(&b))
-}
-
 // stackMoves grows the stack to the wide band, as the entry wipe does,
 // then forces collections from a shallow frame — the state between the
 // operation's return and the exit wipe, when the secrets are dead
 // stack and the least of it is in use — and reports whether the stack moved.
+// A collection moves a stack only to halve it, so its size tells. (A local's
+// address does not under -asan, where checkptr puts such a local on the heap.)
 func stackMoves() bool {
 	wipeWideBand()
-	before := frameAddr()
+	before, _, _ := gstack.Read()
 	for range 4 {
 		runtime.GC()
 	}
-	return frameAddr() != before
+	after, _, _ := gstack.Read()
+	return after != before
 }
 
-// TestHeldStack_StaysPut: the collector does not shrink the stack runHeld
-// provides, which would free the operation's secrets unwiped. The control is
-// the same work on a goroutine without the held frame, which must be moved:
-// if it is not, the collections shrink nothing and the test proves nothing.
-func TestHeldStack_StaysPut(t *testing.T) {
+// growStartingStacks makes the runtime start new goroutines on stacks of at
+// least size bytes until the test ends. The runtime starts them at the average
+// size of the stacks the last collection scanned, so one goroutine parked on a
+// deep enough stack, which any program may have, is all it takes.
+func growStartingStacks(t *testing.T, size uint64) {
+	t.Helper()
+	parked, release, gone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	depth := int(size) * (runtime.NumGoroutine() + 32)
+	go func() {
+		defer close(gone)
+		descend(depth, func() { close(parked); <-release })
+	}()
+	<-parked
+	t.Cleanup(func() {
+		close(release)
+		<-gone
+		runtime.GC()
+		runtime.GC()
+	})
+	runtime.GC()
+	runtime.GC()
+	if got := startingStackSize(); got < size {
+		t.Fatalf("new goroutines start on %d bytes of stack, want at least %d: this test is not measuring", got, size)
+	}
+}
+
+func startingStackSize() uint64 {
+	s := []metrics.Sample{{Name: "/gc/stack/starting-size:bytes"}}
+	metrics.Read(s)
+	return s[0].Value.Uint64()
+}
+
+// descend calls fn with at least depth bytes of stack in use.
+//
+//go:noinline
+func descend(depth int, fn func()) {
+	var b [paintSize]byte
+	paintKeep(&b)
+	if depth > len(b) {
+		descend(depth-len(b), fn)
+	} else {
+		fn()
+	}
+	paintKeep(&b)
+}
+
+// heldStartSizes runs fn with the runtime's ordinary starting stack size, and
+// with sizes at which the held frame alone is less than a quarter of it.
+func heldStartSizes(t *testing.T, fn func(t *testing.T)) {
 	if secmem.RuntimeSecretActive() {
 		t.Skip("the runtime erases the stacks it moves a secret window off")
 	}
-	control := make(chan bool)
-	go func() { control <- stackMoves() }()
-	if !<-control {
-		t.Fatal("a stack with nothing held on it did not shrink under a forced collection: this test is not measuring")
+	if !gstack.Supported {
+		t.Skip("the stack's size cannot be read on this architecture")
 	}
-	for range 8 {
-		var moved bool
-		if err := runHeld(func() error { moved = stackMoves(); return nil }); err != nil {
+	t.Run("default", fn)
+	sizes := []uint64{512 << 10, 4 << 20}
+	if bits.UintSize == 32 {
+		sizes = sizes[:1] // the larger needs a parked stack over the 250 MB limit
+	}
+	for _, size := range sizes {
+		t.Run(fmt.Sprintf("start=%dKiB", size>>10), func(t *testing.T) {
+			growStartingStacks(t, size)
+			fn(t)
+		})
+	}
+}
+
+// TestHeldStack_StaysPut: the collector does not shrink the stack runHeld
+// provides, which would free the operation's secrets unwiped, whatever size
+// of stack the runtime started the goroutine on. The control is the same work
+// on a goroutine without the held frames, which must be moved: if it is not,
+// the collections shrink nothing and the test proves nothing.
+func TestHeldStack_StaysPut(t *testing.T) {
+	heldStartSizes(t, func(t *testing.T) {
+		control := make(chan bool)
+		go func() { control <- stackMoves() }()
+		if !<-control {
+			t.Fatal("a stack with nothing held on it did not shrink under a forced collection: this test is not measuring")
+		}
+		for range 8 {
+			var moved bool
+			if err := runHeld(func() error { moved = stackMoves(); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if moved {
+				t.Fatal("the collector moved the held stack: less than a quarter of it was in use")
+			}
+		}
+	})
+}
+
+// TestEncapsulate_StackStaysPut: the same for encapsulation, whose message m
+// gives the shared key away.
+func TestEncapsulate_StackStaysPut(t *testing.T) {
+	heldStartSizes(t, func(t *testing.T) {
+		for range 8 {
+			var moved bool
+			result := make(chan error)
+			go func() { // on a small stack, which the window has to grow
+				_, shared, err := encapsulateInto(bufferOptions{}, func() ([]byte, []byte, error) {
+					moved = stackMoves()
+					return make([]byte, 32), make([]byte, 1), nil
+				})
+				if err == nil {
+					err = shared.Destroy()
+				}
+				result <- err
+			}()
+			if err := <-result; err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatal(err)
+			}
+			if moved {
+				t.Fatal("the collector moved the stack encapsulation runs on")
+			}
+		}
+	})
+}
+
+// TestRunHeld_PanicOnFault: the caller's debug.SetPanicOnFault setting, which
+// is per goroutine, reaches the goroutine the work runs on, so a fault in the
+// caller's memory (an unmapped message file) stays the recoverable panic the
+// caller asked for.
+func TestRunHeld_PanicOnFault(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		old := debug.SetPanicOnFault(want)
+		got := !want
+		err := runHeld(func() error {
+			got = debug.SetPanicOnFault(want)
+			return nil
+		})
+		after := debug.SetPanicOnFault(old)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if moved {
-			t.Fatal("the collector moved the held stack: heldFrame no longer keeps a quarter of it in use")
+		if got != want || after != want {
+			t.Errorf("the caller's setting was %v; the work ran with %v and the caller was left with %v", want, got, after)
 		}
 	}
 }

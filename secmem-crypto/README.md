@@ -84,6 +84,11 @@ first collection after it becomes unreachable. All counts are for go1.26;
 the residue scan that proves each row's class runs in CI on go1.26 and
 go1.27.
 
+On a legacy build, a garbage collection during an operation can move the
+goroutine's stack and leave what was on the old one unwiped. The ML-KEM and
+ML-DSA types and `Encapsulate` prevent it; the others do not yet. See
+[PROTECTION.md](../PROTECTION.md#a-collection-during-an-operation).
+
 | Type / function | Protected at rest | Per-operation copies, legacy build | Per-operation copies, runtimesecret build | Verdict, legacy | Verdict, runtimesecret |
 |---|---|---|---|---|---|
 | `Ed25519Signer` | 32-byte seed | none on the heap. Two stack copies of the seed inside `sha512.Sum512` and the scalars, points and nonce pre-image (≤ 4 KiB message) on the stack, all in the Scrub band; the pre-image of a longer message on the heap, wiped | same | The seed is protected for its whole life, and the only heap object a signature makes is the signature. This is the type the headline is true of | same |
@@ -91,7 +96,7 @@ go1.27.
 | `RSASigner` | the whole DER (1–2 KB) | **wiped:** all the `big.Int` limbs and the FIPS-form key (d, p, q with their Montgomery constants, dP, dQ, qInv). **not wiped:** the parse's `big.Int.Bytes()` copies of D, P, Q and Qinv, `Validate`'s comparison copies, and the signature's modular-arithmetic scratch (Montgomery tables built from p and q). `math/big`'s pooled scratch is not used for two-prime keys | the same, erased at the first collection after they become unreachable | As ECDSA, at a larger scale: the whole private key is rebuilt on the heap per signature and the copies nothing wipes are the size of the key. Same verdict — real at rest, not during use | same as ECDSA |
 | `X25519Key` | 32-byte scalar | none on the heap: the clamped scalar and the ladder's field elements on the stack, in the Scrub band; the shared secret written into its buffer | same | contained | contained |
 | `MLKEM768Key`, `MLKEM1024Key` | 64-byte seed | none on the heap; the expanded key, the recovered message, the hash states and the polynomials stay on the stack, which is wiped | same | contained | contained |
-| `Encapsulate`, `Encapsulate1024` | the shared key it returns | none on the heap: the slice holding the shared key and the encryption randomness is wiped whole; the message and the digest that absorbs it are on the stack, in the Scrub band | same | contained | contained |
+| `Encapsulate`, `Encapsulate1024` | the shared key it returns | none on the heap: the slice holding the shared key and the encryption randomness is wiped whole; the message and the digest that absorbs it are on the stack, which is wiped | same | contained | contained |
 | `MLDSASigner` | 32-byte seed, and the expanded key (~88 KiB) in a second buffer | none on the heap; the per-signature secrets stay on the stack, inside the 96 KiB band `Sign` wipes | same | contained | contained |
 | `HKDFInto`, `HMACInto` | the output (the secret is the caller's to hold in a buffer) | SHA-2 / SHA-3: none on the heap — the padded key, the pseudorandom key and the digest states are on the stack in the Scrub band or in a locked buffer. Other hashes: refused unless opted in; then the key XORed into both pads and both digest states, in heap objects | SHA-2 / SHA-3: same. Other hashes: erased once unreachable | contained over SHA-2 and SHA-3 | contained over SHA-2 and SHA-3 |
 | `Argon2Into` | output only | a heap workspace holding everything, wiped by the fork before return; dumpable and pageable during the call | same | contained, with a window during the call; use `Argon2Workspace` to close it | same |

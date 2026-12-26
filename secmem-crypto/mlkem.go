@@ -142,8 +142,9 @@ func (k *MLKEM768Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, erro
 // the first half of a 64-byte slice whose second half is the encryption
 // randomness, which recovers the shared key from the public ciphertext. This
 // copies the shared key into protected memory and wipes the whole slice
-// inside [secmem.ScrubErr]. The random message m and the SHA3 digest that
-// absorbs it stay on the stack in go1.26, inside the window, and the residue
+// inside a Scrub window. The random message m and the SHA3 digest that
+// absorbs it stay on the stack in go1.26, which is wiped and which the
+// collector does not move meanwhile, as for the key types, and the residue
 // test finds none of m, the shared key or the randomness outside locked
 // memory on either kind of build, so Encapsulate is not refused on a legacy
 // build. It does not require (and has no access to) a decapsulation key,
@@ -160,32 +161,25 @@ func Encapsulate(encapsulationKey []byte, opts ...Option) (ciphertext []byte, sh
 	})
 }
 
-// encapsulateInto runs kem inside a Scrub window, copies the shared key it
-// returns into a new buffer and wipes the heap slice it came in — to its
-// capacity, not its length. In go1.26 crypto/mlkem returns the shared key as
-// the first half of G = SHA3-512(m || H(ek)), a 64-byte heap slice whose
-// second half is the encryption randomness r; r and the public ciphertext
-// give m back, and m the shared key, so a wipe of the first 32 bytes left
-// the shared key recoverable. The residue test drives this function with
-// crypto/mlkem/mlkemtest's derandomized encapsulation, which reaches the same
-// kemEncaps, so the scan knows m.
+// encapsulateInto runs kem on a stack the collector will not move (runHeld),
+// between two wipes of it, copies the shared key it returns into a new buffer
+// and wipes the heap slice it came in — to its capacity, not its length. In
+// go1.26 crypto/mlkem returns the shared key as the first half of
+// G = SHA3-512(m || H(ek)), a 64-byte heap slice whose second half is the
+// encryption randomness r; r and the public ciphertext give m back, and m the
+// shared key, so a wipe of the first 32 bytes left the shared key recoverable.
+// The residue test drives this function with crypto/mlkem/mlkemtest's
+// derandomized encapsulation, which reaches the same kemEncaps, so the scan
+// knows m.
 func encapsulateInto(b bufferOptions, kem func() (shared, ct []byte, err error)) (ciphertext []byte, sharedSecret *secmem.SecureBuffer, err error) {
 	out, err := b.newEmptyBuffer(mlkem.SharedKeySize)
 	if err != nil {
 		return nil, nil, fmt.Errorf("secmemcrypto: allocate shared key buffer: %w", err)
 	}
 	var ct []byte
-	err = secmem.ScrubErr(func() error {
-		shared, c, e := kem()
-		if e != nil {
-			return e
-		}
-		ct = c
-		e = out.WithBytesErr(func(dst []byte) error {
-			copy(dst, shared)
-			return nil
-		})
-		secmem.SecureWipe(sharedKeyBacking(shared, ct))
+	err = runHeld(func() error {
+		var e error
+		ct, e = encapsulateWiped(out, kem)
 		return e
 	})
 	if err != nil {
@@ -193,6 +187,29 @@ func encapsulateInto(b bufferOptions, kem func() (shared, ct []byte, err error))
 		return nil, nil, fmt.Errorf("secmemcrypto: encapsulate: %w", err)
 	}
 	return ct, out, nil
+}
+
+// encapsulateWiped is encapsulateHere between two wipes of the stack it uses.
+//
+//go:noinline
+func encapsulateWiped(out *secmem.SecureBuffer, kem func() (shared, ct []byte, err error)) (ct []byte, err error) {
+	wipeWideBand()
+	defer wipeWideBand()
+	return encapsulateHere(out, kem)
+}
+
+//go:noinline
+func encapsulateHere(out *secmem.SecureBuffer, kem func() (shared, ct []byte, err error)) (ct []byte, err error) {
+	shared, ct, err := kem()
+	if err != nil {
+		return nil, err
+	}
+	err = out.WithBytesErr(func(dst []byte) error {
+		copy(dst, shared)
+		return nil
+	})
+	secmem.SecureWipe(sharedKeyBacking(shared, ct))
+	return ct, err
 }
 
 // sharedKeyBacking is shared extended to its capacity, which in go1.26 also

@@ -5,8 +5,12 @@ package secmemcrypto
 
 import (
 	"errors"
+	"fmt"
+	"runtime"
+	"runtime/debug"
 
 	"github.com/deadpoets/secmem"
+	"github.com/deadpoets/secmem/secmem-crypto/internal/gstack"
 )
 
 // wideStackBand is how much stack below its caller wipeWideBand zeroes. The
@@ -45,14 +49,19 @@ func wipeWideBand() {
 //go:noinline
 func wideBandKeep(*[wideStackBand]byte) {}
 
-// heldFrame is the frame runHeld keeps live above the work on its goroutine.
-// A goroutine's stack is a power of two and grows only as far as it must: the
-// hold and the band together need more than 128 KiB and, with everything else
-// on that stack, less than 256, so the stack is 256 KiB once the entry wipe
-// has run. shrinkstack leaves a stack alone while a quarter of it, 64 KiB, is
-// in use, and the hold alone is more than that. TestHeldStack_StaysPut forces
-// collections inside the window to check it.
+// heldFrame is the size of the frames runHeld keeps live above the work on its
+// goroutine, as many of them as it takes: shrinkstack leaves a stack alone
+// while a quarter of it is in use. Usually one does. The band needs a 256 KiB
+// stack, and 72 KiB is more than a quarter of that. But the runtime starts new
+// goroutines on stacks of the average size the last collection saw, so in a
+// program with a few very deep stacks this one may start at megabytes.
 const heldFrame = 72 << 10
+
+// stackReserve is how far holdStack grows the stack below its frame before
+// it measures it: the band, and room for the calls between holdStack and the
+// frame that wipes it. The work must not grow the stack after that, or the
+// frames held might no longer be a quarter of it.
+const stackReserve = wideStackBand + 16<<10
 
 // runHeld runs fn, which handles key material through frames up to
 // wideStackBand deep, inside a Scrub window on a stack the collector will not
@@ -61,24 +70,26 @@ const heldFrame = 72 << 10
 //
 // On a runtimesecret build the runtime erases a stack it moves a secret
 // window off, so fn runs on the caller's goroutine. On any other it runs on a
-// new one: how much of the caller's stack is in use, and how large that stack
-// is, are not this package's to know, and holding a quarter of an arbitrary
-// stack is not possible.
+// new one, because growing the caller's stack would leave a copy of what is on
+// it, which may be the caller's own secrets, in the memory it grew out of.
 //
 // A panic in fn (a caller's SignerOpts can raise one) is re-raised on the
 // caller's goroutine. A runtime.Goexit there ends the new goroutine and is
-// reported as an error.
+// reported as an error. The caller's debug.SetPanicOnFault setting applies to
+// fn as well.
 func runHeld(fn func() error) error {
 	if secmem.RuntimeSecretActive() {
 		return secmem.ScrubErr(fn)
 	}
+	onFault := debug.SetPanicOnFault(false) // the only way to read it
+	debug.SetPanicOnFault(onFault)
 	err := errHeldGoexit
 	var panicked any
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer func() { panicked = recover() }()
-		err = holdStack(fn)
+		debug.SetPanicOnFault(onFault)
+		panicked, err = holdStack(fn)
 	}()
 	<-done
 	if panicked != nil {
@@ -87,19 +98,76 @@ func runHeld(fn func() error) error {
 	return err
 }
 
-var errHeldGoexit = errors.New("secmemcrypto: runtime.Goexit called during the operation")
+var (
+	errHeldGoexit  = errors.New("secmemcrypto: runtime.Goexit called during the operation")
+	errStackBounds = fmt.Errorf("secmemcrypto: cannot read the goroutine's stack bounds on %s, so cannot keep key material on a stack that stays put", runtime.Version())
+)
 
-// holdStack runs fn under a frame of heldFrame bytes. The array holds
-// nothing; its place on the stack is the point.
+// holdStack runs fn once more than a quarter of the stack is in use, adding
+// frames of heldFrame bytes until it is. It returns the value fn panicked
+// with, if it did. The array holds nothing; its place on the stack is the
+// point.
 //
 //go:noinline
-func holdStack(fn func() error) error {
+func holdStack(fn func() error) (panicked any, err error) {
 	var hold [heldFrame]byte
 	heldFrameKeep(&hold)
-	err := secmem.ScrubErr(fn)
+	reserveStack()
+	enough, err := stackHeld()
+	switch {
+	case err != nil:
+	case !enough:
+		panicked, err = holdStack(fn)
+	default:
+		if panicked, err = scrubRecovered(fn); panicked != nil {
+			// fn's own exit wipe ran below the frames that were live at the
+			// panic. They are dead now, and below this one.
+			wipeWideBand()
+		}
+	}
 	heldFrameKeep(&hold)
-	return err
+	return panicked, err
 }
 
 //go:noinline
 func heldFrameKeep(*[heldFrame]byte) {}
+
+// reserveStack grows the stack to stackReserve below its caller.
+//
+//go:noinline
+func reserveStack() {
+	var b [stackReserve]byte
+	reserveKeep(&b)
+}
+
+//go:noinline
+func reserveKeep(*[stackReserve]byte) {}
+
+// stackHeld reports whether enough of the stack is in use at its caller that
+// the collector will not shrink it: a quarter, plus 1 KiB because this call is
+// itself a little deeper than the caller. Where gstack cannot tell, the answer
+// is yes: one frame is held, which is enough unless goroutines start on stacks
+// of 512 KiB, and the core has no stack wipe on those architectures either.
+//
+//go:noinline
+func stackHeld() (bool, error) {
+	if !gstack.Supported {
+		return true, nil
+	}
+	size, used, ok := gstack.Read()
+	if !ok {
+		return false, errStackBounds
+	}
+	return used >= size/4+1<<10, nil
+}
+
+// scrubRecovered is secmem.ScrubErr(fn), returning a panic instead of raising
+// it.
+//
+//go:noinline
+func scrubRecovered(fn func() error) (panicked any, err error) {
+	err = errHeldGoexit // what a panic(nil) under GODEBUG=panicnil=1 is reported as
+	defer func() { panicked = recover() }()
+	err = secmem.ScrubErr(fn)
+	return nil, err
+}
