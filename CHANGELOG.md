@@ -13,10 +13,15 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
-## [0.8.2] - 2026-11-23
+## [0.8.2] - 2026-12-25
 
 A maintenance release from the `release/v0.8` branch: the one fix
-below, on top of 0.8.1.
+below, on top of 0.8.1, and the Go toolchain move.
+
+### Changed
+
+- **`go.mod` carries `toolchain go1.27.5`**, the release CI pins. CI moves to
+  go1.27.5 and go1.26.12, both security releases.
 
 ### Fixed
 

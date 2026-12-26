@@ -2,7 +2,7 @@ module github.com/deadpoets/secmem/secmem-crypto
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	filippo.io/edwards25519 v1.2.0
