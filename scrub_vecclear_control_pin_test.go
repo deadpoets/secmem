@@ -11,37 +11,47 @@ import (
 )
 
 // TestVecClearControl_IsScrubMinusTheClear pins the vector-clear proof's
-// control to the code it is a control for. legacyWindowNoClear
-// (scrub_vecclear_control_test.go) is a hand-written copy of Scrub's legacy
-// body with one line left out, and a copy drifts: an extra call, a reordered
+// control to the code it is a control for. The functions in
+// scrub_vecclear_control_test.go are hand-written copies of Scrub's legacy body
+// with one line left out, and a copy drifts: an extra call, a reordered
 // defer, a different pin, and the control measures some other exit sequence
 // while still reporting "residue survives". The two cannot share a helper —
 // the whole point of the window is that nothing runs between fn's return and
-// the clear — so this test compares their source instead: Scrub's statement
-// list, less the nil guard (the control is never handed nil), the direct
-// clearRegisters call (the line under test) and the Goexit backstop (a
-// no-op on the paths the proof measures), must print identically to the
-// control's. The line under test is clearRegisters, which clears the vector
+// the clear — so this test compares their source instead. scrubHere, less the
+// direct clearRegisters call (the line under test), must print identically to
+// scrubHereNoClear; and Scrub, less the nil guard (the control is never handed
+// nil) and the Goexit backstop (a no-op on the paths the proof measures), to
+// legacyWindowNoClear, which calls scrubHereNoClear where Scrub calls
+// scrubHeld. The line under test is clearRegisters, which clears the vector
 // and the general-purpose registers, so the same control serves both register
 // proofs. Comments are not compared; statements are.
 func TestVecClearControl_IsScrubMinusTheClear(t *testing.T) {
 	t.Parallel()
 	fset := token.NewFileSet()
-	scrub := funcBody(t, fset, "scrub_legacy.go", "Scrub")
-	control := funcBody(t, fset, "scrub_vecclear_control_test.go", "legacyWindowNoClear")
+	const legacy, control = "scrub_legacy.go", "scrub_vecclear_control_test.go"
 
-	var kept []ast.Stmt
-	removedNilGuard, removedClear := false, false
-	for _, st := range scrub.List {
-		if !removedNilGuard && isNilGuard(fset, st) {
-			removedNilGuard = true
+	var here []ast.Stmt
+	clears := 0
+	for _, st := range funcBody(t, fset, legacy, "scrubHere").List {
+		if isCallTo(st, "clearRegisters") {
+			clears++
 			continue
 		}
-		if isCallTo(st, "clearRegisters") {
-			if removedClear {
-				t.Fatal("Scrub's body calls clearRegisters more than once; the pin removes exactly one")
-			}
-			removedClear = true
+		here = append(here, st)
+	}
+	if clears != 1 {
+		t.Fatalf("scrubHere calls clearRegisters %d times; the pin removes exactly one", clears)
+	}
+	want, got := printStmts(t, fset, here), printStmts(t, fset, funcBody(t, fset, control, "scrubHereNoClear").List)
+	if want != got {
+		t.Errorf("scrubHereNoClear has drifted from scrubHere minus the clear; the proof's control no longer replicates the window it controls for.\n--- scrubHere, less the clear:\n%s\n--- scrubHereNoClear:\n%s", want, got)
+	}
+
+	var window []ast.Stmt
+	removedNilGuard := false
+	for _, st := range funcBody(t, fset, legacy, "Scrub").List {
+		if !removedNilGuard && isNilGuard(fset, st) {
+			removedNilGuard = true
 			continue
 		}
 		if mentionsScrubExit(fset, st) {
@@ -52,19 +62,15 @@ func TestVecClearControl_IsScrubMinusTheClear(t *testing.T) {
 			// it out rather than carry a second clear-free copy of it.
 			continue
 		}
-		kept = append(kept, st)
+		window = append(window, st)
 	}
 	if !removedNilGuard {
 		t.Fatal("Scrub's body no longer opens with the `if fn == nil { return }` guard this pin removes; update the pin with the control")
 	}
-	if !removedClear {
-		t.Fatal("Scrub's body no longer calls clearRegisters; the control has nothing to be a control for")
-	}
-
-	want := printStmts(t, fset, kept)
-	got := printStmts(t, fset, control.List)
+	want = strings.Replace(printStmts(t, fset, window), "scrubHeld(", "scrubHereNoClear(", 1)
+	got = printStmts(t, fset, funcBody(t, fset, control, "legacyWindowNoClear").List)
 	if want != got {
-		t.Errorf("legacyWindowNoClear has drifted from Scrub minus the clear; the proof's control no longer replicates the window it controls for.\n--- Scrub, less the nil guard and the deferred clear:\n%s\n--- legacyWindowNoClear:\n%s", want, got)
+		t.Errorf("legacyWindowNoClear has drifted from Scrub.\n--- Scrub, less the nil guard and the backstop:\n%s\n--- legacyWindowNoClear:\n%s", want, got)
 	}
 }
 

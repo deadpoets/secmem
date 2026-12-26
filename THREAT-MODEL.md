@@ -255,14 +255,17 @@ Bounded by design, and tunable in principle:
 - **A call tree deeper than the 32 KiB band** — the tail below it survives.
 - **A stack relocation triggered *inside* `fn`**, if `fn` exceeds the reserved
   headroom; the exit wipe then cleans the new stack, not the abandoned one.
+  A second window opened inside `fn` can do this too. Up to about 14 KiB down
+  it does not, unless the outer window's caller was already more than a quarter
+  of the way down its stack.
 
 Constraints of the Go runtime, not defects in this library:
 
-- **A GC stack-shrink between `fn`'s return and the exit wipe.**
-  `shrinkstack` is asynchronous, runtime-owned, and unreachable from Go; if it
-  frees `fn`'s segment first, the wipe runs on the copy. Only the
-  `runtime/secret` path (`Capabilities.RegisterScrub`, i.e.
-  `GOEXPERIMENT=runtimesecret`) closes this, because it has runtime cooperation.
+- **A secret on the stack outside a `Scrub` window** when the collector shrinks
+  that stack. Inside one it does not: on amd64 and arm64 the window keeps more
+  than a quarter of the stack in use, which `shrinkstack` leaves alone, and the
+  `runtime/secret` path has the runtime erase what it moves off. Before 0.8.3
+  the legacy window did not do this, and keys were left behind.
 - **Cooperative preemption is unaffected.** A long window can still be
   descheduled at a call boundary and have its stack scanned, and possibly
   copied. Suppressing the signal removes the arbitrary-instruction register
