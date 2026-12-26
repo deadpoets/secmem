@@ -130,16 +130,4 @@ func TestAsSSH_BadInputs(t *testing.T) {
 	if _, err := AsSSH(nil); err == nil {
 		t.Error("expected error for nil signer")
 	}
-
-	// x/crypto/ssh has no algorithm for P-224; the error should surface
-	// from NewSignerFromSigner rather than panic.
-	p224, err := GenerateECDSASigner(elliptic.P224(), AllowHeapTransients())
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatalf("GenerateECDSASigner(P-224): %v", err)
-	}
-	defer p224.Destroy()
-	if _, err := AsSSH(p224); err == nil {
-		t.Error("expected error for a P-224 key (no SSH algorithm exists)")
-	}
 }

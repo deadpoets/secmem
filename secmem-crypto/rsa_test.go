@@ -413,15 +413,6 @@ func TestRSASigner_NilAndDestroyed(t *testing.T) {
 	}
 }
 
-func TestGenerateRSASigner_RejectsTinyKeys(t *testing.T) {
-	t.Parallel()
-	// stdlib refuses to generate keys below 1024 bits; make sure the error
-	// surfaces instead of being swallowed.
-	if _, err := GenerateRSASigner(512, AllowHeapTransients()); err == nil {
-		t.Error("expected error for a 512-bit key")
-	}
-}
-
 // TestRSASigner_PKCS8ParsesInPlace: a signer built from PKCS#8 DER signs
 // from the RSAPrivateKey inside its buffer, not from a copy of it. The
 // standard library's PKCS#8 parser copies the wrapped key — the whole

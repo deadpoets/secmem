@@ -17,15 +17,16 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// ErrUnsupportedCurve is returned for curves other than P-224, P-256,
-// P-384, and P-521 — the curves crypto/ecdsa can parse a raw scalar for.
-var ErrUnsupportedCurve = errors.New("secmemcrypto: unsupported curve (want P-224, P-256, P-384, or P-521)")
+// ErrUnsupportedCurve is returned for curves other than P-256, P-384, and
+// P-521. P-224 is refused by decision, not for want of code: its 112-bit
+// strength is the lowest NIST still allows, with no margin.
+var ErrUnsupportedCurve = errors.New("secmemcrypto: unsupported curve (want P-256, P-384, or P-521)")
 
 // errCandidateRejected signals an out-of-range key-generation candidate to
 // the retry loop in GenerateECDSASigner. Never returned to callers.
 var errCandidateRejected = errors.New("candidate rejected")
 
-// ECDSASigner is a crypto.Signer for the NIST prime curves (P-224, P-256,
+// ECDSASigner is a crypto.Signer for the NIST prime curves (P-256,
 // P-384, P-521) whose private scalar lives in a [secmem.SecureBuffer]
 // between operations.
 //
@@ -91,26 +92,26 @@ type ECDSASigner struct {
 	pubBytes  []byte           // uncompressed SEC 1 encoding; Public() decodes fresh copies from it
 }
 
-// supportedCurve mirrors the switch in [ecdsa.ParseRawPrivateKey]: checking
-// upfront lets GenerateECDSASigner distinguish "this curve can never work"
+// supportedCurve is the switch in [ecdsa.ParseRawPrivateKey] less P-224:
+// checking upfront lets GenerateECDSASigner distinguish "this curve can never work"
 // from "this candidate scalar was out of range, redraw".
 func supportedCurve(curve elliptic.Curve) bool {
 	switch curve {
-	case elliptic.P224(), elliptic.P256(), elliptic.P384(), elliptic.P521():
+	case elliptic.P256(), elliptic.P384(), elliptic.P521():
 		return true
 	}
 	return false
 }
 
 // scalarSize returns the fixed big-endian scalar encoding size for curve:
-// 28, 32, 48, and 66 bytes for P-224, P-256, P-384, and P-521.
+// 32, 48, and 66 bytes for P-256, P-384, and P-521.
 func scalarSize(curve elliptic.Curve) int {
 	return (curve.Params().BitSize + 7) / 8
 }
 
 // NewECDSASigner wraps an existing raw ECDSA private scalar (big-endian,
-// exactly the curve's scalar length: 28/32/48/66 bytes for P-224/P-256/
-// P-384/P-521) already held in a SecureBuffer. The scalar must be in
+// exactly the curve's scalar length: 32/48/66 bytes for P-256/P-384/
+// P-521) already held in a SecureBuffer. The scalar must be in
 // [1, n-1]; [ecdsa.ParseRawPrivateKey] validates it and derives the public
 // key. On success the ECDSASigner owns scalarBuf — call
 // [ECDSASigner.Destroy] to release it. On failure, ownership is not

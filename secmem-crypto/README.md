@@ -352,6 +352,16 @@ never offers SHA-1 `ssh-rsa`, and `Sign` returns a plain error for Ed25519ph
 and Ed25519ctx (above). `ErrRetiredAlgorithm` is for input this package
 refuses to read; those two are things it refuses to produce.
 
+**RSA under 2048 bits and ECDSA on P-224 are refused.** Generating, wrapping
+and parsing one all fail, with no option to allow it: 1024-bit RSA has been
+below NIST's floor for signatures since 2014, and P-224 sits exactly on that
+floor with no margin. The errors from the RSA constructors
+and the parsers wrap `ErrRetiredAlgorithm`; `ErrUnsupportedCurve` is what the
+ECDSA constructors return. RSA from 2048 bits and ECDSA on P-256 and up stay,
+but not indefinitely: NIST IR 8547 deprecates RSA, ECDSA, Ed25519 and X25519
+after 2030 and disallows them after 2035, at every size, because a quantum
+computer breaks them all.
+
 **Private-key export stays Ed25519-only.** `MarshalOpenSSHPrivateKey` and its
 passphrase forms exist for `Ed25519Signer`, and ECDSA and RSA equivalents will
 not be added: those types are refused by default on a build that cannot erase

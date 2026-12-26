@@ -16,8 +16,8 @@ import (
 
 // ErrBadScalarLength is returned when a raw private scalar does not have
 // the exact length its algorithm requires: 32 bytes for X25519 ([X25519Key]),
-// or the curve's fixed encoding size for ECDSA ([ECDSASigner] — 28/32/48/66
-// bytes for P-224/P-256/P-384/P-521).
+// or the curve's fixed encoding size for ECDSA ([ECDSASigner] — 32/48/66
+// bytes for P-256/P-384/P-521).
 var ErrBadScalarLength = errors.New("secmemcrypto: bad scalar length")
 
 // ErrLowOrderPoint is returned, wrapped, by [X25519Key.SharedSecret] for a

@@ -10,6 +10,11 @@
 // in place, and anything wider than the caps is refused before a single
 // multiplication.
 
+//
+// It has a floor as well: a modulus under 2048 bits is refused by the same
+// functions. 1024-bit RSA is about 80 bits of strength, below what NIST has
+// allowed for signatures since 2014.
+
 package secmemcrypto
 
 import (
@@ -33,13 +38,18 @@ import (
 // would otherwise be the one part of the structure a file could size freely.
 // Five primes in all is OpenSSL's ceiling (RSA_MAX_PRIME_NUM).
 const (
+	rsaMinModulusBits  = 2048
 	rsaMaxModulusBits  = 16384
 	rsaMaxPrimeBits    = 8192
 	rsaMaxExponentBits = 24
 	rsaMaxOtherPrimes  = 3
 )
 
-// checkRSAIntegers applies the caps to the integers of one key, each a
+// errWeakRSA refuses a key under the floor. It is well formed, so it is
+// ErrUnsupportedKey, and refused for good.
+var errWeakRSA = fmt.Errorf("%w: RSA modulus under %d bits (%w); generate a new key", ErrUnsupportedKey, rsaMinModulusBits, ErrRetiredAlgorithm)
+
+// checkRSAIntegers applies the caps, then the floor, to the integers of one key, each a
 // stripped big-endian magnitude. crt is whichever of dp, dq and qinv the
 // caller has; each is bounded like a prime.
 func checkRSAIntegers(n, e, d, p, q []byte, crt ...[]byte) error {
@@ -57,6 +67,9 @@ func checkRSAIntegers(n, e, d, p, q []byte, crt ...[]byte) error {
 		if bitLen(v) > rsaMaxPrimeBits {
 			return fmt.Errorf("%w: RSA CRT value too large", errMalformed)
 		}
+	}
+	if bitLen(n) < rsaMinModulusBits {
+		return errWeakRSA
 	}
 	return nil
 }
