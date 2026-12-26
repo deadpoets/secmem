@@ -100,8 +100,8 @@ type Argon2Params struct {
 // [Argon2Time]/[Argon2Memory]/[Argon2Threads]. It is [Argon2IDKeyInto]
 // with this package's defaults; use that directly when the defaults don't
 // fit your cost policy.
-func Argon2DeriveInto(password, salt []byte, out *secmem.SecureBuffer) error {
-	return Argon2IDKeyInto(password, salt, Argon2Time, Argon2Memory, Argon2Threads, out)
+func Argon2DeriveInto(password, salt []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return Argon2IDKeyInto(password, salt, Argon2Time, Argon2Memory, Argon2Threads, out, opts...)
 }
 
 // Argon2IDKeyInto derives out.Len() bytes from password and salt using
@@ -109,8 +109,8 @@ func Argon2DeriveInto(password, salt []byte, out *secmem.SecureBuffer) error {
 // out. memory is in KiB (see [Argon2Memory]'s doc for the default). It is
 // [Argon2Into] with Mode Argon2id and no Secret or Data — the profile
 // golang.org/x/crypto/argon2.IDKey computes, byte for byte.
-func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, out *secmem.SecureBuffer) error {
-	return Argon2Into(password, salt, Argon2Params{Time: time, Memory: memory, Threads: threads}, out)
+func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, out *secmem.SecureBuffer, opts ...Option) error {
+	return Argon2Into(password, salt, Argon2Params{Time: time, Memory: memory, Threads: threads}, out, opts...)
 }
 
 // Argon2Into derives out.Len() bytes from password and salt with the Argon2
@@ -228,8 +228,10 @@ func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, 
 // longer than the 32-bit length Argon2 commits to; a Memory whose matrix
 // does not fit the address space. A Memory the host cannot actually
 // allocate is fatal, as it is in x/crypto.
-func Argon2Into(password, salt []byte, p Argon2Params, out *secmem.SecureBuffer) error {
-	return Argon2IntoContext(context.Background(), password, salt, p, out)
+//
+// opts exist for [AllowOutsideFIPSModule]; no other option has an effect.
+func Argon2Into(password, salt []byte, p Argon2Params, out *secmem.SecureBuffer, opts ...Option) error {
+	return Argon2IntoContext(context.Background(), password, salt, p, out, opts...)
 }
 
 // Argon2IntoContext is [Argon2Into] that gives up when ctx ends. This
@@ -240,7 +242,10 @@ func Argon2Into(password, salt []byte, p Argon2Params, out *secmem.SecureBuffer)
 // was before the call, and the heap workspace has been wiped as usual. A nil
 // ctx is an error. To bound how many derivations run at once and let callers
 // stop waiting for a turn, use [Argon2Pool.DeriveContext].
-func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Params, out *secmem.SecureBuffer) error {
+func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Params, out *secmem.SecureBuffer, opts ...Option) error {
+	if err := resolveOptions(opts).checkFIPS("secmemcrypto: argon2 derive"); err != nil {
+		return err
+	}
 	if ctx == nil {
 		return errors.New("secmemcrypto: argon2 derive: nil context")
 	}
@@ -313,6 +318,10 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // another SecureBuffer around it, that is a nested borrow: acquire in
 // ascending [secmem.SecureBuffer.LockOrder] (create that buffer before out).
 func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: hmac derive"); err != nil {
+		return err
+	}
 	if h == nil {
 		return errors.New("secmemcrypto: nil hash function")
 	}
@@ -331,7 +340,6 @@ func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer,
 		return fmt.Errorf("secmemcrypto: hmac derive: output buffer is %d bytes, want exactly %d (the hash's fixed size)", size, want)
 	}
 
-	o := resolveOptions(opts)
 	if id := inPlaceHashOf(probe); id != hashNone {
 		err := secmem.ScrubErr(func() error {
 			return out.WithBytesErr(func(dst []byte) error {
@@ -408,6 +416,10 @@ func HMACSHA256Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Optio
 // from another SecureBuffer around it, that is a nested borrow: acquire in
 // ascending [secmem.SecureBuffer.LockOrder] (create that buffer before out).
 func HKDFInto(h func() hash.Hash, secret, salt, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: hkdf derive"); err != nil {
+		return err
+	}
 	if h == nil {
 		return errors.New("secmemcrypto: nil hash function")
 	}
@@ -429,7 +441,6 @@ func HKDFInto(h func() hash.Hash, secret, salt, info []byte, out *secmem.SecureB
 		return fmt.Errorf("secmemcrypto: hkdf derive: output %d exceeds the RFC 5869 limit of %d bytes (255 x hash size)", size, maxOut)
 	}
 
-	o := resolveOptions(opts)
 	if id := inPlaceHashOf(probe); id != hashNone {
 		err := secmem.ScrubErr(func() error {
 			return out.WithBytesErr(func(dst []byte) error {

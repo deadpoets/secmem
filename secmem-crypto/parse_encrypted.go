@@ -129,6 +129,10 @@ var ErrNotEncrypted = errors.New("secmemcrypto: private key is not passphrase-pr
 // one SecureBuffer for the call. data and passphrase are the caller's:
 // neither is wiped nor retained.
 func ParsePrivateKeyWithPassphrase(data, passphrase []byte, opts ...Option) (Signer, error) {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: parse private key"); err != nil {
+		return nil, err
+	}
 	if len(data) == 0 {
 		return nil, errors.New("secmemcrypto: parse private key: empty input")
 	}
@@ -138,7 +142,7 @@ func ParsePrivateKeyWithPassphrase(data, passphrase []byte, opts ...Option) (Sig
 	var s Signer
 	err := secmem.ScrubErr(func() error {
 		var perr error
-		s, perr = parseEncryptedPrivateKey(data, passphrase, resolveOptions(opts))
+		s, perr = parseEncryptedPrivateKey(data, passphrase, o)
 		return perr
 	})
 	if err != nil {

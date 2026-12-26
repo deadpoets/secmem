@@ -60,13 +60,17 @@ type Argon2Workspace struct {
 // process cannot lock that much memory: the error wraps the platform's.
 // opts may carry [BufferOptions] for the workspace's buffer.
 func NewArgon2Workspace(memory uint32, threads uint8, opts ...Option) (*Argon2Workspace, error) {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: argon2 workspace"); err != nil {
+		return nil, err
+	}
 	if threads < 1 {
 		return nil, fmt.Errorf("secmemcrypto: argon2 workspace: threads (parallelism) must be >= 1, got %d", threads)
 	}
 	if uint64(memory)*1024 > math.MaxInt-1<<20 {
 		return nil, fmt.Errorf("secmemcrypto: argon2 workspace: memory %d KiB exceeds the address space", memory)
 	}
-	buf, err := resolveOptions(opts).buf.newEmptyBuffer(argon2.WorkspaceSize(memory, threads))
+	buf, err := o.buf.newEmptyBuffer(argon2.WorkspaceSize(memory, threads))
 	if err != nil {
 		return nil, fmt.Errorf("secmemcrypto: argon2 workspace: %w", err)
 	}

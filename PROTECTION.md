@@ -63,7 +63,7 @@ it.
 | `Argon2Workspace`, `Argon2Pool` | **Protected** | nothing; the working set is locked memory | `Argon2Workspace` |
 | `BcryptPBKDFInto` | **Protected** | nothing: not the password or the output | `BcryptPBKDFInto` |
 | `MLKEM768Key`, `MLKEM1024Key` — the decapsulation key and each shared key | **Protected** | nothing: not the seed halves, s, σ, the recovered message, the encryption randomness, the SHAKE state that absorbed z, or the shared key. The stack that held them reads back as zero (`TestMLKEM_LeavesNoStackResidue`), and the collector does not move it (`TestHeldStack_StaysPut`, `TestKeyResidue_UnderCollections`) | `MLKEM768Key`, `MLKEM1024Key` |
-| `Encapsulate`, `Encapsulate1024` | **Protected** | nothing: not the message, the shared key, or the encryption randomness returned beside it, which with the public ciphertext recovers the shared key; the collector does not move the stack they were on (`TestEncapsulate_StackStaysPut`, `TestKeyResidue_UnderCollections`) | `Encapsulate/shared-key`, `Encapsulate1024/shared-key` |
+| `Encapsulate768`, `Encapsulate1024` | **Protected** | nothing: not the message, the shared key, or the encryption randomness returned beside it, which with the public ciphertext recovers the shared key; the collector does not move the stack they were on (`TestEncapsulate_StackStaysPut`, `TestKeyResidue_UnderCollections`) | `Encapsulate768/shared-key`, `Encapsulate1024/shared-key` |
 | `MLDSASigner` (Go 1.27+) | **Protected** | nothing, from construction on: not the seed, ρ′, K, or any polynomial of s1, s2 or t0. The per-signature secrets (the masking vector y, c·s1, c·s2) cannot be searched for, being random; they stay on the stack inside the 96 KiB band `Sign` wipes, which `TestMLDSASign_LeavesNoStackResidue` reads back as zero, on a stack `TestHeldStack_StaysPut` shows the collector does not move | `MLDSASigner/ML-DSA-44`, `MLDSASigner/ML-DSA-65`, `MLDSASigner/ML-DSA-87` |
 | `ECDSASigner`, `GenerateECDSASigner`, EC key files | **Protected at rest only** (refused on a legacy build without the opt-in) | the private scalar, in several standard-library objects per signature | `ECDSASigner/P-256` |
 | `RSASigner`, `GenerateRSASigner`, RSA key files | **Protected at rest only** (refused on a legacy build without the opt-in) | d, p, q, dP, dQ, qInv and the FIPS-form key's limbs, per signature | `RSASigner/2048` |
@@ -138,7 +138,7 @@ cleans the new stack and the old one keeps what it held until it is reused.
 - **Legacy builds on amd64 and arm64** are not affected with core 0.8.3,
   1.0.0-rc.5 or later. `secmem.Scrub`, which every operation here runs in, keeps
   more than a quarter of the stack in use while its window is open, so the
-  collector leaves it alone. `MLKEM768Key`, `MLKEM1024Key`, `Encapsulate`,
+  collector leaves it alone. `MLKEM768Key`, `MLKEM1024Key`, `Encapsulate768`,
   `Encapsulate1024` and `MLDSASigner` need more stack than `Scrub` covers and do
   the same themselves, whatever the core release.
 - **With an older core, the other types are affected on a legacy build**:
@@ -251,10 +251,10 @@ Its limits, which are the limits of the levels above:
 - **Key agreement:** X25519, ML-KEM-768 and ML-KEM-1024 are protected. CNSA 2.0
   specifies ML-KEM-1024. NSA's guidance is that a national security system
   normally also needs a CMVP-validated module, and `MLKEM768Key` and
-  `MLKEM1024Key` are not one: their
-  decapsulation runs outside Go's FIPS 140-3 module, and they do not refuse to
-  run in FIPS mode. Where validation is required use `crypto/mlkem` in a program
-  built with `GOFIPS140=certified`.
+  `MLKEM1024Key` are not one: their decapsulation runs outside Go's FIPS 140-3
+  module, so in FIPS mode they refuse unless given `AllowOutsideFIPSModule`.
+  Where validation is required use `crypto/mlkem` in a program built with
+  `GOFIPS140=certified`.
 - **Derivation:** HKDF and HMAC over SHA-2 or SHA-3, Argon2 and bcrypt_pbkdf
   are protected.
 - **Encryption:** use `WithAESGCM` per use, with `OpenInto` and `SealFrom` for

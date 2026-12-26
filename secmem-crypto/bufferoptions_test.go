@@ -201,7 +201,7 @@ func TestAllocatingEntryPointsTakeOptions(t *testing.T) {
 	for _, known := range strings.Fields(`
 		GenerateEd25519Signer ParsePrivateKey ParsePrivateKeyWithPassphrase X25519Key.SharedSecret
 		MLKEM768Key.Decapsulate MLKEM1024Key.Decapsulate Encapsulate1024 Ed25519Signer.MarshalOpenSSHPrivateKey BcryptPBKDFInto HKDFSHA256Into
-		NewArgon2Pool GenerateDicewarePassphrase Encapsulate GenerateRSASigner
+		NewArgon2Pool GenerateDicewarePassphrase Encapsulate768 GenerateRSASigner
 	`) {
 		if !reaches[known] {
 			t.Errorf("control failed: the source walk does not see %s reach a core constructor", known)
@@ -361,13 +361,13 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 	})
 
 	// ML-KEM, both sides.
-	measure("GenerateMLKEM768Key, Encapsulate, Decapsulate", 3, func() {
+	measure("GenerateMLKEM768Key, Encapsulate768, Decapsulate", 3, func() {
 		k, err := GenerateMLKEM768Key(with)
 		ok(err)
 		defer k.Destroy()
 		ek, err := k.EncapsulationKeyBytes()
 		ok(err)
-		ct, ss, err := Encapsulate(ek, with)
+		ct, ss, err := Encapsulate768(ek, with)
 		ok(err)
 		ss.Destroy()
 		got, err := k.Decapsulate(ct)
@@ -380,7 +380,7 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 		defer k.Destroy()
 		ek, err := k.EncapsulationKeyBytes()
 		ok(err)
-		ct, ss, err := Encapsulate(ek, with)
+		ct, ss, err := Encapsulate768(ek, with)
 		ok(err)
 		ss.Destroy()
 		got, err := k.Decapsulate(ct)

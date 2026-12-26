@@ -39,6 +39,9 @@ var ErrAEADOutOfScope = errors.New("secmemcrypto: AEAD used after its WithAESGCM
 // them inside the GCM object, and the GCM object's key-derived GHASH table
 // where the platform has one. The whole call runs inside [secmem.ScrubErr].
 //
+// Under GODEBUG=fips140=only it fails: the standard library refuses there any
+// GCM whose caller chooses the nonce.
+//
 // fn may use the AEAD any way cipher.AEAD allows, including with [SealFrom]
 // and [OpenInto] to keep the plaintext in locked memory too. It must not
 // keep it: the AEAD fn receives panics with [ErrAEADOutOfScope] if Seal or

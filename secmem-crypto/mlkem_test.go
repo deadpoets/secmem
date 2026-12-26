@@ -32,11 +32,11 @@ func TestMLKEM768_RoundTrip(t *testing.T) {
 		t.Fatalf("encapsulation key size = %d, want %d", len(ekBytes), mlkem.EncapsulationKeySize768)
 	}
 
-	// Sender side: Encapsulate keeps the sender's shared secret hardened.
-	ct, senderShared, err := Encapsulate(ekBytes)
+	// Sender side: Encapsulate768 keeps the sender's shared secret hardened.
+	ct, senderShared, err := Encapsulate768(ekBytes)
 	if err != nil {
 		skipIfLockRefused(t, err)
-		t.Fatalf("Encapsulate: %v", err)
+		t.Fatalf("Encapsulate768: %v", err)
 	}
 	defer senderShared.Destroy()
 
@@ -65,7 +65,7 @@ func TestMLKEM768_RoundTrip(t *testing.T) {
 
 func TestEncapsulate_BadKey(t *testing.T) {
 	t.Parallel()
-	if _, _, err := Encapsulate(make([]byte, 10)); err == nil {
+	if _, _, err := Encapsulate768(make([]byte, 10)); err == nil {
 		t.Error("expected error for a malformed encapsulation key")
 	}
 }
@@ -180,7 +180,7 @@ func TestMLKEM768_Decapsulate_InvalidCiphertext(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatal(err)
 	}
-	ct, sent, err := Encapsulate(ek)
+	ct, sent, err := Encapsulate768(ek)
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatal(err)

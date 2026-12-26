@@ -140,9 +140,9 @@ func TestHeapTransientsPolicy_LegacyRefusesConstructors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, ss, err := Encapsulate(ekb); err != nil {
+			if _, ss, err := Encapsulate768(ekb); err != nil {
 				skipIfLockRefused(t, err)
-				t.Errorf("Encapsulate under a refusing policy: %v, want success", err)
+				t.Errorf("Encapsulate768 under a refusing policy: %v, want success", err)
 			} else {
 				_ = ss.Destroy()
 			}

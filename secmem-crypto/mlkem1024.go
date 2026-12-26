@@ -16,12 +16,13 @@ import (
 // MLKEM1024Key is an ML-KEM-1024 (FIPS 203) decapsulation key whose 64-byte
 // seed is held in a [secmem.SecureBuffer]. It is the parameter set CNSA 2.0
 // (US national security systems) specifies, though such a system normally also
-// needs a CMVP-validated module, which this type is not; [MLKEM768Key] is the usual
-// general-purpose one, and its documentation applies here too: only the seed
-// is kept between operations, nothing secret is put on the heap,
-// and decapsulation is performed by a copy of the standard library's code
-// that is outside Go's FIPS 140-3 module. [Encapsulate1024] does use the
-// standard library.
+// needs a CMVP-validated module, which this type is not; [MLKEM768Key] is the
+// usual general-purpose one, and its documentation applies here too: only the
+// seed is kept between operations, nothing secret is put on the heap, and
+// decapsulation is performed by a copy of the standard library's code that is
+// outside Go's FIPS 140-3 module, so the constructors return [ErrFIPSMode] in
+// FIPS 140-3 mode unless given [AllowOutsideFIPSModule]. [Encapsulate1024] does
+// use the standard library.
 //
 // Concurrent Decapsulate calls are safe.
 type MLKEM1024Key struct {
@@ -39,6 +40,9 @@ type MLKEM1024Key struct {
 // [BufferOptions] for the seed's buffer and those Decapsulate returns.
 func GenerateMLKEM1024Key(opts ...Option) (*MLKEM1024Key, error) {
 	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: generate ML-KEM-1024 key"); err != nil {
+		return nil, err
+	}
 	seedBuf, ek, err := mlkem1024.generate(o.buf)
 	if err != nil {
 		return nil, err
@@ -53,11 +57,15 @@ func GenerateMLKEM1024Key(opts ...Option) (*MLKEM1024Key, error) {
 // MLKEM1024Key owns seedBuf — call [MLKEM1024Key.Destroy] to release it. On
 // failure, ownership is not transferred.
 func NewMLKEM1024Key(seedBuf *secmem.SecureBuffer, opts ...Option) (*MLKEM1024Key, error) {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: new ML-KEM-1024 key"); err != nil {
+		return nil, err
+	}
 	ek, err := mlkem1024.publicKey(seedBuf)
 	if err != nil {
 		return nil, err
 	}
-	return &MLKEM1024Key{seedBuf: seedBuf, ek: ek, buf: resolveOptions(opts).buf}, nil
+	return &MLKEM1024Key{seedBuf: seedBuf, ek: ek, buf: o.buf}, nil
 }
 
 // EncapsulationKeyBytes returns a copy of the 1568-byte public ML-KEM-1024
@@ -92,7 +100,7 @@ func (k *MLKEM1024Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, err
 	return mlkem1024.decapsulate(k.seedBuf, k.buf, ciphertext)
 }
 
-// Encapsulate1024 is [Encapsulate] for ML-KEM-1024: given a peer's 1568-byte
+// Encapsulate1024 is [Encapsulate768] for ML-KEM-1024: given a peer's 1568-byte
 // encapsulation key (from their [MLKEM1024Key.EncapsulationKeyBytes]), it
 // returns a ciphertext to send to that peer and the fresh shared secret in a
 // new SecureBuffer (the caller owns and must Destroy it). It runs the

@@ -88,10 +88,10 @@ func TestMLKEM768_SealedBuffer(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatalf("EncapsulationKeyBytes: %v", err)
 	}
-	ct, ss, err := Encapsulate(ekBytes) // a valid ciphertext to try decapsulating
+	ct, ss, err := Encapsulate768(ekBytes) // a valid ciphertext to try decapsulating
 	if err != nil {
 		skipIfLockRefused(t, err)
-		t.Fatalf("Encapsulate: %v", err)
+		t.Fatalf("Encapsulate768: %v", err)
 	}
 	ss.Destroy()
 

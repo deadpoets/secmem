@@ -61,6 +61,9 @@ type X25519Key struct {
 // [BufferOptions] for the scalar's buffer and, later, each shared secret's.
 func GenerateX25519Key(opts ...Option) (*X25519Key, error) {
 	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: generate x25519 key"); err != nil {
+		return nil, err
+	}
 	buf, err := o.buf.newEmptyBuffer(x25519.ScalarSize)
 	if err != nil {
 		return nil, fmt.Errorf("secmemcrypto: allocate scalar buffer: %w", err)
@@ -86,6 +89,10 @@ func GenerateX25519Key(opts ...Option) (*X25519Key, error) {
 // The constructor allocates nothing, but the key keeps opts' [BufferOptions]
 // for the buffer each SharedSecret returns.
 func NewX25519Key(scalarBuf *secmem.SecureBuffer, opts ...Option) (*X25519Key, error) {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: new x25519 key"); err != nil {
+		return nil, err
+	}
 	if scalarBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
@@ -95,7 +102,7 @@ func NewX25519Key(scalarBuf *secmem.SecureBuffer, opts ...Option) (*X25519Key, e
 	if n := scalarBuf.Len(); n != x25519.ScalarSize {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadScalarLength, n, x25519.ScalarSize)
 	}
-	return &X25519Key{scalarBuf: scalarBuf, buf: resolveOptions(opts).buf}, nil
+	return &X25519Key{scalarBuf: scalarBuf, buf: o.buf}, nil
 }
 
 // PublicKey returns the X25519 public key (scalar × basepoint). The public

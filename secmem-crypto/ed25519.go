@@ -46,6 +46,9 @@ func NewEd25519Signer(seedBuf *secmem.SecureBuffer, opts ...Option) (*Ed25519Sig
 // newEd25519Signer is NewEd25519Signer with its options already resolved,
 // shared with the generator and the parsers.
 func newEd25519Signer(seedBuf *secmem.SecureBuffer, o options) (*Ed25519Signer, error) {
+	if err := o.checkFIPS("secmemcrypto: new signer"); err != nil {
+		return nil, err
+	}
 	if seedBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
@@ -82,6 +85,9 @@ func newEd25519Signer(seedBuf *secmem.SecureBuffer, o options) (*Ed25519Signer, 
 // [BufferOptions] for the seed's buffer.
 func GenerateEd25519Signer(opts ...Option) (*Ed25519Signer, error) {
 	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: generate signer"); err != nil {
+		return nil, err
+	}
 	seedBuf, err := o.buf.newEmptyBuffer(ed25519.SeedSize)
 	if err != nil {
 		return nil, fmt.Errorf("secmemcrypto: allocate seed buffer: %w", err)

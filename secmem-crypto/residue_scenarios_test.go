@@ -648,10 +648,10 @@ var residueScenarios = []residueScenario{
 		// The sender side. crypto/mlkem derives G = SHA3-512(m || H(ek)) and
 		// returns the shared key as G's first half; the second half is the
 		// encryption randomness r, which with the public ciphertext gives m
-		// back, and m the shared key. The victim drives Encapsulate's own
+		// back, and m the shared key. The victim drives Encapsulate768's own
 		// wrapper through mlkemtest's derandomized encapsulation — the same
 		// kemEncaps — with m in locked memory, so the scan knows m.
-		name: "Encapsulate/shared-key", class: residueContained, heldStack: true,
+		name: "Encapsulate768/shared-key", class: residueContained, heldStack: true,
 		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
 			seed, _, m, shared := mlkemMaterial(t)
 			dk, err := mlkem.NewDecapsulationKey768(seed)
@@ -720,7 +720,7 @@ var residueScenarios = []residueScenario{
 		},
 	},
 	{
-		// Encapsulate/shared-key, for Encapsulate1024.
+		// Encapsulate768/shared-key, for Encapsulate1024.
 		name: "Encapsulate1024/shared-key", class: residueContained, heldStack: true,
 		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
 			seed, m := residueRandom(t, 64), residueRandom(t, 32)

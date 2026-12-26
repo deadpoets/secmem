@@ -101,6 +101,10 @@ const MaxBcryptPBKDFKeyLen = bcryptpbkdf.MaxKeyLen
 //
 // opts may carry [BufferOptions] for the workspace.
 func BcryptPBKDFInto(password, salt []byte, rounds int, out *secmem.SecureBuffer, opts ...Option) error {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: bcrypt_pbkdf derive"); err != nil {
+		return err
+	}
 	if out == nil {
 		return errors.New("secmemcrypto: bcrypt_pbkdf derive: nil output buffer")
 	}
@@ -110,7 +114,7 @@ func BcryptPBKDFInto(password, salt []byte, rounds int, out *secmem.SecureBuffer
 	if err := bcryptpbkdf.Check(out.Len(), password, salt, rounds); err != nil {
 		return fmt.Errorf("secmemcrypto: bcrypt_pbkdf derive: %w", err)
 	}
-	buf := resolveOptions(opts).buf
+	buf := o.buf
 	err := secmem.ScrubErr(func() error {
 		return out.WithBytesErr(func(dst []byte) error {
 			return withScratch(buf, bcryptpbkdf.Size, func(mem []byte) error {

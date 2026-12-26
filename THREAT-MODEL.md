@@ -466,7 +466,7 @@ ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
   quantum-resistant on its own. Nothing it derives reaches the heap: the
   expanded key, the recovered message and the hash states are on a stack that
   is wiped, and the out-of-process residue test finds none of them outside
-  locked memory. The sender side, `Encapsulate`, wipes the heap slice that
+  locked memory. The sender side, `Encapsulate768`, wipes the heap slice that
   holds both the shared key and the randomness that recovers it, and leaves
   nothing. The type's godoc states this inline, and
   [PROTECTION.md](PROTECTION.md) classifies it with every other entry point.
@@ -487,7 +487,9 @@ ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
   pinned to the toolchain's source, the functions they modify included, and
   compared with its results. They are
   outside Go's FIPS 140-3 module: a deployment that needs a validated module to
-  decapsulate must use `crypto/mlkem` directly, built with `GOFIPS140`.
+  decapsulate must use `crypto/mlkem` directly, built with `GOFIPS140`. In FIPS
+  mode everything in `secmem-crypto` that runs outside that module returns
+  `ErrFIPSMode` unless given `AllowOutsideFIPSModule`.
 
 ## Composition
 

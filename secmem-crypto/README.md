@@ -66,7 +66,7 @@ So each function here derives, signs, or decrypts **into or out of** a
 | `WithAESGCM` | lends AES-GCM built from a key in a buffer to a callback, then wipes every copy of the key schedule — both round-key arrays of the `aes.Block`, their copy inside the GCM object, and its GHASH table — by reflection with a tripwire, on return, error or panic; the layout is checked before the key is expanded. The lent AEAD panics with `ErrAEADOutOfScope` if kept and used after the callback. Build it per use; sealing 1 KiB costs about 2.4 µs against 0.2 µs on a kept AEAD (`BenchmarkAESGCM`), mostly the cache-flushing wipe | **contained** (between uses) |
 | `X25519Key` | key agreement with the private scalar in a buffer, used in place: the RFC 7748 ladder (the standard library's own, copied into `internal/x25519` and pinned to the toolchain's source) runs over the borrowed scalar inside a Scrub window and writes the shared secret straight into the buffer it returns. Nothing is allocated beyond that buffer | **contained** |
 | `MLKEM768Key`, `MLKEM1024Key` | ML-KEM (FIPS 203) with the 64-byte seed in a buffer; CNSA 2.0 specifies the 1024 set. The standard library's expansion and decapsulation are copied into `internal/mlkem`, changed to keep the recovered message on the stack, so nothing secret is put on the heap; the shared key is written straight into the buffer returned. The stack is wiped before and after, and the collector will not move it meanwhile. **Decapsulation is therefore not performed by Go's FIPS 140-3 module**; where that is required, use `crypto/mlkem` in a `GOFIPS140` build | **contained** |
-| `Encapsulate`, `Encapsulate1024` | the sender side: the shared key crypto/mlkem returns shares a heap slice with the encryption randomness, which recovers it from the public ciphertext, and the whole slice is wiped; the message and the digest that absorbs it stay on the stack in the Scrub window | **contained** |
+| `Encapsulate768`, `Encapsulate1024` | the sender side: the shared key crypto/mlkem returns shares a heap slice with the encryption randomness, which recovers it from the public ciphertext, and the whole slice is wiped; the message and the digest that absorbs it stay on the stack in the Scrub window | **contained** |
 | `MLDSASigner` (Go 1.27+) | an ML-DSA-44/65/87 (FIPS 204) `crypto.Signer` with the 32-byte seed in one buffer and the whole expanded key, about 88 KiB, in a second, where the standard library's own hedged `Sign` runs on it. The standard library's key expansion leaves a heap copy nothing can wipe, so it is copied into `internal/mldsa`, changed to write into the buffer, and checked against the standard library's in every process before a key is built. The per-signature secrets reach 66 KiB down the stack, past the core's 32 KiB legacy band, so `Sign` wipes a 96 KiB band of its own, on a stack the collector will not move meanwhile. `Seal` and `Unseal` cover both buffers. Absent from builds made with Go 1.26 | **contained** |
 | `GenerateDicewarePassphrase` | assembled in the buffer's own memory, no intermediate string; every draw reads the whole wordlist | **contained** |
 | `WipeEd25519Scalar` | overwrites a `filippo.io/edwards25519` scalar with zero through its exported `Set`; the helper the in-place Ed25519 signer wipes its own scalars with | — |
@@ -86,7 +86,7 @@ go1.27.
 
 On a legacy build, a garbage collection during an operation can move the
 goroutine's stack and leave what was on the old one unwiped. The ML-KEM and
-ML-DSA types and `Encapsulate` prevent it; the others need core 0.8.3,
+ML-DSA types and `Encapsulate768` prevent it; the others need core 0.8.3,
 1.0.0-rc.5 or later for that. See
 [PROTECTION.md](../PROTECTION.md#a-collection-during-an-operation).
 
@@ -97,7 +97,7 @@ ML-DSA types and `Encapsulate` prevent it; the others need core 0.8.3,
 | `RSASigner` | the whole DER (1–2 KB) | **wiped:** all the `big.Int` limbs and the FIPS-form key (d, p, q with their Montgomery constants, dP, dQ, qInv). **not wiped:** the parse's `big.Int.Bytes()` copies of D, P, Q and Qinv, `Validate`'s comparison copies, and the signature's modular-arithmetic scratch (Montgomery tables built from p and q). `math/big`'s pooled scratch is not used for two-prime keys | the same, erased at the first collection after they become unreachable | As ECDSA, at a larger scale: the whole private key is rebuilt on the heap per signature and the copies nothing wipes are the size of the key. Same verdict — real at rest, not during use | same as ECDSA |
 | `X25519Key` | 32-byte scalar | none on the heap: the clamped scalar and the ladder's field elements on the stack, in the Scrub band; the shared secret written into its buffer | same | contained | contained |
 | `MLKEM768Key`, `MLKEM1024Key` | 64-byte seed | none on the heap; the expanded key, the recovered message, the hash states and the polynomials stay on the stack, which is wiped | same | contained | contained |
-| `Encapsulate`, `Encapsulate1024` | the shared key it returns | none on the heap: the slice holding the shared key and the encryption randomness is wiped whole; the message and the digest that absorbs it are on the stack, which is wiped | same | contained | contained |
+| `Encapsulate768`, `Encapsulate1024` | the shared key it returns | none on the heap: the slice holding the shared key and the encryption randomness is wiped whole; the message and the digest that absorbs it are on the stack, which is wiped | same | contained | contained |
 | `MLDSASigner` | 32-byte seed, and the expanded key (~88 KiB) in a second buffer | none on the heap; the per-signature secrets stay on the stack, inside the 96 KiB band `Sign` wipes | same | contained | contained |
 | `HKDFInto`, `HMACInto` | the output (the secret is the caller's to hold in a buffer) | SHA-2 / SHA-3: none on the heap — the padded key, the pseudorandom key and the digest states are on the stack in the Scrub band or in a locked buffer. Other hashes: refused unless opted in; then the key XORed into both pads and both digest states, in heap objects | SHA-2 / SHA-3: same. Other hashes: erased once unreachable | contained over SHA-2 and SHA-3 | contained over SHA-2 and SHA-3 |
 | `Argon2Into` | output only | a heap workspace holding everything, wiped by the fork before return; dumpable and pageable during the call | same | contained, with a window during the call; use `Argon2Workspace` to close it | same |
@@ -163,16 +163,39 @@ than per type: over SHA-2 and SHA-3 they run in place and are never refused,
 and over any other hash they refuse on a legacy build unless given
 `AllowHeapTransients()`.
 
+## FIPS 140-3 mode
+
+This module is not validated, and much of it is its own code rather than the
+standard library's. When Go's FIPS 140-3 mode is on (`GODEBUG=fips140=on` or
+`only`, or a `GOFIPS140` build), every entry point that would do cryptography
+outside Go's module returns `ErrFIPSMode`. Go cannot report this itself:
+`fips140=only` sees only what goes through the standard library.
+
+| Refused | Not refused: the standard library does the cryptography |
+|---|---|
+| `Ed25519Signer`, `X25519Key`, `MLKEM768Key`, `MLKEM1024Key`, `MLDSASigner`: every constructor and generator | `RSASigner`, `ECDSASigner` |
+| `ParsePrivateKey` for an Ed25519 file; `ParsePrivateKeyWithPassphrase` for any file | `ParsePrivateKey` for an RSA or ECDSA file |
+| `HMACInto`, `HKDFInto` and their SHA-256 forms | `Encapsulate768`, `Encapsulate1024` |
+| Argon2 and `BcryptPBKDFInto` | `WithAESGCM`, except under `fips140=only`, where Go refuses a caller-chosen nonce |
+
+`AllowOutsideFIPSModule()` lifts the refusal for one call, for a use that does
+not have to be validated. With FIPS mode off nothing changes. A call that is
+not refused is not thereby compliant; that depends on the module version, the
+platform and the rest of the program.
+
 ## Options, and platforms without lockable memory
 
 Every function in this module that allocates a `SecureBuffer` — the
-constructors, generators and parsers, `Encapsulate`, `Encapsulate1024`,
+constructors, generators and parsers, `Encapsulate768`, `Encapsulate1024`,
 `GenerateDicewarePassphrase`, the Argon2 workspace and pool, and the
 derivations that take a locked scratch buffer (`BcryptPBKDFInto`, and
 `HMACInto` / `HKDFInto` and their SHA-256 forms for inputs too long for the
-stack) — takes `...Option`. There are two:
+stack) — takes `...Option`. There are three:
 
 - `AllowHeapTransients()`, above.
+- `AllowOutsideFIPSModule()`, under
+  [FIPS 140-3 mode](#fips-140-3-mode). The `Argon2…Into` functions take options
+  for this one only.
 - `BufferOptions(opts ...secmem.Option)` passes core options to every buffer
   the call allocates. A key remembers the ones it was built with, so the
   buffers its methods return later — `X25519Key.SharedSecret`,
@@ -247,13 +270,12 @@ keys are compared with `crypto/mlkem`'s over 100 seeds per parameter set. The
 modified functions may differ from the toolchain's only by the listed
 substitutions, and a change to them upstream fails the tests. What the copy
 gives up is Go's FIPS 140-3 validation, which covers the frozen module versions
-a program selects with `GOFIPS140`, not a copy. Nothing here checks for FIPS
-mode: the ML-KEM types, like the in-place Ed25519 and X25519 ones, run
-unchanged under `GODEBUG=fips140=only`. If you need a validated module to
-perform the decapsulation, use `crypto/mlkem` in a program built with
-`GOFIPS140=certified` and accept the heap copy, or add
-`GOEXPERIMENT=runtimesecret`, which erases it. Encapsulation is not copied; `Encapsulate` and `Encapsulate1024` run the
-standard library's.
+a program selects with `GOFIPS140`, not a copy. In FIPS mode the constructors
+therefore refuse (see [FIPS 140-3 mode](#fips-140-3-mode)). If you need a
+validated module to perform the decapsulation, use `crypto/mlkem` in a program
+built with `GOFIPS140=certified` and accept the heap copy, or add
+`GOEXPERIMENT=runtimesecret`, which erases it. Encapsulation is not copied;
+`Encapsulate768` and `Encapsulate1024` run the standard library's.
 
 ### A fork of `golang.org/x/crypto/argon2`
 
@@ -314,7 +336,7 @@ changed to write into the caller's buffer. Signing is not copied. The first
 key a process builds is preceded by a check that both expansions of a fixed
 public seed agree byte for byte, and construction fails if they do not. The
 expansion runs outside the Go Cryptographic Module, so under FIPS 140-3 a key
-built here counts as imported into it.
+built here counts as imported into it, and in FIPS mode the constructors refuse.
 
 ### A fork of `golang.org/x/crypto/scrypt`
 

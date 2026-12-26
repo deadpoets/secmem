@@ -1,6 +1,7 @@
 package secmemcrypto
 
 import (
+	"crypto/fips140"
 	"errors"
 	"fmt"
 
@@ -30,9 +31,34 @@ import (
 // accepts that residual passes [AllowHeapTransients]; a caller who does not
 // should build with the experiment or keep the key in an HSM or KMS.
 // Ed25519 and X25519 keys, which this module operates on in place, and
-// [MLKEM768Key], [MLKEM1024Key], [Encapsulate] and [Encapsulate1024], which
+// [MLKEM768Key], [MLKEM1024Key], [Encapsulate768] and [Encapsulate1024], which
 // leave nothing behind, are never refused.
 var ErrHeapTransients = errors.New("secmemcrypto: operation would leave key material on the unprotected heap on this build")
+
+// ErrFIPSMode is returned, wrapped, when Go's FIPS 140-3 mode is on
+// ([crypto/fips140.Enabled]) and a call would do cryptography outside the
+// standard library's FIPS 140-3 module, which is the only code a validation of
+// Go covers. This module has its own implementations of several algorithms, so
+// that it can wipe what they leave behind, and none of them is part of that
+// module. Without this error nothing would report it: not even
+// GODEBUG=fips140=only sees code outside the standard library.
+//
+// Refused: every constructor and generator of [Ed25519Signer], [X25519Key],
+// [MLKEM768Key], [MLKEM1024Key] and MLDSASigner; [ParsePrivateKey] for an
+// Ed25519 file; [ParsePrivateKeyWithPassphrase] for any file, since the
+// passphrase is stretched here; [HMACInto], [HKDFInto] and their SHA-256
+// forms; and the Argon2 and bcrypt_pbkdf functions. A buffer passed to a
+// refused constructor stays the caller's.
+//
+// Not refused, because the standard library does the cryptography:
+// [RSASigner], [ECDSASigner], [Encapsulate768], [Encapsulate1024], and
+// [WithAESGCM] (which the standard library itself refuses under
+// GODEBUG=fips140=only). [OpenInto] and [SealFrom] use the AEAD the caller gives
+// them.
+// That a call is not refused does not make a program compliant.
+//
+// [AllowOutsideFIPSModule] lifts the refusal.
+var ErrFIPSMode = errors.New("secmemcrypto: FIPS 140-3 mode is on and this operation runs outside Go's FIPS 140-3 module")
 
 // Option configures a constructor, parser or derivation in this package.
 // Every exported function that allocates a [secmem.SecureBuffer] takes them,
@@ -42,6 +68,7 @@ type Option func(*options)
 
 type options struct {
 	allowHeapTransients bool
+	allowOutsideFIPS    bool
 	buf                 bufferOptions
 }
 
@@ -66,9 +93,9 @@ func (b bufferOptions) newBuffer(raw []byte) (*secmem.SecureBuffer, error) {
 // BufferOptions passes core options to every [secmem.SecureBuffer] the call
 // allocates: the buffer a constructor or generator returns inside its key,
 // the outputs a key's methods return later ([X25519Key.SharedSecret],
-// [MLKEM768Key.Decapsulate], [MLKEM1024Key.Decapsulate], the Ed25519 Marshal forms — a key keeps the
-// options it was built with), and the locked scratch a derivation or a
-// parser uses and frees within the call.
+// [MLKEM768Key.Decapsulate], [MLKEM1024Key.Decapsulate], the Ed25519 Marshal
+// forms — a key keeps the options it was built with), and the locked scratch a
+// derivation or a parser uses and frees within the call.
 //
 // Any core option passes through — for example [secmem.WithInsecureFallback]
 // or [secmem.WithUnauthenticatedSeal]. [secmem.WithInsecureFallback] is the
@@ -112,10 +139,37 @@ func BufferOptions(opts ...secmem.Option) Option {
 // continuously — that process has an unwiped copy of the key on the heap at
 // almost every moment, and the buffer does not change that. It has no
 // effect on a GOEXPERIMENT=runtimesecret build, where nothing is refused, nor
-// on Ed25519, X25519, [MLKEM768Key], [MLKEM1024Key], [Encapsulate] or
+// on Ed25519, X25519, [MLKEM768Key], [MLKEM1024Key], [Encapsulate768] or
 // [Encapsulate1024], which never make the copies.
 func AllowHeapTransients() Option {
 	return func(o *options) { o.allowHeapTransients = true }
+}
+
+// AllowOutsideFIPSModule lets a call go ahead in FIPS 140-3 mode although it
+// does its cryptography outside the standard library's FIPS 140-3 module;
+// without it such calls return [ErrFIPSMode]. A key built with it keeps working
+// for its whole life. Pass it for a use that does not have to be validated. It
+// has no effect when FIPS mode is off, and does not change what
+// GODEBUG=fips140=only makes the standard library itself refuse.
+func AllowOutsideFIPSModule() Option {
+	return func(o *options) { o.allowOutsideFIPS = true }
+}
+
+// fipsMode reports whether Go's FIPS 140-3 mode is on. It cannot change while
+// the program runs, which is why checking it at construction is enough. A
+// package var so that a test can exercise both answers; fips_test.go pins the
+// default.
+var fipsMode = fips140.Enabled
+
+// checkFIPS is the gate every entry point calls that does cryptography outside
+// Go's module, before it touches key material. op names it for the error.
+// TestFIPSMode_EveryEntryPointClassified fails for one that is neither gated
+// nor listed as running inside the module.
+func (o options) checkFIPS(op string) error {
+	if o.allowOutsideFIPS || !fipsMode() {
+		return nil
+	}
+	return fmt.Errorf("%s: %w (pass AllowOutsideFIPSModule if this use does not need a validated module)", op, ErrFIPSMode)
 }
 
 // resolveOptions folds opts into one value. A nil Option is ignored.
