@@ -26,7 +26,7 @@ func init() {
 			// go1.27 the per-signature secrets stay on the stack inside the
 			// band Sign wipes, which TestMLDSASign_LeavesNoStackResidue
 			// measures; this scan measures the heap and every other page.
-			name: "MLDSASigner/" + params.String(), class: residueContained,
+			name: "MLDSASigner/" + params.String(), class: residueContained, heldStack: true,
 			material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
 				// One key in some hundreds has a polynomial that starts with
 				// too little entropy to search for; draw another.

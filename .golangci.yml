@@ -82,7 +82,7 @@ linters:
 
       # Verbatim or near-verbatim crypto/internal/fips140/mlkem (internal/mlkem),
       # pinned the same way, for the same reasons.
-      - path: internal/mlkem/(field|mlkem1024)\.go
+      - path: internal/mlkem/(field|mlkem768|mlkem1024)\.go
         linters: [errcheck, gosec, predeclared, unconvert]
         text: "(Error return value of|G104|G115|G602|variable len has same name|unnecessary conversion)"
 

@@ -166,3 +166,53 @@ func TestSetUnchangedThrough_RefusesAmbiguousEntry(t *testing.T) {
 		t.Error("the file was written despite the refusal")
 	}
 }
+
+// TestCheckUpstream: a changed function, an added file and a removed function
+// are each reported; a comment and a test file are not.
+func TestCheckUpstream(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write := func(name, src string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const was = "package p\n\nfunc f(a int) int {\n\t// why\n\treturn a\n}\n"
+	write("a.go", was)
+	fn := Identity{Mode: ModeUpstreamFunc, Name: "f", Theirs: "a.go"}
+	files := Identity{Mode: ModeUpstreamFiles, Theirs: "."}
+	record := func(id *Identity) {
+		t.Helper()
+		err := CheckUpstream(*id, root)
+		if err == nil {
+			t.Fatalf("%s: an empty record matched", id.Mode)
+		}
+		id.SHA256 = err.Error()[len(err.Error())-64:]
+		if err := CheckUpstream(*id, root); err != nil {
+			t.Fatalf("%s: the hash the error gives does not match: %v", id.Mode, err)
+		}
+	}
+	record(&fn)
+	record(&files)
+
+	write("a.go", strings.Replace(was, "// why", "// because", 1))
+	write("a_test.go", "package p\n")
+	for _, id := range []Identity{fn, files} {
+		if err := CheckUpstream(id, root); err != nil {
+			t.Errorf("a comment or a test file was reported: %v", err)
+		}
+	}
+	write("a_amd64.s", "")
+	if CheckUpstream(files, root) == nil {
+		t.Error("a new assembly file was not reported")
+	}
+	write("a.go", strings.Replace(was, "return a", "return -a", 1))
+	if CheckUpstream(fn, root) == nil {
+		t.Error("a changed function was not reported")
+	}
+	write("a.go", "package p\n")
+	if CheckUpstream(fn, root) == nil {
+		t.Error("a removed function was not reported")
+	}
+}

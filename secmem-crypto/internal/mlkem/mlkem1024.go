@@ -18,7 +18,9 @@ const (
 	// by ByteEncode_X (FIPS 203, Algorithm 5).
 	encodingSize12 = n * 12 / 8
 	encodingSize11 = n * 11 / 8
+	encodingSize10 = n * 10 / 8
 	encodingSize5  = n * 5 / 8
+	encodingSize4  = n * 4 / 8
 	encodingSize1  = n * 1 / 8
 
 	messageSize = encodingSize1
@@ -39,7 +41,6 @@ const (
 // A DecapsulationKey1024 is the secret key used to decapsulate a shared key from a
 // ciphertext. It includes various precomputed values.
 type DecapsulationKey1024 struct {
-	d [32]byte // decapsulation key seed
 	z [32]byte // implicit rejection sampling seed
 
 	ρ [32]byte // sampleNTT seed for A, stored for the encapsulation key
@@ -80,7 +81,8 @@ func (dk *DecapsulationKey1024) AppendEncapsulationKey(b []byte) []byte {
 
 // Decapsulate writes the shared key for c to K. A ciphertext not made for dk
 // gives a pseudorandom key, not an error (FIPS 203's implicit rejection).
-// Like Expand it allocates nothing.
+// Like Expand it allocates nothing. K must not overlap c: it holds the
+// rejection key before c is last read.
 func (dk *DecapsulationKey1024) Decapsulate(K *[SharedKeySize]byte, c *[CiphertextSize1024]byte) {
 	kemDecaps1024(K, dk, c)
 }
@@ -91,7 +93,6 @@ func (dk *DecapsulationKey1024) Decapsulate(K *[SharedKeySize]byte, c *[Cipherte
 // K-PKE.KeyGen according to FIPS 203, Algorithm 13. The two are merged to save
 // copies and allocations.
 func kemKeyGen1024(dk *DecapsulationKey1024, d, z *[32]byte) {
-	dk.d = *d
 	dk.z = *z
 
 	g := sha3.New512()

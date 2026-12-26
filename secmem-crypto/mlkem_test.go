@@ -16,7 +16,7 @@ import (
 // what the wrapper is responsible for.)
 func TestMLKEM768_RoundTrip(t *testing.T) {
 	t.Parallel()
-	k, err := GenerateMLKEM768Key(AllowHeapTransients())
+	k, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateMLKEM768Key: %v", err)
@@ -74,7 +74,7 @@ func TestEncapsulate_BadKey(t *testing.T) {
 // encapsulation key — the property WithSeed-based persistence relies on.
 func TestMLKEM768_DeterministicFromSeed(t *testing.T) {
 	t.Parallel()
-	k, err := GenerateMLKEM768Key(AllowHeapTransients())
+	k, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateMLKEM768Key: %v", err)
@@ -100,7 +100,7 @@ func TestMLKEM768_DeterministicFromSeed(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatalf("NewBuffer: %v", err)
 	}
-	restored, err := NewMLKEM768Key(buf, AllowHeapTransients())
+	restored, err := NewMLKEM768Key(buf)
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("NewMLKEM768Key: %v", err)
@@ -136,13 +136,13 @@ func TestMLKEM768_DeterministicFromSeed(t *testing.T) {
 
 func TestMLKEM768_DistinctKeys(t *testing.T) {
 	t.Parallel()
-	a, err := GenerateMLKEM768Key(AllowHeapTransients())
+	a, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateMLKEM768Key: %v", err)
 	}
 	defer a.Destroy()
-	b, err := GenerateMLKEM768Key(AllowHeapTransients())
+	b, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateMLKEM768Key: %v", err)
@@ -158,7 +158,7 @@ func TestMLKEM768_DistinctKeys(t *testing.T) {
 
 func TestMLKEM768_Decapsulate_InvalidCiphertext(t *testing.T) {
 	t.Parallel()
-	k, err := GenerateMLKEM768Key(AllowHeapTransients())
+	k, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateMLKEM768Key: %v", err)
@@ -207,7 +207,7 @@ func TestMLKEM768_Decapsulate_InvalidCiphertext(t *testing.T) {
 
 func TestNewMLKEM768Key_BadInputs(t *testing.T) {
 	t.Parallel()
-	if _, err := NewMLKEM768Key(nil, AllowHeapTransients()); err == nil {
+	if _, err := NewMLKEM768Key(nil); err == nil {
 		t.Error("expected error for nil buffer")
 	}
 
@@ -217,7 +217,7 @@ func TestNewMLKEM768Key_BadInputs(t *testing.T) {
 		t.Fatalf("NewEmptyBuffer: %v", err)
 	}
 	defer short.Destroy()
-	_, err = NewMLKEM768Key(short, AllowHeapTransients())
+	_, err = NewMLKEM768Key(short)
 	if !errors.Is(err, ErrBadSeedLength) {
 		skipIfLockRefused(t, err)
 		t.Errorf("wrong-size seed: error = %v, want wrap of ErrBadSeedLength", err)
@@ -229,7 +229,7 @@ func TestNewMLKEM768Key_BadInputs(t *testing.T) {
 	destroyed, allocErr := secmem.NewEmptyBuffer(mlkem.SeedSize)
 	skipIfLockRefused(t, allocErr)
 	_ = destroyed.Destroy()
-	if _, err := NewMLKEM768Key(destroyed, AllowHeapTransients()); !errors.Is(err, secmem.ErrDestroyed) {
+	if _, err := NewMLKEM768Key(destroyed); !errors.Is(err, secmem.ErrDestroyed) {
 		skipIfLockRefused(t, err)
 		t.Errorf("destroyed buffer: error = %v, want wrap of ErrDestroyed", err)
 	}
@@ -255,7 +255,7 @@ func TestMLKEM768_NilAndDestroyed(t *testing.T) {
 		t.Errorf("nil.Destroy() = %v", err)
 	}
 
-	live, err := GenerateMLKEM768Key(AllowHeapTransients())
+	live, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateMLKEM768Key: %v", err)

@@ -26,6 +26,12 @@
 //     argon2 or blowfish would never be reported against this module. The
 //     query asks the OSV database for the upstream module at fork_point and
 //     keeps only advisories whose affected import paths are the copied ones.
+//     For a standard library copy it asks about the running toolchain.
+//
+// Functions this module carries MODIFIED cannot be compared with upstream's
+// text. For those of a standard library copy the manifest records upstream's
+// own text by hash (upstream-func), and the files beside it (upstream-files,
+// so a new assembly backend is seen), and a change to either is drift.
 //
 // Exit status is 0 whether or not upstream moved: an upstream release is an
 // event outside this repository, and a job that fails for it would block
@@ -152,7 +158,7 @@ func check(f *forks.Fork, offline bool) result {
 	case forks.KindGomod:
 		return checkGomod(f, offline)
 	case forks.KindGoroot:
-		return checkGoroot(f)
+		return checkGoroot(f, offline)
 	case forks.KindURL:
 		return checkURL(f, offline)
 	default:
@@ -256,7 +262,7 @@ func checkGomod(f *forks.Fork, offline bool) result {
 // fork's own upstream_identity_test.go does the same, so the value here is
 // the canary: run it under a release candidate and a stdlib change is seen
 // before the toolchain pin moves.
-func checkGoroot(f *forks.Fork) result {
+func checkGoroot(f *forks.Fork, offline bool) result {
 	r := result{ID: f.ID, Status: "clean", Upstream: "go toolchain"}
 	root, err := goEnv("GOROOT")
 	if err != nil {
@@ -272,6 +278,27 @@ func checkGoroot(f *forks.Fork) result {
 		if err := compare(id, "", root); err != nil {
 			r.Status = "drift"
 			r.Findings = append(r.Findings, err.Error())
+		}
+	}
+	// Asked of the running toolchain, not of fork_point: that is a minor line,
+	// and its .0 stays affected by everything fixed since, ported or not. The
+	// fix itself shows up above, as a changed function.
+	if !offline && r.Newest != "" {
+		pkgs := slices.Clone(f.Upstream.Packages)
+		for _, p := range f.Upstream.Paths {
+			pkgs = append(pkgs, path.Dir(strings.TrimPrefix(p, "src/")))
+		}
+		adv, err := advisories("stdlib", strings.TrimPrefix(strings.Fields(r.Newest)[0], "go"), pkgs)
+		switch {
+		case err != nil:
+			r.Findings = append(r.Findings, "advisory query: "+err.Error())
+			if r.Status == "clean" {
+				r.Status = "unknown"
+			}
+		case len(adv) > 0:
+			r.Status = "drift"
+			r.Advisory = adv
+			r.Findings = append(r.Findings, fmt.Sprintf("%d advisory(ies) affect the copied packages in %s", len(adv), r.Newest))
 		}
 	}
 	// A stdlib copy carries no version to advance automatically: which Go
@@ -468,6 +495,9 @@ func fileDiff(oldPath, newPath string) (string, error) {
 // the manifest's relative paths; an empty ourRoot means the working
 // directory, which is the module root.
 func compare(id forks.Identity, ourRoot, theirRoot string) error {
+	if id.RecordsUpstream() {
+		return forks.CheckUpstream(id, theirRoot)
+	}
 	ours, err := forks.ReadFile(filepath.Join(ourRoot, filepath.FromSlash(id.Ours)))
 	if err != nil {
 		return fmt.Errorf("%s: %w", id.Ours, err)
@@ -595,6 +625,9 @@ func advisories(module, version string, paths []string) ([]string, error) {
 func affectsFork(importPath, module string, paths []string) bool {
 	for _, p := range paths {
 		full := path.Join(module, p)
+		if module == "stdlib" {
+			full = p // the database names standard packages bare
+		}
 		if importPath == full || strings.HasPrefix(importPath, full+"/") {
 			return true
 		}

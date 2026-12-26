@@ -21,22 +21,22 @@ mark the stability commitment.
   `Signer`. The 32-byte seed is the stored form, lent by `WithSeed`. The
   expanded key is built directly in a second locked buffer and the standard
   library's own hedged `Sign` runs on it there; `Seal` and `Unseal` cover both
-  buffers. It puts no key material on the heap on any build, so it needs no
+  buffers. It puts no key material on the heap, so it needs no
   `AllowHeapTransients`: key expansion is a copy of the standard library's
   (`internal/mldsa`, checked against it before the first key is built),
   because the original drops a heap copy nothing can wipe, and signing runs on
-  a stack the collector cannot move and wipes the 96 KiB below it.
+  a stack the collector does not move and wipes the 96 KiB below it.
   Deterministic signing is not offered. Go 1.27 or later only: the module's
   `go` directive stays at 1.26, where the type does not exist.
 - **`secmem-crypto`: `MLKEM1024Key`, an ML-KEM-1024 (FIPS 203) decapsulation
   key** (`GenerateMLKEM1024Key`, `NewMLKEM1024Key`), and `Encapsulate1024` for
-  the sender. It has `MLKEM768Key`'s methods, but leaves nothing on the heap on
-  any build, so it needs no `AllowHeapTransients`. The standard library leaves
+  the sender. It has `MLKEM768Key`'s methods and leaves nothing on the heap,
+  so it needs no `AllowHeapTransients`. The standard library leaves
   each ciphertext's recovered message in a heap slice nothing can wipe, so
   decapsulation runs on a copy of its code that keeps the message on the stack
   (`internal/mlkem`, pinned to the original and compared with it). That copy is
   outside Go's FIPS 140-3 module; where a validated module must decapsulate, use
-  `crypto/mlkem`. `MLKEM768Key` is unchanged.
+  `crypto/mlkem` in a `GOFIPS140` build.
 - **`secmem-lint`: knows `MLKEM1024Key`.** Calling `Decapsulate` or `Destroy`
   on a key from inside its own `WithSeed` closure is reported.
 - **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
@@ -46,6 +46,18 @@ mark the stability commitment.
 
 ### Changed
 
+- **`secmem-crypto`: `MLKEM768Key` leaves nothing on the heap either, and is no
+  longer refused.** It runs on the same copy of the standard library's code as
+  `MLKEM1024Key`, so the message each decapsulation recovers, which gives that
+  ciphertext's shared key, stays on a stack that is wiped.
+  `GenerateMLKEM768Key` and `NewMLKEM768Key` never return `ErrHeapTransients`;
+  `AllowHeapTransients` is accepted and does nothing. Keys, ciphertexts and
+  seeds are unchanged. **Its decapsulation is now outside Go's FIPS 140-3
+  module, and nothing reports that at run time**, not even
+  `GODEBUG=fips140=only`: a program that needs a validated module to decapsulate
+  must move to `crypto/mlkem` in a `GOFIPS140` build. On Windows a decapsulation
+  takes about 86 µs where it took 77, and makes under 2 KB of garbage where it
+  made 9.
 - **`golang.org/x/sys` moves to v0.51.0.**
 - **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
   change the forked packages between v0.59.0 and v0.62.0; `forks.json` records
@@ -58,6 +70,19 @@ mark the stability commitment.
   `ErrUnsupportedCurve`. An encrypted OpenSSH RSA file is refused from its
   cleartext public half, before the passphrase is used. Replace such a key;
   converting the file does not help.
+
+### Fixed
+
+- **`secmem-crypto`: `Encapsulate` could leave its message in freed memory on a
+  legacy build.** The message gives the shared key. A garbage collection during
+  the call could move the goroutine to a smaller stack and free the old one with
+  the message on it. Encapsulation now runs on a stack the collector does not
+  move, as the ML-KEM keys and `MLDSASigner` do; on Windows it takes about 57 µs
+  where it took 46. `runtime/secret` builds were never affected.
+- **Documented: the same can happen to every operation that runs in `Scrub` on
+  the caller's goroutine** on a legacy build (Ed25519, X25519, HKDF, HMAC,
+  Argon2, key parsing). It was listed as a theoretical limit; it is now measured,
+  and not fixed yet. See "A collection during an operation" in PROTECTION.md.
 
 ## [1.0.0-rc.4] - 2026-12-25
 

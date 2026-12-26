@@ -75,7 +75,7 @@ func TestKeysRefuseAfterWipeAllSecrets(t *testing.T) {
 		t.Fatalf("peer.PublicKey: %v", err)
 	}
 
-	kem, err := GenerateMLKEM768Key(AllowHeapTransients())
+	kem, err := GenerateMLKEM768Key()
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateMLKEM768Key: %v", err)

@@ -362,7 +362,7 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 
 	// ML-KEM, both sides.
 	measure("GenerateMLKEM768Key, Encapsulate, Decapsulate", 3, func() {
-		k, err := GenerateMLKEM768Key(with, allow)
+		k, err := GenerateMLKEM768Key(with)
 		ok(err)
 		defer k.Destroy()
 		ek, err := k.EncapsulationKeyBytes()
@@ -375,7 +375,7 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 		got.Destroy()
 	})
 	measure("NewMLKEM768Key, then Decapsulate", 2, func() {
-		k, err := NewMLKEM768Key(kemSeed, with, allow)
+		k, err := NewMLKEM768Key(kemSeed, with)
 		ok(err)
 		defer k.Destroy()
 		ek, err := k.EncapsulationKeyBytes()

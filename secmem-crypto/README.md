@@ -65,8 +65,7 @@ So each function here derives, signs, or decrypts **into or out of** a
 | `OpenInto`, `SealFrom` | AEAD decrypt into / encrypt from secure memory; `OpenInto` errors rather than succeeding on an AEAD that did not write in place. `OpenInto` allocates nothing; `SealFrom` allocates the ciphertext unless `dst` has the capacity for it, as `cipher.AEAD.Seal` does. They keep the **plaintext** off the heap; the AEAD's key is wherever the caller's `cipher.AEAD` keeps it — on the heap, for as long as that object lives, unless it came from `WithAESGCM` | **contained** (plaintext) |
 | `WithAESGCM` | lends AES-GCM built from a key in a buffer to a callback, then wipes every copy of the key schedule — both round-key arrays of the `aes.Block`, their copy inside the GCM object, and its GHASH table — by reflection with a tripwire, on return, error or panic; the layout is checked before the key is expanded. The lent AEAD panics with `ErrAEADOutOfScope` if kept and used after the callback. Build it per use; sealing 1 KiB costs about 2.4 µs against 0.2 µs on a kept AEAD (`BenchmarkAESGCM`), mostly the cache-flushing wipe | **contained** (between uses) |
 | `X25519Key` | key agreement with the private scalar in a buffer, used in place: the RFC 7748 ladder (the standard library's own, copied into `internal/x25519` and pinned to the toolchain's source) runs over the borrowed scalar inside a Scrub window and writes the shared secret straight into the buffer it returns. Nothing is allocated beyond that buffer | **contained** |
-| `MLKEM768Key` | ML-KEM-768 with the 64-byte seed in a buffer. The expanded decapsulation key — which holds the seed verbatim and the secret polynomial `s` — is wiped by reflection with a tripwire after every expansion; the encapsulation key is computed once at construction; crypto/mlkem's hash states and polynomials stay on the stack in the Scrub window. What remains is the 32-byte message each `Decapsulate` recovers, a heap slice nothing can reach, which gives that ciphertext's shared key. **Refused on a legacy build** with `ErrHeapTransients` unless the caller passes `AllowHeapTransients()` | **contained** (the decapsulation key); **runtimesecret-only** (each decapsulation's shared key) |
-| `MLKEM1024Key` | ML-KEM-1024, the set CNSA 2.0 requires, with the 64-byte seed in a buffer. The standard library's expansion and decapsulation are copied into `internal/mlkem`, changed to keep the recovered message on the stack, so nothing secret is put on the heap; the shared key is written straight into the buffer returned. The stack is wiped before and after, and the collector will not move it meanwhile. **Decapsulation is therefore not performed by Go's FIPS 140-3 module**; where that is required, use `crypto/mlkem` | **contained** |
+| `MLKEM768Key`, `MLKEM1024Key` | ML-KEM (FIPS 203) with the 64-byte seed in a buffer; CNSA 2.0 specifies the 1024 set. The standard library's expansion and decapsulation are copied into `internal/mlkem`, changed to keep the recovered message on the stack, so nothing secret is put on the heap; the shared key is written straight into the buffer returned. The stack is wiped before and after, and the collector will not move it meanwhile. **Decapsulation is therefore not performed by Go's FIPS 140-3 module**; where that is required, use `crypto/mlkem` in a `GOFIPS140` build | **contained** |
 | `Encapsulate`, `Encapsulate1024` | the sender side: the shared key crypto/mlkem returns shares a heap slice with the encryption randomness, which recovers it from the public ciphertext, and the whole slice is wiped; the message and the digest that absorbs it stay on the stack in the Scrub window | **contained** |
 | `MLDSASigner` (Go 1.27+) | an ML-DSA-44/65/87 (FIPS 204) `crypto.Signer` with the 32-byte seed in one buffer and the whole expanded key, about 88 KiB, in a second, where the standard library's own hedged `Sign` runs on it. The standard library's key expansion leaves a heap copy nothing can wipe, so it is copied into `internal/mldsa`, changed to write into the buffer, and checked against the standard library's in every process before a key is built. The per-signature secrets reach 66 KiB down the stack, past the core's 32 KiB legacy band, so `Sign` wipes a 96 KiB band of its own, on a stack the collector will not move meanwhile. `Seal` and `Unseal` cover both buffers. Absent from builds made with Go 1.26 | **contained** |
 | `GenerateDicewarePassphrase` | assembled in the buffer's own memory, no intermediate string; every draw reads the whole wordlist | **contained** |
@@ -85,15 +84,19 @@ first collection after it becomes unreachable. All counts are for go1.26;
 the residue scan that proves each row's class runs in CI on go1.26 and
 go1.27.
 
+On a legacy build, a garbage collection during an operation can move the
+goroutine's stack and leave what was on the old one unwiped. The ML-KEM and
+ML-DSA types and `Encapsulate` prevent it; the others do not yet. See
+[PROTECTION.md](../PROTECTION.md#a-collection-during-an-operation).
+
 | Type / function | Protected at rest | Per-operation copies, legacy build | Per-operation copies, runtimesecret build | Verdict, legacy | Verdict, runtimesecret |
 |---|---|---|---|---|---|
 | `Ed25519Signer` | 32-byte seed | none on the heap. Two stack copies of the seed inside `sha512.Sum512` and the scalars, points and nonce pre-image (≤ 4 KiB message) on the stack, all in the Scrub band; the pre-image of a longer message on the heap, wiped | same | The seed is protected for its whole life, and the only heap object a signature makes is the signature. This is the type the headline is true of | same |
 | `ECDSASigner` | the scalar (28–66 bytes) | **wiped:** the `big.Int` D limbs. **not wiped:** the scalar's bytes in a fresh `[]byte`, in two `bigmod.Nat`s (one from the parse, one in the signature arithmetic), and in two FIPS-form keys — one dropped after the parse, one kept in `crypto/ecdsa`'s package-level cache until the collector evicts it, one to two GC cycles after `Sign` | the same objects, erased by the runtime at the first collection after they become unreachable; the cached one a collection after its eviction | The at-rest custody is real (the durable copy is locked, guard-paged, wiped on `Destroy`, and covered by `WipeAllSecrets`), but every signature leaves several unwiped copies of the scalar on the heap, one of them for a GC cycle or more. On a legacy build the buffer changes *where* the scalar is at rest, not whether it is in the heap dump of a process that signs | At rest; the copies of the last signatures are on the heap until the next collection, which for a key that signs often means almost always |
 | `RSASigner` | the whole DER (1–2 KB) | **wiped:** all the `big.Int` limbs and the FIPS-form key (d, p, q with their Montgomery constants, dP, dQ, qInv). **not wiped:** the parse's `big.Int.Bytes()` copies of D, P, Q and Qinv, `Validate`'s comparison copies, and the signature's modular-arithmetic scratch (Montgomery tables built from p and q). `math/big`'s pooled scratch is not used for two-prime keys | the same, erased at the first collection after they become unreachable | As ECDSA, at a larger scale: the whole private key is rebuilt on the heap per signature and the copies nothing wipes are the size of the key. Same verdict — real at rest, not during use | same as ECDSA |
 | `X25519Key` | 32-byte scalar | none on the heap: the clamped scalar and the ladder's field elements on the stack, in the Scrub band; the shared secret written into its buffer | same | contained | contained |
-| `MLKEM768Key` | 64-byte seed | **wiped:** the expanded key (seed halves and `s`). **on the stack, in the Scrub band:** the SHA3/SHAKE states, σ and the key-generation polynomials. **not wiped:** the 32-byte message each decapsulation recovers, which gives that ciphertext's shared key | the message erased at the first collection after the call | the decapsulation key contained; each decapsulation's shared key exposed; refused unless opted in | the decapsulation key contained; each shared key exposed until the next collection |
-| `MLKEM1024Key` | 64-byte seed | none on the heap; the expanded key, the recovered message, the hash states and the polynomials stay on the stack, which is wiped | same | contained | contained |
-| `Encapsulate`, `Encapsulate1024` | the shared key it returns | none on the heap: the slice holding the shared key and the encryption randomness is wiped whole; the message and the digest that absorbs it are on the stack, in the Scrub band | same | contained | contained |
+| `MLKEM768Key`, `MLKEM1024Key` | 64-byte seed | none on the heap; the expanded key, the recovered message, the hash states and the polynomials stay on the stack, which is wiped | same | contained | contained |
+| `Encapsulate`, `Encapsulate1024` | the shared key it returns | none on the heap: the slice holding the shared key and the encryption randomness is wiped whole; the message and the digest that absorbs it are on the stack, which is wiped | same | contained | contained |
 | `MLDSASigner` | 32-byte seed, and the expanded key (~88 KiB) in a second buffer | none on the heap; the per-signature secrets stay on the stack, inside the 96 KiB band `Sign` wipes | same | contained | contained |
 | `HKDFInto`, `HMACInto` | the output (the secret is the caller's to hold in a buffer) | SHA-2 / SHA-3: none on the heap — the padded key, the pseudorandom key and the digest states are on the stack in the Scrub band or in a locked buffer. Other hashes: refused unless opted in; then the key XORed into both pads and both digest states, in heap objects | SHA-2 / SHA-3: same. Other hashes: erased once unreachable | contained over SHA-2 and SHA-3 | contained over SHA-2 and SHA-3 |
 | `Argon2Into` | output only | a heap workspace holding everything, wiped by the fork before return; dumpable and pageable during the call | same | contained, with a window during the call; use `Argon2Workspace` to close it | same |
@@ -121,8 +124,7 @@ standard library on every signature.
 So on a legacy build both types refuse by default. `NewRSASigner`,
 `GenerateRSASigner`, `NewECDSASigner` and `GenerateECDSASigner` return an
 error wrapping `ErrHeapTransients`, and so do `ParsePrivateKey` and
-`ParsePrivateKeyWithPassphrase` for an RSA or EC key file, and
-`NewMLKEM768Key` and `GenerateMLKEM768Key` (below). A caller who
+`ParsePrivateKeyWithPassphrase` for an RSA or EC key file. A caller who
 accepts the residual says so where the key is built:
 
 ```go
@@ -153,14 +155,8 @@ arithmetic under them into this module — thousands of lines where a mistake
 leaks the key instead of failing a test — and that trade is not worth making.
 [PROTECTION.md](../PROTECTION.md) states the decision and what to do instead.
 
-**ML-KEM-768 is gated too, for a different copy.** `MLKEM768Key`'s decapsulation
-key is contained, but each `Decapsulate` leaves the message it recovers on the
-heap, and that message gives the ciphertext's shared key — the session key,
-not the long-term one. On a legacy build nothing erases it, so the type is
-refused the same way, and the same rule for opting in applies with "session
-keys" in place of "the key". `Encapsulate`, the sender side, leaves nothing
-and is never refused. Nor are `MLDSASigner` and `MLKEM1024Key`, which leave no
-such copy.
+The post-quantum types, `MLKEM768Key`, `MLKEM1024Key` and `MLDSASigner`, leave
+no such copy and are never refused.
 `HKDFInto` and `HMACInto` are gated per call rather
 than per type: over SHA-2 and SHA-3 they run in place and are never refused,
 and over any other hash they refuse on a legacy build unless given
@@ -235,7 +231,7 @@ If that trade is not one you want to make, use `crypto/ed25519` with an ordinary
 key and accept the heap copy. That is a legitimate choice and this module does
 not pretend otherwise.
 
-### A copy of the standard library's ML-KEM-1024 decapsulation
+### A copy of the standard library's ML-KEM decapsulation
 
 `internal/mlkem/` is a modified copy of the key expansion and decapsulation in
 Go's `crypto/internal/fips140/mlkem` (BSD-3-Clause; licence and patent grant
@@ -244,13 +240,19 @@ The standard library returns the message it recovers in a heap slice nothing
 outside it can wipe, and with the public key that message gives the shared
 key. The copy keeps it on the stack; the arithmetic is unchanged.
 
-It is held to the original two ways: the functions copied verbatim are pinned
+It is held to the original: the functions copied verbatim are pinned
 text-identical to the toolchain's, and keys, shared keys and implicit-rejection
-keys are compared with `crypto/mlkem`'s over 100 seeds. What it gives up is
-Go's FIPS 140-3 validation, which covers the original and not a copy. If you
-need a validated module to perform the decapsulation, use `crypto/mlkem` and
-accept the heap copy, or build with `GOEXPERIMENT=runtimesecret`, which erases
-it. Encapsulation is not copied; `Encapsulate1024` runs the standard library's.
+keys are compared with `crypto/mlkem`'s over 100 seeds per parameter set. The
+modified functions may differ from the toolchain's only by the listed
+substitutions, and a change to them upstream fails the tests. What the copy
+gives up is Go's FIPS 140-3 validation, which covers the frozen module versions
+a program selects with `GOFIPS140`, not a copy. Nothing here checks for FIPS
+mode: the ML-KEM types, like the in-place Ed25519 and X25519 ones, run
+unchanged under `GODEBUG=fips140=only`. If you need a validated module to
+perform the decapsulation, use `crypto/mlkem` in a program built with
+`GOFIPS140=certified` and accept the heap copy, or add
+`GOEXPERIMENT=runtimesecret`, which erases it. Encapsulation is not copied; `Encapsulate` and `Encapsulate1024` run the
+standard library's.
 
 ### A fork of `golang.org/x/crypto/argon2`
 
@@ -444,5 +446,6 @@ later. See [CHANGELOG.md](../CHANGELOG.md).
 CPU-feature check for the Argon2 fork's SSE path), plus the core module. Pure
 Go, `CGO_ENABLED=0`. Third-party material embedded under other licences (the
 EFF wordlist, the Argon2, bcrypt_pbkdf and scrypt forks, the X25519 ladder
-copied from `crypto/ecdh`, and the ML-DSA key expansion copied from
-`crypto/internal/fips140/mldsa`) is itemised in `NOTICE`.
+copied from `crypto/ecdh`, the ML-DSA key expansion copied from
+`crypto/internal/fips140/mldsa`, and the ML-KEM decapsulation copied from
+`crypto/internal/fips140/mlkem`) is itemised in `NOTICE`.

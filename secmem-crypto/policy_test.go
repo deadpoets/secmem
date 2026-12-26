@@ -42,12 +42,12 @@ func TestHeapTransientsPolicy_DefaultIsRuntimeSecret(t *testing.T) {
 }
 
 // TestHeapTransientsPolicy_LegacyRefusesConstructors: with the policy
-// refusing, as on every build without GOEXPERIMENT=runtimesecret, all six
-// gated constructors (RSA, ECDSA and ML-KEM, new and generate) refuse with
+// refusing, as on every build without GOEXPERIMENT=runtimesecret, all four
+// gated constructors (RSA and ECDSA, new and generate) refuse with
 // ErrHeapTransients — before they look at their input, and without taking
-// ownership of a buffer they were handed — and all six succeed once the
-// caller passes AllowHeapTransients. X25519, which runs in place, and
-// Encapsulate, which leaves nothing behind, are not gated: they succeed under
+// ownership of a buffer they were handed — and all four succeed once the
+// caller passes AllowHeapTransients. X25519, which runs in place, and ML-KEM,
+// which leaves nothing behind on either side, are not gated: they succeed under
 // the same refusing policy.
 func TestHeapTransientsPolicy_LegacyRefusesConstructors(t *testing.T) {
 	withPolicy(t, false, func() {
@@ -117,54 +117,35 @@ func TestHeapTransientsPolicy_LegacyRefusesConstructors(t *testing.T) {
 			_ = k.Destroy()
 		}
 
-		// ML-KEM: refused before the seed is read, the caller's buffer left
-		// alone, accepted with the opt-in; the sender side is not gated.
-		if _, err := NewMLKEM768Key(nil); !errors.Is(err, ErrHeapTransients) {
-			skipIfLockRefused(t, err)
-			t.Errorf("NewMLKEM768Key(nil): %v, want ErrHeapTransients before input validation", err)
-		}
-		if _, err := GenerateMLKEM768Key(); !errors.Is(err, ErrHeapTransients) {
-			skipIfLockRefused(t, err)
-			t.Errorf("GenerateMLKEM768Key: %v, want ErrHeapTransients", err)
-		}
-		seed := mustBuffer(t, bytes.Repeat([]byte{0x5A}, 64))
-		defer func() { _ = seed.Destroy() }()
-		if _, err := NewMLKEM768Key(seed); !errors.Is(err, ErrHeapTransients) {
-			skipIfLockRefused(t, err)
-			t.Fatalf("NewMLKEM768Key: %v, want ErrHeapTransients", err)
-		}
-		if seed.IsDestroyed() {
-			t.Error("a refused NewMLKEM768Key destroyed the caller's buffer; ownership must not transfer on failure")
-		}
-		if mk, err := NewMLKEM768Key(seed, AllowHeapTransients()); err != nil {
-			skipIfLockRefused(t, err)
-			t.Errorf("NewMLKEM768Key with AllowHeapTransients: %v", err)
-		} else {
-			ekb, err := mk.EncapsulationKeyBytes()
-			if err != nil {
-				skipIfLockRefused(t, err)
-				t.Fatal(err)
-			}
-			if _, ss, err := Encapsulate(ekb); err != nil {
-				skipIfLockRefused(t, err)
-				t.Errorf("Encapsulate under a refusing policy: %v, want success (Encapsulate is not gated)", err)
-			} else {
-				_ = ss.Destroy()
-			}
-			_ = mk.Destroy()
-		}
-		if k, err := GenerateMLKEM768Key(AllowHeapTransients()); err != nil {
-			skipIfLockRefused(t, err)
-			t.Errorf("GenerateMLKEM768Key with AllowHeapTransients: %v", err)
-		} else {
-			_ = k.Destroy()
-		}
-
-		// ML-KEM-1024 leaves no such copy and is not gated.
+		// ML-KEM leaves nothing on the heap, on either side, and is not gated.
 		if k, err := GenerateMLKEM1024Key(); err != nil {
 			skipIfLockRefused(t, err)
 			t.Errorf("GenerateMLKEM1024Key under a refusing policy: %v, want success", err)
 		} else {
+			_ = k.Destroy()
+		}
+		seed := mustBuffer(t, bytes.Repeat([]byte{0x5A}, 64))
+		defer func() { _ = seed.Destroy() }()
+		if k, err := NewMLKEM768Key(seed); err != nil {
+			skipIfLockRefused(t, err)
+			t.Errorf("NewMLKEM768Key under a refusing policy: %v, want success", err)
+		} else {
+			_ = k.Destroy()
+		}
+		if k, err := GenerateMLKEM768Key(); err != nil {
+			skipIfLockRefused(t, err)
+			t.Errorf("GenerateMLKEM768Key under a refusing policy: %v, want success", err)
+		} else {
+			ekb, err := k.EncapsulationKeyBytes()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, ss, err := Encapsulate(ekb); err != nil {
+				skipIfLockRefused(t, err)
+				t.Errorf("Encapsulate under a refusing policy: %v, want success", err)
+			} else {
+				_ = ss.Destroy()
+			}
 			_ = k.Destroy()
 		}
 

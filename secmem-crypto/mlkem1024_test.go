@@ -3,8 +3,6 @@ package secmemcrypto
 import (
 	"bytes"
 	"crypto/mlkem"
-	"crypto/mlkem/mlkemtest"
-	"crypto/sha3"
 	"errors"
 	"sync"
 	"testing"
@@ -32,79 +30,7 @@ func mlkem1024FromSeed(t *testing.T, seed []byte) *MLKEM1024Key {
 // mlkem1024Shared decapsulates ct and returns a copy of the shared key.
 func mlkem1024Shared(t *testing.T, k *MLKEM1024Key, ct []byte) []byte {
 	t.Helper()
-	ss, err := k.Decapsulate(ct)
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatalf("Decapsulate: %v", err)
-	}
-	defer ss.Destroy()
-	var got []byte
-	if err := ss.WithBytesErr(func(b []byte) error {
-		got = bytes.Clone(b) //nolint:secmem-lint // test egress of a throwaway shared key, to compare it
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return got
-}
-
-// TestMLKEM1024_MatchesStandardLibrary holds internal/mlkem, which is a
-// modified copy, to the code it was copied from: over a deterministic stream
-// of seeds, the encapsulation key, the shared key of a valid ciphertext, and
-// the implicit-rejection keys of a corrupted ciphertext and of a random one
-// are crypto/mlkem's, byte for byte. The rejection cases matter most: a wrong
-// one is invisible in use, and is what the scheme's security rests on.
-func TestMLKEM1024_MatchesStandardLibrary(t *testing.T) {
-	t.Parallel()
-	s := sha3.NewSHAKE128()
-	seed, m := make([]byte, mlkem.SeedSize), make([]byte, 32)
-	random := make([]byte, mlkem.CiphertextSize1024)
-	for i := range 100 {
-		_, _ = s.Read(seed)
-		_, _ = s.Read(m)
-		_, _ = s.Read(random)
-
-		dk, err := mlkem.NewDecapsulationKey1024(seed)
-		if err != nil {
-			t.Fatal(err)
-		}
-		k := mlkem1024FromSeed(t, seed)
-		ek, err := k.EncapsulationKeyBytes()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(ek, dk.EncapsulationKey().Bytes()) {
-			t.Fatalf("seed %d: encapsulation key differs from crypto/mlkem's", i)
-		}
-		sent, ct, err := mlkemtest.Encapsulate1024(dk.EncapsulationKey(), m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := mlkem1024Shared(t, k, ct); !bytes.Equal(got, sent) {
-			t.Fatalf("seed %d: the shared key is not the sender's", i)
-		}
-		// One flipped bit, at a position that walks over the whole
-		// ciphertext, both the u part and the v part at its end.
-		bad := bytes.Clone(ct)
-		at := (i * 997) % (len(bad) * 8)
-		if i%4 == 3 {
-			at = len(bad)*8 - 1 - i
-		}
-		bad[at/8] ^= 1 << (at % 8)
-		for name, c := range map[string][]byte{"corrupted": bad, "random": random} {
-			want, err := dk.Decapsulate(c)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bytes.Equal(want, sent) {
-				t.Fatalf("seed %d: crypto/mlkem accepted a %s ciphertext", i, name)
-			}
-			if got := mlkem1024Shared(t, k, c); !bytes.Equal(got, want) {
-				t.Fatalf("seed %d: the rejection key for a %s ciphertext differs from crypto/mlkem's", i, name)
-			}
-		}
-		_ = k.Destroy()
-	}
+	return sharedKeyCopy(t, k.Decapsulate, ct)
 }
 
 // TestMLKEM1024_RoundTrip: a generated key recovers what a peer encapsulated
