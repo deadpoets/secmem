@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// TestArenaSlot_IsLiveFollowsTheArena: a slot nobody released used to report
-// live after its arena was destroyed or wiped, although every use of it fails.
+// TestArenaSlot_IsLiveFollowsTheArena: a slot nobody released must not
+// report live after its arena was destroyed or wiped, since every use of it
+// fails.
 func TestArenaSlot_IsLiveFollowsTheArena(t *testing.T) {
 	for name, tc := range map[string]struct {
 		end  func(*SecureArena) error

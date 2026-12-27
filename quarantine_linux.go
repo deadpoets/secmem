@@ -12,10 +12,10 @@ import (
 const quarantineSupported = true
 
 // quarantineFailureKeepsRange is false: a failed MAP_FIXED is not atomic. The
-// kernel unmaps the old range before it builds the new mapping, so an error
-// can leave a hole that another thread's mmap may already have filled, and
-// unmapping the range afterwards would destroy that mapping (the failure
-// #136 fixed on the allocation path). retireSecretMem leaves it alone.
+// kernel can have unmapped the old range before it fails to build the new
+// mapping, leaving a hole that another thread's mmap may already have filled,
+// and unmapping the range afterwards would destroy that mapping.
+// retireSecretMem leaves it alone.
 const quarantineFailureKeepsRange = false
 
 // quarantineSecretMem replaces the whole reservation, guards and middle, with
@@ -37,7 +37,7 @@ func quarantineSecretMem(region secRegion) error {
 		return err
 	}
 	if got != base {
-		// Cannot happen per MAP_FIXED semantics; see allocMemfdSecret.
+		// Cannot happen per MAP_FIXED semantics.
 		return errors.New("secmem: quarantine: kernel mapped the reservation at a different address")
 	}
 	return nil

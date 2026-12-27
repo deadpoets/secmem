@@ -16,9 +16,9 @@ const pemBody = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cK
 
 const samplePEM = "-----BEGIN RSA PRIVATE KEY-----\n" + pemBody + "\nxQNJf3XkUoMBpdGuqMq5kJvZ8dkEBqqnKrVLoDVnV0lYRq1ea3FzQdVzSTjTj9\n-----END RSA PRIVATE KEY-----"
 
-// TestSanitize_CredentialShapes pins every credential shape the review found
-// the default rules missing. Each case names the secret that must vanish and
-// the tag that must name the rule which caught it.
+// TestSanitize_CredentialShapes pins credential shapes the default rules must
+// catch. Each case names the secret that must vanish and the tag that must name
+// the rule which caught it.
 func TestSanitize_CredentialShapes(t *testing.T) {
 	t.Parallel()
 	s := redact.NewDefaultSanitizer()
@@ -137,8 +137,8 @@ func TestSanitize_LegitimateTextSurvives(t *testing.T) {
 	}
 }
 
-// TestCommonProviderRules_NewFormats covers the token prefixes added by the
-// review, with the provider rules first so the tag names the format.
+// TestCommonProviderRules_NewFormats covers provider token prefixes, with the
+// provider rules first so the tag names the format.
 func TestCommonProviderRules_NewFormats(t *testing.T) {
 	t.Parallel()
 	rules := append(redact.CommonProviderRules(), redact.DefaultRules()...)
@@ -230,19 +230,19 @@ func TestSanitize_TruncatesBeforeRules(t *testing.T) {
 	}
 }
 
-// pathological returns a message of about kb kilobytes in the shape that
-// made the allowlist quadratic: many entropy matches, each preceded by prose
-// that mentions allowlist labels, so every match used to rescan the whole
-// prefix with every allowlist pattern.
+// pathological returns a message of about kb kilobytes in the shape that makes
+// a naive allowlist quadratic: many entropy matches, each preceded by prose
+// that mentions allowlist labels. Rescanning the whole prefix with every
+// allowlist pattern at each match costs the square of the length.
 func pathological(kb int) string {
 	unit := "commit mention trace_id note " + strings.Repeat("ab", 25) + " "
 	return strings.Repeat(unit, kb*1024/len(unit))
 }
 
-// TestSanitize_LinearScaling pins the fix for the quadratic allowlist. On
-// the unfixed code 41 KB took 0.85 s and 205 KB 22 s on the development
-// host; 410 KB took 145 s. The assertion is on the growth ratio, which a
-// slow CI host does not change, plus a generous absolute bound.
+// TestSanitize_LinearScaling pins that the allowlist check does not make
+// Sanitize quadratic: a quadratic check took 145 s for 410 KB on the
+// development host. The assertion is on the growth ratio, which a slow CI host
+// does not change, plus a generous absolute bound.
 func TestSanitize_LinearScaling(t *testing.T) {
 	t.Parallel()
 	s := redact.NewSanitizer(redact.DefaultRules(), redact.WithAllowlist(redact.DefaultAllowlist()), redact.WithMaxLen(0))
@@ -252,8 +252,8 @@ func TestSanitize_LinearScaling(t *testing.T) {
 	time400 := timeSanitize(s, large)
 	t.Logf("40 KB: %v, 400 KB: %v", time40, time400)
 
-	// The proof is the ratio: linear is 10x, the old quadratic path was 100x.
-	// Allow noise. Under the race detector (and -asan) regexp runs an order of magnitude
+	// The proof is the ratio: linear is 10x, quadratic is 100x. Allow noise.
+	// Under the race detector (and -asan) regexp runs an order of magnitude
 	// slower and CI runners are shared, so the absolute bound is asserted only
 	// on a plain build; the ratio holds on both.
 	if time400 > 40*time40 && time40 > time.Millisecond {

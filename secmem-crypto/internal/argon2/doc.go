@@ -1,5 +1,6 @@
 // Package argon2 is a fork of golang.org/x/crypto/argon2 (v0.56.0) that
-// wipes every byte of its internal working state before returning. It
+// keeps every byte of its working state in a [Workspace] the caller supplies
+// and wipes: [Derive] leaves it there, and [Workspace.Wipe] clears it. It
 // also carries the portable compression function and one-shot
 // finalisation of golang.org/x/crypto/blake2b at the same version.
 //
@@ -26,8 +27,8 @@
 //   - Every piece of working state lives in a [Workspace] the caller owns:
 //     the matrix, one scratch struct per lane (addresses / in / blamka's
 //     tmp), H0, the H' scratch, and the state of the H0 hash. No block is
-//     a stack local of a worker goroutine any more, and the parent wipes
-//     everything deterministically after wg.Wait().
+//     a stack local of a worker goroutine any more, so the caller can wipe
+//     everything, deterministically, once the derivation returns.
 //   - Each worker goroutine runs its segment inside a secmem.Scrub window
 //     of its own (runtime/secret does not reach spawned goroutines from
 //     outside, but a goroutine may open a window on itself), so the

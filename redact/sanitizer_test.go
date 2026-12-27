@@ -99,15 +99,12 @@ func TestSanitize_Idempotent(t *testing.T) {
 	}
 }
 
-// TestSanitize_Idempotent_TruncationBoundary is the regression for the bug the
-// fuzzer found: truncation runs after the rules and its marker introduces a
-// word boundary, which lets an entropy rule match on a later pass what it
-// could not on the first. A run of hex characters longer than maxLen, broken
-// by a non-hex word character past the cut point, has no word boundary around
-// its hex span originally — but once truncation drops the tail and appends the
-// marker, the surviving prefix is bounded by '[' and becomes matchable. A
-// single-pass Sanitize was therefore not idempotent; the fixpoint loop fixes
-// it.
+// TestSanitize_Idempotent_TruncationBoundary pins what truncation does to a run
+// it cuts. A run of hex characters longer than maxLen, broken by a non-hex word
+// character past the cut, has no word boundary around its hex span in the
+// input. Truncation drops the tail and appends a marker that starts with '[',
+// so the surviving prefix is bounded and an entropy rule can match it. That
+// prefix must come out redacted, and a second pass must change nothing.
 func TestSanitize_Idempotent_TruncationBoundary(t *testing.T) {
 	t.Parallel()
 	s := redact.NewSanitizer(redact.DefaultRules(), redact.WithMaxLen(50))
@@ -220,13 +217,13 @@ func TestSanitize_QuotedCredentialShapes(t *testing.T) {
 	t.Parallel()
 	s := redact.NewDefaultSanitizer()
 	cases := []struct{ name, in, secret string }{
-		// A quoted KEY was missed entirely: the character after the key is a
-		// quote, not the separator, so the pattern matched nothing at all.
+		// A quoted KEY: the character after the key is a quote, not the
+		// separator, and the pattern has to allow for it.
 		{"json quoted key", `{"password": "hunter2", "user": "bob"}`, "hunter2"},
 		{"json quoted key, spaced", `{"token" : "abc123"}`, "abc123"},
 		{"json api_key", `{"api_key": "deadbeef"}`, "deadbeef"},
-		// A quoted MULTI-WORD value was only partly masked: \S+ stopped at the
-		// first space and left the remainder in the message.
+		// A quoted MULTI-WORD value: a value pattern of \S+ would stop at the
+		// first space and leave the remainder in the message.
 		{"double-quoted multiword", `password="hunter 2 correct horse"`, "correct horse"},
 		{"single-quoted multiword", `secret='two words here'`, "two words here"},
 	}
@@ -238,10 +235,10 @@ func TestSanitize_QuotedCredentialShapes(t *testing.T) {
 	}
 }
 
-// TestSanitize_C1AndInvalidUTF8 covers the half of the CWE-117 backstop that was
-// documented but not implemented. U+009B is the single-character CSI: a terminal
-// decoding the stream as Latin-1/ISO-2022 acts on it exactly as it would on the
-// two-byte ESC-[ that the ansi rule strips.
+// TestSanitize_C1AndInvalidUTF8 covers the C1 half of the CWE-117 backstop.
+// U+009B is the single-character CSI: a terminal decoding the stream as
+// Latin-1/ISO-2022 acts on it exactly as it would on the two-byte ESC-[ that the
+// ansi rule strips.
 func TestSanitize_C1AndInvalidUTF8(t *testing.T) {
 	t.Parallel()
 	s := redact.NewDefaultSanitizer()
@@ -271,10 +268,10 @@ func TestSanitize_C1AndInvalidUTF8(t *testing.T) {
 }
 
 // TestSanitize_AllowlistAfterEarlierLabel pins the allowlist against an earlier
-// occurrence of its own label. isAllowlisted used FindStringIndex, which returns
-// the EARLIEST match, so a message mentioning the label anywhere before the
-// credential compared the wrong match's end position, failed, and silently
-// disabled the allowlist for the rest of the message.
+// occurrence of its own label. A check built on the EARLIEST match of the label
+// (FindStringIndex) would compare the wrong match's end position whenever the
+// message mentions the label before the exempted value, and the exemption would
+// silently not apply.
 //
 // Uses an entropy rule because those are the only allowlist-gated category.
 func TestSanitize_AllowlistAfterEarlierLabel(t *testing.T) {
@@ -292,8 +289,8 @@ func TestSanitize_AllowlistAfterEarlierLabel(t *testing.T) {
 
 // TestNewSanitizer_CopiesItsInputs pins the immutability the Sanitizer
 // documents: the rules and allowlist slices a caller passed in can be changed
-// afterwards without changing what an already-built Sanitizer does. It used to
-// keep the caller's slices, so a later write raced every concurrent Sanitize.
+// afterwards without changing what an already-built Sanitizer does, and without
+// racing a concurrent Sanitize.
 func TestNewSanitizer_CopiesItsInputs(t *testing.T) {
 	t.Parallel()
 	rules := redact.DefaultRules()

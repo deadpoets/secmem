@@ -11,9 +11,9 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// TestX25519Key_SealedBuffer verifies every X25519Key borrow path surfaces a clean
-// errors.Is(ErrSealed) while the backing buffer is sealed, and recovers
-// after Unseal — the block-1 sealed-regression standard, applied to X25519Key.
+// TestX25519Key_SealedBuffer verifies every X25519Key borrow path surfaces a
+// clean errors.Is(ErrSealed) while the backing buffer is sealed, and recovers
+// after Unseal.
 func TestX25519Key_SealedBuffer(t *testing.T) {
 	t.Parallel()
 	buf, err := secmem.NewBuffer(bytes.Repeat([]byte{0x42}, curve25519.ScalarSize))

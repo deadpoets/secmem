@@ -6,9 +6,8 @@
 // big.Int limbs), and nothing can wipe either copy. Here the base64 body is
 // decoded into a SecureBuffer, the structure is read in place with
 // zero-copy cursors, and the secret is copied once, into the buffer the
-// signer will own. The only key type that still touches the heap is an
-// OpenSSH-format RSA key, whose CRT exponents have to be computed; see
-// pkcs1DER in parse_openssh.go for exactly what and why.
+// signer will own. The parser puts nothing secret on the heap for any key
+// type; what the RSA and ECDSA signer constructors then do is in their docs.
 
 package secmemcrypto
 
@@ -36,6 +35,8 @@ import (
 // encryption, and PKCS#8 files under PBES1, the PKCS#12 PBEs or PBES2 over
 // DES, 3DES or RC2, never will: for those the error also wraps
 // [ErrRetiredAlgorithm] and names the command that converts the file.
+// [ParseDecapsulationKey] and [ParseX25519Key] return it for a protected
+// PKCS#8 file too.
 var ErrEncryptedKey = errors.New("secmemcrypto: private key is passphrase-protected")
 
 // ErrRetiredAlgorithm marks a refusal that is a decision rather than a gap:
@@ -47,23 +48,22 @@ var ErrEncryptedKey = errors.New("secmemcrypto: private key is passphrase-protec
 //
 // It marks keys too weak to sign with: RSA under 2048 bits and ECDSA on
 // P-224. No conversion helps those; generate a new key. The rest of what it
-// marks is password-based key-file encryption, of two kinds:
-// legacy PEM encryption, and the PKCS#8 schemes listed below. Legacy PEM
-// encryption is the Proc-Type / DEK-Info headers openssl wrote before
-// PKCS#8, and ssh-keygen before the OpenSSH format. The construction derives its key by iterating MD5 over the
-// passphrase and an 8-byte salt exactly once (OpenSSL's EVP_BytesToKey),
-// which is not a password KDF in any modern sense: there is no cost
-// parameter to raise, so an offline guess costs one MD5. The ciphertext is
-// then unauthenticated CBC, so it is malleable and gives a padding oracle
-// to anything that reports decryption failures. Supporting it would mean
+// marks is password-based key-file encryption, of two kinds: legacy PEM
+// encryption, and the PKCS#8 schemes listed below. Legacy PEM encryption is
+// the Proc-Type / DEK-Info headers openssl wrote before PKCS#8, and
+// ssh-keygen before the OpenSSH format. Its key is MD5 of the passphrase and
+// an 8-byte salt, run once (OpenSSL's EVP_BytesToKey), which is not a
+// password KDF in any modern sense: there is no cost parameter to raise, so
+// an offline guess costs one or two MD5 calls. The ciphertext is then
+// unauthenticated CBC, so it is malleable and gives a padding oracle to
+// anything that reports decryption failures. Supporting it would mean
 // implementing all of that, correctly, to make files that should be
 // re-encrypted keep working — which is the opposite of the service this
-// package is trying to do. `ssh-keygen -p -f key` and
-// `openssl pkey -in key -out key` both rewrite such a file in a format this
-// package reads.
+// package is trying to do. `ssh-keygen -p -f key` and `openssl pkey -in key
+// -out key` both rewrite such a file in a format this package reads.
 //
 // The PKCS#8 side of the same decision: PBES1 and the PKCS#12
-// password-based encryption schemes — a single pass of MD2, MD5 or SHA-1
+// password-based encryption schemes — a KDF iterating MD2, MD5 or SHA-1
 // over the passphrase, then DES, 3DES, RC2 or RC4 — and PBES2 over DES,
 // 3DES or RC2, are refused the same way. `openssl pkcs8 -topk8 -v2
 // aes-256-cbc` rewrites any of them in a form this package reads.
@@ -86,18 +86,18 @@ var errLegacyPEM = fmt.Errorf("%w: legacy PEM encryption (Proc-Type / DEK-Info h
 
 // ErrUnsupportedKey is returned by [ParsePrivateKey] and
 // [ParsePrivateKeyWithPassphrase] for a well-formed key of a kind this
-// package has no signer for: DSA, FIDO (sk-*) keys, certificates,
-// X25519/X448 (agreement keys, not signers — see [ParseX25519Key]), ML-KEM (see
-// [ParseDecapsulationKey]), RSA-PSS
-// parameterised PKCS#8, ML-DSA files without the seed (any ML-DSA file in a
-// build made with Go 1.26), RSA under 2048 bits, and curves other
-// than P-256/384/521 (P-224 and small RSA also wrap [ErrRetiredAlgorithm],
-// except from an encrypted PKCS#8 file, whose refusals say less).
-// [ParsePrivateKeyWithPassphrase] also returns it for a protection scheme it
-// does not run, as its documentation lists. [ParseDecapsulationKey] and
-// [ParseDecapsulationKeyWithPassphrase] return it for every key that is not
-// ML-KEM-768 or ML-KEM-1024 with its seed, and [ParseX25519Key] and
-// [ParseX25519KeyWithPassphrase] for every key that is not X25519.
+// package has no signer for: DSA, FIDO (sk-*) keys, certificates, X25519/X448
+// (agreement keys, not signers — see [ParseX25519Key]), ML-KEM (see
+// [ParseDecapsulationKey]), RSA-PSS parameterised PKCS#8, ML-DSA files
+// without the seed (any ML-DSA file in a build made with Go 1.26), RSA under
+// 2048 bits, and curves other than P-256/384/521 (P-224 and small RSA also
+// wrap [ErrRetiredAlgorithm], except from an encrypted PKCS#8 file, whose
+// refusals say less). [ParsePrivateKeyWithPassphrase] also returns it for a
+// protection scheme it does not run, as its documentation lists.
+// [ParseDecapsulationKey] and [ParseDecapsulationKeyWithPassphrase] return it
+// for every key that is not ML-KEM-768 or ML-KEM-1024 with its seed, and
+// [ParseX25519Key] and [ParseX25519KeyWithPassphrase] for every key that is
+// not X25519.
 var ErrUnsupportedKey = errors.New("secmemcrypto: unsupported private key type")
 
 // errMalformed is the inner error for every structural failure. It carries no
@@ -195,19 +195,18 @@ func (*RSASigner) isSigner()     {}
 // expanded key alone is [ErrUnsupportedKey]: the seed, which is what an
 // [MLDSASigner] keeps, cannot be recovered from it.
 //
-// Passphrase-protected keys return
-// an error wrapping [ErrEncryptedKey] (see [ParsePrivateKeyWithPassphrase]);
-// other kinds, [ErrUnsupportedKey]. Errors never carry key bytes. What they
-// repeat from the file is the name of something it asked for, and both kinds
-// of name are bounded. A label — a PEM block type or an OpenSSH algorithm,
-// cipher or KDF name — is quoted whole only when it is at most 32 bytes of
-// printable ASCII; a longer printable label is quoted to 32 bytes with its
-// length noted, and one with any other byte is described by its length
-// alone. An ASN.1 object identifier — an algorithm, curve, KDF or cipher
-// this package does not support — is printed in dotted form up to 16 arcs
-// and 64 characters, and described by its size beyond that. So a hostile
-// file cannot put kilobytes, or control characters, into a log line through
-// the error.
+// Passphrase-protected keys return an error wrapping [ErrEncryptedKey] (see
+// [ParsePrivateKeyWithPassphrase]); other kinds, [ErrUnsupportedKey]. Errors
+// never carry key bytes. What they repeat from the file is the name of
+// something it asked for, and both kinds of name are bounded. A label — a PEM
+// block type or an OpenSSH algorithm, cipher or KDF name — is quoted whole
+// only when it is at most 32 bytes of printable ASCII; a longer printable
+// label is quoted to 32 bytes with its length noted, and one with any other
+// byte is described by its length alone. An ASN.1 object identifier — an
+// algorithm, curve, KDF or cipher this package does not support — is printed
+// in dotted form up to 16 arcs and 64 characters, and described by its size
+// beyond that. So a hostile file cannot put kilobytes, or control characters,
+// into a log line through the error.
 //
 // An RSA or EC key is refused with an error wrapping [ErrHeapTransients] on
 // a build without GOEXPERIMENT=runtimesecret, unless opts include
@@ -215,7 +214,9 @@ func (*RSASigner) isSigner()     {}
 // through the heap on every signature, and nothing erases those copies
 // there. The refusal comes before the key is handed to the standard library.
 // Ed25519 and ML-DSA keys sign in place and are not refused for this, so a
-// program that only holds those needs no option for it on any build.
+// program that only holds those needs no option for it on any build. In
+// FIPS 140-3 mode it is Ed25519 and ML-DSA keys that are refused, with
+// [ErrFIPSMode], unless opts include [AllowOutsideFIPSModule].
 //
 // What the parser itself puts on the heap: the PEM type, the algorithm
 // identifiers, the public key, and the returned error — none secret. The
@@ -228,13 +229,14 @@ func (*RSASigner) isSigner()     {}
 // What the signer constructors then put on the heap is theirs, and is not
 // nothing: [NewECDSASigner] runs [ecdsa.ParseRawPrivateKey], which builds a
 // bigmod.Nat and a FIPS-form key holding the scalar, and then a big.Int D
-// that is wiped; the first two are dropped unreachable. [NewRSASigner]
-// parses the DER once more with crypto/x509 into big.Ints and a FIPS-form
-// key, both wiped, leaving the []byte copies its type doc lists.
-// [NewEd25519Signer] derives the public key on the stack and through one
-// wiped scalar, and [NewMLDSASigner] puts nothing secret there. The whole parse runs inside one [secmem.ScrubErr], so on a
-// GOEXPERIMENT=runtimesecret build the dropped objects are erased by the
-// runtime; elsewhere they are left to the collector.
+// that is wiped; the first two are dropped unreachable. [NewRSASigner] parses
+// the DER once more with crypto/x509 into big.Ints and a FIPS-form key, both
+// wiped, leaving the []byte copies its type doc lists. [NewEd25519Signer]
+// derives the public key on the stack and through one wiped scalar, and
+// [NewMLDSASigner] puts nothing secret there. The whole parse runs inside one
+// [secmem.ScrubErr], so on a GOEXPERIMENT=runtimesecret build the dropped
+// objects are erased by the runtime; elsewhere they are left to the
+// collector.
 //
 // data is the caller's: it is neither wiped nor retained. Read the file into a
 // SecureBuffer — [secmem.NewEmptyBuffer] sized to the file, filled with
@@ -333,8 +335,8 @@ func parsePrivateKey(data []byte, o options) (Signer, error) {
 
 // looksLikeDER reports whether data is exactly one DER SEQUENCE: tag 0x30
 // followed by a length field that accounts for the rest of the input. This
-// is the shape of every bare-DER private key, and nothing else that is
-// handed to ParsePrivateKey has it.
+// is the shape of every bare-DER private key. A public key or certificate in
+// DER has it too; derKind tells those apart.
 func looksLikeDER(data []byte) bool {
 	if len(data) < 2 || data[0] != 0x30 {
 		return false
@@ -374,7 +376,7 @@ func labelForError(label []byte) string {
 
 // maxOIDArcs and maxOIDText bound what oidForError will print. Every
 // identifier this package could be asked about is far inside both (the
-// longest in use here has ten arcs and nineteen characters).
+// longest in use here has nine arcs and twenty-three characters).
 const (
 	maxOIDArcs = 16
 	maxOIDText = 64

@@ -45,7 +45,7 @@ import (
 	"github.com/deadpoets/secmem/secmem-crypto/internal/scrypt"
 )
 
-// residueClass is what a scenario asserts; see residue_linux_test.go.
+// residueClass is what a scenario asserts; see residue_test.go.
 type residueClass int
 
 const (
@@ -1251,11 +1251,11 @@ var residueSpinAcc uint64
 //
 // The in-Scrub twin cannot be held this way — a Scrub window that never ends
 // would block the collector's stop-the-world — and does not need to be: it
-// asserts that nothing is found. This side used to spin once and return, and
-// relied on the saved registers surviving in dead stack below the spin until
-// the scan: what the harness's reply path wrote over that stack, and whether
-// the collector had shrunk and moved it, decided whether anything was left.
-// On linux/arm64 nothing was, about once in two hundred runs.
+// asserts that nothing is found. Spinning once and returning would not do on
+// this side: the saved registers would have to survive in dead stack until
+// the scan, against the harness's reply path writing over that stack and the
+// collector moving it. On linux/arm64 they did not, about once in two hundred
+// runs.
 func preemptedCopyHeld(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
 	dst, err := secmem.NewEmptyBuffer(32)
 	if err != nil {

@@ -2,15 +2,17 @@
 //
 // # Architecture layering
 //
-//	Layer 2 — off-heap  : mmap(MAP_ANON|MAP_PRIVATE)  — all platforms
-//	Layer 3 — swap-proof: mlock / VirtualLock          — all platforms
-//	Layer 4 — kernel-isolated (Linux 5.14+): memfd_secret (via allocSecretMem)
+//	Layer 2 — off-heap: mmap or VirtualAlloc — every supported platform
+//	Layer 3 — locked: mlock / VirtualLock — every supported platform
+//	Layer 4 — kernel-isolated: memfd_secret — Linux 5.14+ where available
+//
+// Other platforms refuse, or use the Go heap under [WithInsecureFallback].
 //
 // # Critical invariants
 //
-//   - region is IMMUTABLE after construction: it holds the exact secRegion
-//     returned by allocSecretMem/allocMapAnon (guarded outer reservation +
-//     inner secret area). Truncate MUST NOT modify region.
+//   - region is IMMUTABLE from construction until Destroy clears it: it holds
+//     the exact secRegion returned by allocSecretMem/allocMapAnon (guarded
+//     outer reservation + inner secret area). Truncate MUST NOT modify region.
 //
 //   - mu.rLock is held by every read-side access method (WithBytes, ByteAt,
 //     CopyOut, ConstantTimeEqual, ...) for the duration of the operation.
@@ -23,9 +25,11 @@
 //   - The lock is a sync.Cond-based reader-writer lock (not sync.RWMutex) so
 //     that all blocking states are durably blocked under testing/synctest.
 //
-//   - cleanup.Stop() is called before the wipe in Destroy to prevent double-free.
-//     runtime.KeepAlive(s) is called at the end of Destroy to keep the GC from
-//     running the cleanup between Stop() and the actual wipe.
+//   - The janitor registry hands a region's entry out once, which is what
+//     prevents a double free: Destroy and the garbage-collection cleanup both
+//     release through it. Destroy also cancels the cleanup with Stop, and keeps
+//     the state reachable past that call with runtime.KeepAlive, because Stop
+//     is only guaranteed to work while the cleanup's target is reachable.
 
 package secmem
 
@@ -38,19 +42,25 @@ import (
 	"sync/atomic"
 )
 
-// SecureBuffer holds sensitive data in a page-aligned, mlock'd, off-heap memory
-// region. The region is an off-heap mapping (mmap, memfd_secret, or
-// VirtualAlloc) and is invisible to the Go GC.
+// SecureBuffer holds sensitive data in a page-aligned, locked, off-heap memory
+// region (mmap, memfd_secret, or VirtualAlloc) that the Go garbage collector
+// never scans. The one exception is a platform without secure memory when
+// [WithInsecureFallback] was passed: there it is ordinary Go heap memory, and
+// [SecureBuffer.Capabilities] says so.
 //
-// Callers MUST call [SecureBuffer.Destroy] explicitly. The AddCleanup fallback
-// is a safety net only — it runs non-deterministically at GC time.
+// Callers MUST call [SecureBuffer.Destroy] explicitly. A buffer that becomes
+// unreachable without it is wiped by a cleanup the garbage collector runs at
+// some later time, or never if the process exits first.
 //
-// WARNING: Never retain a reference from [SecureBuffer.WithBytes]
-// beyond the buffer's lifetime.  After Destroy, any retained slice is a
-// dangling pointer. On Linux and Windows the destroyed range is kept for a
-// while as a no-access reservation, so using such a slice faults; once the
-// range leaves that quarantine (see [SetQuarantineLimits]), and everywhere
-// else, it can point into whatever was allocated there next.
+// All methods are safe for concurrent use.
+//
+// WARNING: Never keep the slice [SecureBuffer.WithBytes] passes to its callback
+// after the callback returns. Nothing protects it from a concurrent change of
+// the buffer from then on, and after Destroy it is a dangling pointer. On Linux
+// and Windows the destroyed range is kept for a while as a no-access
+// reservation, so using such a slice faults; once the range leaves that
+// quarantine (see [SetQuarantineLimits]), and everywhere else, it can point
+// into whatever was allocated there next.
 //
 // # Copies are aliases
 //
@@ -90,13 +100,13 @@ type bufferState struct {
 	// Invariant: &region.inner[0] == &data[0]; region is IMMUTABLE.
 	region secRegion
 
-	// mu: rLock=access methods, lock=Destroy. Prevents Munmap racing a callback.
-	// Uses a sync.Cond-based RWLock (not sync.RWMutex) so that all blocking
-	// states are durably blocked under testing/synctest.
+	// mu is held shared by the read-side access methods and exclusively by
+	// everything that changes state, contents, protection or mapping (see
+	// "Critical invariants" above). Shared with the janitor's wipe paths.
 	mu *bufferRWLock
 
-	// cleanup is the handle returned by runtime.AddCleanup, used to Stop (cancel)
-	// the cleanup when Destroy is called explicitly — prevents double-free.
+	// cleanup is the handle returned by runtime.AddCleanup, used to cancel
+	// the cleanup when Destroy is called explicitly.
 	cleanup runtime.Cleanup
 
 	// janitorKey identifies this buffer's raw mapping in emergencyJanitor.
@@ -144,11 +154,10 @@ type bufferState struct {
 
 	// The keyed seal (sealauth.go). sealAuth is the construction-time
 	// choice: false only with WithUnauthenticatedSeal, which turns off the
-	// keystream and the tag. sealNonce and sealGen belong to both. sealTagged records
-	// that sealTag/sealNonce/sealGen describe the current sealed bytes; Unseal
-	// and Destroy verify only then, so a Seal that could not take a tag (the
-	// unreachable already-ciphertext branch) is never misreported as a
-	// corruption. All protected by mu.
+	// keystream and the tag. sealNonce and sealGen belong to both. sealTagged
+	// records that sealTag/sealNonce/sealGen describe the current sealed bytes;
+	// Unseal and Destroy verify only then, so a sealed state without a tag is
+	// never misreported as a corruption. All protected by mu.
 	sealAuth   bool
 	sealTagged bool
 	sealGen    uint64
@@ -173,36 +182,33 @@ type bufferState struct {
 
 // NewBuffer allocates a hardened memory region and copies raw into it.
 //
-// The backing allocation is page-rounded (typically 4096 bytes), mlock'd,
-// and invisible to the Go GC.  raw is zeroed after the copy (defense-in-depth).
+// The backing allocation is rounded up to whole pages, locked, and outside the
+// Go heap.
 //
-// WARNING: raw is zeroed after copying. The caller must not reuse raw after
-// this call. If the same secret must be used multiple times, copy it first.
+// WARNING: raw is zeroed whether this call SUCCEEDS OR FAILS, so the plaintext
+// is not left in an ordinary heap slice either way. The caller must not reuse
+// raw afterwards; only raw itself is zeroed, not other copies of the secret the
+// caller holds. A retry after a failure therefore has nothing left to copy.
+// For [ErrNoSecureMemory] a retry would not help: it depends only on the
+// platform and on [WithInsecureFallback], both knowable before the call — see
+// [Probe].
 //
-// raw is zeroed whether this call SUCCEEDS OR FAILS. Wiping only on success
-// would leave the caller's plaintext sitting in an ordinary heap slice that the
-// warning above has just told them is gone — the worst of both, since they will
-// not wipe it themselves. The only exception is an empty raw, where there is
-// nothing to wipe.
-//
-// That means a retry after [ErrNoSecureMemory] has nothing left to copy. It does
-// not need one: that error depends only on the platform and on
-// [WithInsecureFallback], both knowable before the call — see [Probe].
+// An empty raw is refused.
 //
 // Common errors: the operating system refuses the lock because the process is
 // over its lock budget (mlock: EPERM or ENOMEM; VirtualLock:
 // ERROR_WORKING_SET_QUOTA). The message then gives the budget; raise it with
 // [EnsureMemlockLimit] at startup, or with `ulimit -l` or systemd
-// LimitMEMLOCK=. On platforms with no lockable
-// off-heap memory the error is [ErrNoSecureMemory] unless
-// [WithInsecureFallback] is passed.
+// LimitMEMLOCK=. On platforms with no lockable off-heap memory the error is
+// [ErrNoSecureMemory] unless [WithInsecureFallback] is passed. If
+// [WipeAllSecrets] ran while the buffer was being constructed, the error is
+// [ErrWiped].
 func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("secmem.NewBuffer: empty input")
 	}
-	// Deferred, not placed after the copy: every early return below is an error
-	// path that used to hand the caller back their plaintext intact. A defer
-	// also means a future error path cannot forget it.
+	// Deferred, not placed after the copy, so that no early return below hands
+	// the caller back their plaintext intact.
 	defer secureWipeSlice(raw)
 	defer clearRegisters() // the copy below moves the secret through registers; see SecureBuffer.WithBytes
 	cfg := applyOptions(opts)
@@ -228,8 +234,10 @@ func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {
 	return sb, nil
 }
 
-// NewEmptyBuffer allocates an mlock'd zero-filled region of exactly size bytes.
-// Equivalent to NewBuffer(make([]byte, size)) without the intermediate heap copy.
+// NewEmptyBuffer allocates a locked, zero-filled buffer of exactly size bytes,
+// to be filled in place with [SecureBuffer.CopyIn], [SecureBuffer.ReadFrom] or a
+// borrow. It fails like [NewBuffer] when the memory cannot be allocated or
+// locked, and refuses a size that is not positive.
 func NewEmptyBuffer(size int, opts ...Option) (*SecureBuffer, error) {
 	if size <= 0 {
 		return nil, fmt.Errorf("secmem.NewEmptyBuffer: invalid size %d", size)
@@ -251,11 +259,8 @@ func NewEmptyBuffer(size int, opts ...Option) (*SecureBuffer, error) {
 
 // fillInitial copies raw into a buffer newSecureBuffer has just registered,
 // under the exclusive lock. It exists so that the janitor knows the region
-// BEFORE the secret is in it. The copying constructors used to copy first and
-// register second, so a WipeAllSecrets that ran in between could not see the
-// buffer: for that window the plaintext existed only in an unregistered
-// region, and the caller's copy had already been wiped. Now every secret byte
-// ever written into a SecureBuffer is written into a registered one.
+// BEFORE the secret is in it: with the copy first and the registration second,
+// a WipeAllSecrets that ran in between could not see the plaintext.
 //
 // The lock is what makes the copy correct against that same wipe. A pass that
 // takes the region before this does leaves it zeroed and flagged; a copy that
@@ -331,12 +336,12 @@ func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg confi
 	// state, not to sb: a copy of the SecureBuffer value shares the state, and
 	// the region must outlive every such copy, not just the first handle.
 	//
-	// runtime.AddCleanup callbacks MUST NOT reference st directly (that would
-	// keep it alive and prevent the cleanup from running).  The raw slice is
-	// passed as the argument, capturing only the off-heap mapping metadata.
+	// The callback MUST NOT reference st (that would keep it alive and prevent
+	// the cleanup from running). It gets the janitor key as its argument and
+	// captures only region, which describes off-heap memory.
 	//
 	// IMPORTANT: The cleanup fires when the last handle becomes unreachable —
-	// NOT when all references to data are gone.  Any retained []byte from
+	// NOT when all references to data are gone. Any retained []byte from
 	// WithBytes becomes a dangling pointer after the cleanup runs.
 	st.cleanup = runtime.AddCleanup(st, func(key uint64) {
 		slog.Warn("secmem: SecureBuffer finalized without explicit Destroy()",
@@ -373,8 +378,8 @@ func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg confi
 //
 //  1. Cancel the garbage-collection fallback, so the region is released once.
 //  2. Make the area writable again, whatever Seal, ReadOnly or
-//     [WithClosedAtRest] left it at; a sealed buffer's tag is verified and,
-//     on Windows, its contents decrypted first.
+//     [WithClosedAtRest] left it at. A sealed buffer's tag is then verified
+//     and its contents decrypted, because the canary check needs them.
 //  3. Check the canary slack behind the data for an out-of-bounds write.
 //  4. Overwrite the whole area with zeros by a routine the compiler cannot
 //     elide; on amd64 and arm64 it also flushes the cache lines (see
@@ -450,14 +455,13 @@ func (s *SecureBuffer) Destroy() error {
 	// successfully destroyed and skip touching raw to avoid use-after-free.
 	err := errors.Join(integrityErr, emergencyJanitor.release(s.janitorKey, true))
 
-	// Step 5 — nil references.  Makes IsDestroyed() true and Destroy idempotent.
+	// Nil the references: IsDestroyed() becomes true and Destroy idempotent.
 	s.data = nil
 	s.region = secRegion{}
 
-	// Step 6 — ensure the GC does not run the cleanup concurrently between
-	// Stop() and here.  KeepAlive pins the state in the liveness analysis until
-	// this point, preventing the finalizer goroutine from scheduling the
-	// already-Stopped cleanup during the wipe window.
+	// Stop is only guaranteed to cancel the cleanup if the state is reachable
+	// across the call. A cleanup that fired anyway would find the registry
+	// entry gone and release nothing.
 	runtime.KeepAlive(s.bufferState)
 
 	if err != nil {
@@ -466,7 +470,9 @@ func (s *SecureBuffer) Destroy() error {
 	return nil
 }
 
-// IsDestroyed reports whether the buffer has been destroyed.
+// IsDestroyed reports whether the buffer has been destroyed. It is true for a
+// nil or zero-value buffer, and false for one that [WipeAllSecrets] wiped but
+// nobody has destroyed yet.
 func (s *SecureBuffer) IsDestroyed() bool {
 	if s == nil || s.bufferState == nil {
 		return true
@@ -491,10 +497,11 @@ func (s *SecureBuffer) Len() int {
 	return len(s.data)
 }
 
-// MappedLen returns the size of the locked secret area (the page-rounded
-// region holding the data and its canary slack). Always a multiple of the OS
-// page size (≥ Len). The PROT_NONE guard pages bracketing the area are NOT
-// counted — they are reserved address space, not lockable memory.
+// MappedLen returns the size of the locked secret area: the page-rounded
+// region holding the data and its canary slack, a multiple of the OS page size,
+// or 0 after Destroy. The PROT_NONE guard pages bracketing the area are NOT
+// counted, although some Linux kernels charge them to RLIMIT_MEMLOCK (see the
+// package documentation).
 func (s *SecureBuffer) MappedLen() int {
 	if s == nil || s.bufferState == nil {
 		return 0
@@ -523,8 +530,8 @@ func (s *SecureBuffer) MappedLen() int {
 // the slice, so such a write hits the PROT_READ page and faults the process.
 // Treat a borrowed slice as read-only for as long as the buffer is.
 //
-// NOTE: Operates on the full page-rounded region; sub-page protection
-// is not possible on any supported OS.
+// ReadOnly returns [ErrDestroyed], [ErrWiped] or [ErrSealed] in those states,
+// or a wrapped OS error if the protection could not be changed.
 func (s *SecureBuffer) ReadOnly() error {
 	if s == nil {
 		return errors.New("secmem.SecureBuffer.ReadOnly: nil receiver")
@@ -557,8 +564,8 @@ func (s *SecureBuffer) ReadOnly() error {
 // ReadWrite restores read-write access to the buffer. It is not needed before
 // [SecureBuffer.Destroy], which makes the region writable for its own wipe.
 //
-// The exclusive lock is held to drain all in-flight access before the
-// mprotect.
+// It waits for all in-flight access, and returns the same errors as
+// [SecureBuffer.ReadOnly].
 func (s *SecureBuffer) ReadWrite() error {
 	if s == nil {
 		return errors.New("secmem.SecureBuffer.ReadWrite: nil receiver")
@@ -586,11 +593,11 @@ func (s *SecureBuffer) ReadWrite() error {
 	return nil
 }
 
-// Seal sets the buffer's memory protection to PROT_NONE, making any access
-// cause a hardware fault. This is the hardened
+// Seal encrypts the buffer's contents and sets its memory protection to
+// PROT_NONE, making any access cause a hardware fault. This is the hardened
 // dormant state for long-lived secrets that are not actively being used.
 //
-// Seal also encrypts the contents in place, on every platform, under a key
+// The contents are encrypted in place, on every platform, under a key
 // derived from a 16 KiB prekey that is locked once per process on the first
 // Seal. The derived key exists only while Seal or Unseal is running. Something
 // that reads the sealed memory without going through its mapping gets
@@ -602,8 +609,9 @@ func (s *SecureBuffer) ReadWrite() error {
 // On Windows a second layer covers that case: CryptProtectMemory, under a
 // KERNEL-HELD per-boot key. A full process memory dump taken while the buffer
 // is sealed — procdump, Task Manager, a WER full dump — does not contain that
-// key. On Linux the allocation-time protections (memfd_secret, MADV_DONTDUMP)
-// keep both the buffer and the prekey out of dumps.
+// key. On Linux, memfd_secret or MADV_DONTDUMP keeps both the buffer and the
+// prekey out of core dumps where [Capabilities] reports it in force. macOS has
+// neither: a core dump there holds the ciphertext and the prekey together.
 //
 // All of this protects the sealed window only. It is not a defense against
 // code executing inside the process, which can call Unseal itself, nor against
@@ -617,12 +625,12 @@ func (s *SecureBuffer) ReadWrite() error {
 // PROT_NONE restriction (and decrypts) internally before wiping.
 //
 // Note: [SecureBuffer.ReadOnly] and [SecureBuffer.ReadWrite] return
-// [ErrSealed] while sealed. To
-// transition from Sealed to ReadOnly, call Unseal then ReadOnly. A buffer that
-// was read-only before Seal stays read-only after [SecureBuffer.Unseal] — the
-// protection is preserved across the seal cycle.
+// [ErrSealed] while sealed. To transition from Sealed to ReadOnly, call Unseal
+// then ReadOnly. A buffer that was read-only before Seal stays read-only after
+// [SecureBuffer.Unseal] — the protection is preserved across the seal cycle.
 //
-// Seal is idempotent: calling it on an already-sealed buffer is a no-op.
+// Seal is idempotent: calling it on an already-sealed buffer is a no-op. On a
+// destroyed or wiped buffer it returns [ErrDestroyed] or [ErrWiped].
 //
 // Seal takes a keyed tag over the bytes it leaves at rest, and Unseal
 // verifies it before anything reads them: a bit that changed while the buffer
@@ -672,11 +680,10 @@ func (s *SecureBuffer) Seal() error {
 		s.sealed = true
 		return errors.New("secmem.SecureBuffer.Seal: contents are already seal-cipher ciphertext; buffer left sealed, Unseal decrypts it")
 	}
-	// The contents are encrypted in place, so the
-	// region must be writable during Seal. If the caller had set it read-only,
-	// lift the PROT_READ protection just for the encrypt: the region ends at
-	// PROT_NONE regardless, s.readOnly stays set, and Unseal re-applies
-	// PROT_READ. The rollback paths below restore it too.
+	// The contents are encrypted in place, so the region must be writable. Lift
+	// a read-only or closed-at-rest protection just for the encrypt: the region
+	// ends at PROT_NONE regardless, the flags stay set, and Unseal re-applies
+	// the protection. The rollback paths below restore it too.
 	if s.readOnly || s.closedAtRest {
 		if err := mprotectSecretMem(s.region, 3 /*PROT_READ|PROT_WRITE*/); err != nil {
 			return fmt.Errorf("secmem.SecureBuffer.Seal: %w", err)
@@ -731,11 +738,11 @@ var sealProtect = func(region secRegion) error {
 }
 
 // reapplyReadOnly re-applies the buffer's rest protection: PROT_READ when it
-// is flagged read-only, PROT_NONE when it is closed at rest.
-// Seal lifts that protection to run the in-place seal cipher; on a Seal
-// rollback path this restores it so the physical page protection stays in sync
-// with the buffer's state. Best-effort — the caller is already returning an error.
-// Caller holds s.mu and the region is live.
+// is flagged read-only, PROT_NONE when it is closed at rest. Seal lifts that
+// protection to run the in-place seal cipher; on a Seal rollback path this
+// restores it so the page protection stays in sync with the buffer's state.
+// Best-effort — the caller is already returning an error. Caller holds s.mu and
+// the region is live.
 func (s *SecureBuffer) reapplyReadOnly() {
 	if prot := s.restProtection(); prot != 3 /*PROT_READ|PROT_WRITE*/ {
 		_ = mprotectSecretMem(s.region, prot)
@@ -757,7 +764,9 @@ func (s *SecureBuffer) reapplyReadOnly() {
 // After a successful Unseal, all access methods work normally. To re-protect
 // after use, call Seal again.
 //
-// Unseal is idempotent: calling it on an already-unsealed buffer is a no-op.
+// Unseal is idempotent: calling it on an already-unsealed buffer is a no-op. On
+// a destroyed buffer it returns [ErrDestroyed]. It returns [ErrWiped] once
+// [WipeAllSecrets] has wiped the buffer, or the prekey it needs.
 func (s *SecureBuffer) Unseal() error {
 	if s == nil {
 		return errors.New("secmem.SecureBuffer.Unseal: nil receiver")
@@ -806,11 +815,10 @@ func (s *SecureBuffer) Unseal() error {
 			return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", err)
 		}
 	}
-	// Unseal lifted the region to PROT_READ|PROT_WRITE to decrypt in place. If
-	// the caller had set the buffer read-only before sealing, re-apply
-	// PROT_READ so the physical protection matches s.readOnly — a post-Unseal
-	// mutator then refuses with ErrReadOnly instead of faulting. On failure the
-	// buffer stays sealed (fail closed) rather than exposing a writable region.
+	// Unseal lifted the region to PROT_READ|PROT_WRITE to decrypt in place.
+	// Re-apply the rest protection of a read-only or closed-at-rest buffer. On
+	// failure the buffer stays sealed (fail closed) rather than exposing a
+	// writable region.
 	if rest := s.restProtection(); rest != 3 /*PROT_READ|PROT_WRITE*/ {
 		if err := unsealRestoreReadOnly(s.region, rest); err != nil {
 			// The region is read-write plaintext at this point, which is not
@@ -836,13 +844,15 @@ func (s *SecureBuffer) Unseal() error {
 
 // unsealRestoreReadOnly is Unseal's last step for a buffer whose rest
 // protection is not read-write: PROT_READ for one that was read-only when
-// sealed, PROT_NONE for one that is closed at rest. A package var for the reason sealProtect is one: so a
-// test can make it fail and drive the path that has to seal again.
+// sealed, PROT_NONE for one that is closed at rest. A package var for the
+// reason sealProtect is one: so a test can make it fail and drive the path that
+// has to seal again.
 var unsealRestoreReadOnly = func(region secRegion, prot int) error {
 	return mprotectSecretMem(region, prot)
 }
 
-// IsSealed reports whether the buffer is currently in the sealed (PROT_NONE) state.
+// IsSealed reports whether the buffer is currently sealed. It is false after
+// Destroy.
 func (s *SecureBuffer) IsSealed() bool {
 	if s == nil || s.bufferState == nil {
 		return false
@@ -854,8 +864,8 @@ func (s *SecureBuffer) IsSealed() bool {
 
 // Truncate shortens Len to n and wipes the freed tail; the allocation itself
 // is unchanged, and Destroy and [WipeAllSecrets] still wipe all of it. n must
-// be in [0, Len]. Like the other mutators it returns [ErrSealed] while sealed
-// and [ErrReadOnly] while read-only.
+// be in [0, Len]. Like the other mutators it returns [ErrSealed] while sealed,
+// [ErrReadOnly] while read-only, and [ErrDestroyed] or [ErrWiped] afterwards.
 func (s *SecureBuffer) Truncate(n int) error {
 	if s == nil {
 		return errors.New("secmem.SecureBuffer.Truncate: nil receiver")
@@ -894,15 +904,8 @@ func (s *SecureBuffer) Truncate(n int) error {
 			return fmt.Errorf("secmem.SecureBuffer.Truncate: %w", err)
 		}
 	}
-	// Capacity clamped to n as well as length: the slice a later borrow hands
-	// out can then not be re-sliced back over the tail just wiped. Harmless if
-	// it could (the tail is zero and inside this buffer's own allocation), but
-	// a borrowed slice that reaches exactly the live bytes is the cleaner
-	// contract, and it costs nothing.
+	// Capacity clamped to n as well as length, so the slice a later borrow
+	// hands out reaches exactly the live bytes.
 	s.data = s.data[:n:n]
 	return nil
 }
-
-// ---------------------------------------------------------------------------
-// Internals
-// ---------------------------------------------------------------------------

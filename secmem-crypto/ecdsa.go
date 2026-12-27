@@ -58,14 +58,14 @@ var errCandidateRejected = errors.New("candidate rejected")
 //     This module does not retain the transient between operations, which
 //     is what keeps that lifetime short; nothing can make it zero.
 //
-// On a runtimesecret build every one of those objects is allocated inside
-// the surrounding [secmem.ScrubErr] and erased by the runtime at the first
-// garbage collection after it becomes unreachable — not when Sign returns,
-// so a key that signs often has the copies of its latest signatures on the
-// heap almost all the time. On every other build (Windows, macOS, Linux without the
-// experiment) they are reclaimed by the collector, not zeroed, and the
-// cached copy is the longest-lived. What ECDSASigner guarantees is custody
-// at rest: the durable, wipeable copy of the scalar lives only inside the
+// On a runtimesecret build every one of those objects is allocated inside the
+// surrounding [secmem.ScrubErr] and erased by the runtime at the first
+// garbage collection after it becomes unreachable — not when Sign returns, so
+// a key that signs often has the copies of its latest signatures on the heap
+// almost all the time. On every other build (Windows, macOS, Linux without
+// the experiment) they are reclaimed by the collector, not zeroed, and the
+// cached copy is the longest-lived. What ECDSASigner guarantees is custody at
+// rest: the durable, wipeable copy of the scalar lives only inside the
 // SecureBuffer.
 //
 // Because every signature leaves those copies, the constructors refuse on a
@@ -117,10 +117,9 @@ func scalarSize(curve elliptic.Curve) int {
 // [ECDSASigner.Destroy] to release it. On failure, ownership is not
 // transferred.
 //
-// To load a key that exists as SEC 1 or PKCS#8 DER, parse it with
-// crypto/x509, copy the scalar into a SecureBuffer with D.FillBytes into
-// the borrowed slice, and wipe the parsed key's D limbs. [ParsePrivateKey]
-// does all of that for you, without the x509 heap copy.
+// To load a key that exists as SEC 1, PKCS#8 or OpenSSH, PEM or DER, use
+// [ParsePrivateKey]: it copies the scalar into a buffer without the heap
+// copies crypto/x509's parsers make.
 //
 // On a build without GOEXPERIMENT=runtimesecret (Windows, macOS, and Linux
 // without the experiment) this refuses with an error wrapping
@@ -178,7 +177,7 @@ func newECDSASigner(curve elliptic.Curve, scalarBuf *secmem.SecureBuffer, o opti
 
 // GenerateECDSASigner generates a fresh private scalar for curve directly
 // into a new SecureBuffer using crypto/rand, by candidate testing (the
-// FIPS 186-5 B.4.2 shape): uniform random bytes, masked down to the curve's
+// FIPS 186-5 A.2.2 shape): uniform random bytes, masked down to the curve's
 // bit length, are accepted iff [ecdsa.ParseRawPrivateKey] accepts them as a
 // scalar in [1, n-1] — validation and public-key derivation are stdlib's,
 // not this library's. For every supported curve the rejection probability

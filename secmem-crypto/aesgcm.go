@@ -5,12 +5,12 @@ package secmemcrypto
 //
 // The standard library gives an AEAD key nowhere to live but the heap:
 // aes.NewCipher expands the key into a heap Block, and cipher.NewGCM copies
-// that Block by value into its own heap object together with (on amd64 and
-// arm64) a GHASH table derived from the key. Nothing exported clears either.
-// A cipher.AEAD kept for the life of a connection keeps the key on the heap
-// for that long; one built per call and dropped leaves both objects for the
-// collector, which does not zero them on a legacy build. The residue test
-// found the round keys after every call either way.
+// that Block by value into its own heap object together with (on amd64, arm64
+// and ppc64x) a GHASH table derived from the key. Nothing exported clears
+// either. A cipher.AEAD kept for the life of a connection keeps the key on
+// the heap for that long; one built per call and dropped leaves both objects
+// for the collector, which does not zero them on a legacy build. The residue
+// test found the round keys after every call either way.
 
 import (
 	"crypto/aes"
@@ -51,12 +51,13 @@ var ErrAEADOutOfScope = errors.New("secmemcrypto: AEAD used after its WithAESGCM
 //
 // Build the AEAD per use rather than keeping one for a session: that is what
 // keeps the round keys off the heap between uses. It costs a key expansion
-// and the wipe — sealing 1 KiB took about 2.4 µs this way against 0.2 µs on
-// a kept AEAD and 0.6 µs built per call and dropped, on a Core Ultra 7 265KF
-// (BenchmarkAESGCM); most of the difference is the cache-flushing wipe. The residue test finds
-// neither the key, its schedule, nor the GHASH table outside locked memory
-// after a call. While fn runs, the schedule is on the heap in the two objects
-// this wipes; that is the operation, and no stdlib AES avoids it.
+// and the wipe — sealing 1 KiB took about 2.4 µs this way against 0.2 µs on a
+// kept AEAD and 0.6 µs built per call and dropped, on a Core Ultra 7 265KF
+// (BenchmarkAESGCM); most of the difference is the cache-flushing wipe. The
+// residue test finds neither the key, its schedule, nor the GHASH table
+// outside locked memory after a call. While fn runs, the schedule is on the
+// heap in the two objects this wipes; that is the operation, and no stdlib
+// AES avoids it.
 //
 // The wipe reaches the objects through unexported fields, resolved by
 // reflection and pinned to the toolchain by a tripwire test. Every field of

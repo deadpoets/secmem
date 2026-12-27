@@ -51,10 +51,14 @@ officially representing the community in public spaces.
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the maintainer at
-**7587613+deadpoets@users.noreply.github.com**. All complaints will be
-reviewed and investigated promptly and fairly.
+Report abusive, harassing, or otherwise unacceptable behavior privately to the
+maintainer through GitHub: open the [private report
+form](https://github.com/deadpoets/secmem/security/advisories/new) and start the
+title with "Conduct". The form is the one used for security reports, and only
+you and the maintainer can read what you send. To report someone to GitHub
+instead, see [Reporting abuse or
+spam](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam).
+All complaints will be reviewed and investigated promptly and fairly.
 
 The maintainer is obligated to respect the privacy and security of the
 reporter of any incident.

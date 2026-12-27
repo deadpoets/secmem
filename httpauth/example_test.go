@@ -10,7 +10,8 @@ import (
 )
 
 // The intended use: the token lives in a SecureBuffer for the client's
-// lifetime and becomes a string only for the duration of each request.
+// lifetime and is copied into a header string for each request. That string is
+// on the Go heap and stays there until the collector reuses its memory.
 // WithHosts names the API so a redirect elsewhere never carries the
 // credential.
 func ExampleNewBearer() {

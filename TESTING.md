@@ -1,14 +1,22 @@
 # How secmem's claims are tested
 
-This is the verification companion to the guarantee matrix in
-[README.md](README.md) and the godoc: for every security claim secmem makes,
-this document names the test that proves it — or states plainly why it cannot
-be proven and what stands in for a proof. A claim with no entry here is a claim
-without a test, and this file is meant to make that visible.
+For each security claim secmem makes, this document names the test that checks it,
+or says why no test can and what stands in for one. A claim in the
+[platform matrix](README.md#the-platform-guarantee-matrix) or the godoc with no
+entry here is a claim without a test.
 
-The same #1 rule applies as everywhere else in the project: a claim tested only
-by a comment is not tested. Where a property is genuinely unobservable from Go,
-that is said outright rather than dressed up.
+Contents:
+
+- [How the suite runs](#how-the-suite-runs): the CI jobs, and how skips are
+  policed
+- [Core memory hardening](#core-memory-hardening)
+- [secmem-crypto](#secmem-crypto-correctness-and-secret-hygiene)
+- [Deliberately not proven](#deliberately-not-proven--and-why)
+- [Benchmarks](#benchmarks-what-they-are-for-and-how-to-report-them)
+
+"Shown to fail" in the tables means the test was run against code with the
+protection removed, and failed. In a test-file column, a path without a directory
+is in the module the table is about.
 
 ## How the suite runs
 
@@ -33,23 +41,19 @@ that is said outright rather than dressed up.
   residue scans, so a new `!race` file needs no pattern widened. The 386 job
   runs them on the generic path. macOS runs none of them: every `secmem-crypto`
   step there is `-race`.
-- **No proof skips silently.** Every step that runs a proof runs
-  `go test -json` through `internal/skipaudit`, which prints each skipped
-  test with the reason its `t.Skip` gave and fails the job on any skip that
-  is not on that lane's allowlist (`.github/skip-allowlist/<lane>.txt`, one
-  reason per entry). Four `go test` steps are plain and not audited, on
-  purpose, and the header of `ci.yml` gives the reason for each: both steps
-  of `released-deps`, `secmem-lint`'s analyzer tests, and the examples'
-  race tests. A
-  skip is a proof that stopped running; whether that is the environment or
-  the claim is decided in a reviewed diff to the allowlist, not in a log
-  nobody reads. The Windows list was measured; the Linux and macOS lists were
-  derived from the `t.Skip` sites and the hosted runners' documented
-  capabilities, and the first red run corrects them. The `memfd_secret`
-  isolation and extraction proofs are deliberately **not** allowlisted on
-  Linux, where `ubuntu-latest` has the feature live. Re-exec'd children
-  propagate their skips to the parent (`childSkipReason`) so a child that
-  proved nothing is not reported as a pass.
+- **No proof skips silently.** Every step that runs a proof runs `go test -json`
+  through `internal/skipaudit`, which prints each skipped test with the reason
+  its `t.Skip` gave and fails the job on any skip that is not on that lane's
+  allowlist (`.github/skip-allowlist/<lane>.txt`, one reason per entry). Four
+  `go test` steps are plain and not audited, on purpose, and the header of
+  `ci.yml` gives the reason for each: both steps of `released-deps`,
+  `secmem-lint`'s analyzer tests, and the examples' race tests. A skip is a
+  proof that stopped running; whether that is the environment or the claim is
+  decided in a reviewed diff to the allowlist. The `memfd_secret` isolation and
+  extraction proofs are deliberately **not** allowlisted on Linux, where
+  `ubuntu-latest` has the feature live. Re-exec'd children propagate their skips
+  to the parent (`childSkipReason`) so a child that proved nothing is not
+  reported as a pass.
 - **A refused lock skips; it does not fail.** The core and `secmem-crypto`
   tests call `skipIfLockRefused` wherever they report an error, so on a host
   whose lock budget is smaller than the suite needs they skip with the
@@ -70,7 +74,12 @@ that is said outright rather than dressed up.
   meaningless — so a dedicated job runs it on linux/amd64 and linux/arm64,
   once on a legacy build and once with `GOEXPERIMENT=runtimesecret`, and
   another (`test-residue-windows`) on windows/amd64, each against an empty
-  allowlist.
+  allowlist. There are two scans and both are needed. `TestKeyResidue` looks after
+  ordinary use; `TestKeyResidue_UnderCollections` looks while the garbage
+  collector runs without pause. With the `Scrub` window removed from
+  `X25519Key.SharedSecret`, the first still passed in repeated runs and the second
+  failed, because what is left on a stack is soon overwritten. So the jobs that
+  run them are required for a merge.
 - **The isolation proofs also run as root** (`test-root-linux`). The test
   binary is built unprivileged and executed under `sudo`, where the
   extraction test treats every environmental skip as a failure — root has
@@ -94,9 +103,10 @@ that is said outright rather than dressed up.
 - **Fuzz seed corpora** run as ordinary tests in CI on every PR. Active,
   coverage-guided fuzzing runs nightly (`fuzz.yml`): every `Fuzz*` target in
   every package of the core and `secmem-crypto` modules, three minutes each by
-  default, with any new failing input uploaded as an artifact so a finding
-  survives the runner. The Makefile's `fuzz` target is the local equivalent.
-- **CodeQL** runs on pushes to `main`, on PRs into `main`, and weekly.
+  default, with any new failing input uploaded as an artifact. `make fuzz` runs
+  the same script locally, 30 seconds for each target; `make fuzz FUZZTIME=5s`
+  changes that.
+- **CodeQL** analyzes all four modules. It runs on pushes to `main`, on PRs into `main`, and weekly.
 - **The guard-page fault proofs run out-of-process.** Recovering a hardware
   fault in-process with `debug.SetPanicOnFault` trips a Go runtime bug on
   windows/amd64 with AMX-capable CPUs
@@ -118,7 +128,10 @@ that is said outright rather than dressed up.
 | No KSM deduplication of secret pages | `MADV_UNMERGEABLE` only clears `VM_MERGEABLE`, which a fresh mapping never has, so a plain process cannot show anything. A child opts the whole process into KSM with `PR_SET_MEMORY_MERGE` (Linux 6.4+), confirms with a control mapping that the kernel now marks new mappings `mg`, and requires the secret area to lack it. Needs `CAP_SYS_RESOURCE`: skips with `EPERM` unprivileged and runs in the root lane | `madvise_linux_test.go` (`TestMadvise_UnmergeableInForce`) |
 | `memfd_secret` pages are unreadable via `/proc/<pid>/mem` | Reads the buffer's address range through `/proc/self/mem`, requires the read to **fail**, with a control read of ordinary heap that must **succeed** | `memfd_isolation_linux_test.go` |
 | A **separate process** cannot extract a `SecureBuffer` — including root | A victim subprocess holds the secret only in a `memfd_secret` buffer and a twin control marker on the heap; its parent scans the victim's whole address space via both `/proc/<pid>/mem` **and** `process_vm_readv(2)` — the control marker is recovered every time, the secret never, and a direct read of the secret page must be refused outright. Unprivileged, it skips (never fails) when `memfd_secret` or ptrace is unavailable; as root (`euid 0`) every such condition is a **failure**, and the `process_vm_readv` control must succeed. CI runs it both ways (`test` and `test-root-linux`). The `gcore` core-dump variant remains a manual run recorded in [KERNELS.md](KERNELS.md) | `extraction_linux_test.go` |
-| `Destroy` deterministically zeroes the secret | A slab slot is written `0xFF`, released (running the production wipe on the mapped region), re-acquired, and read back as zero | `securearena_test.go` (`TestArena_ReleaseWipesSlot`) |
+| Releasing an arena slot zeroes it | The slot is written `0xFF`, released, acquired again and read back as zero. | `securearena_test.go` (`TestArena_ReleaseWipesSlot`) |
+| `Destroy` zeroes the memory, and so does the garbage collector's cleanup | A test hook copies the region after the wipe and before the pages are released. Every byte must be zero, for a buffer that is open, read-only, sealed or closed at rest, on both Linux tiers, and for an arena. Shown to fail with the wipe removed | `destroy_wipe_test.go` |
+| The heap copies in `WriteTo`, `ReadFrom` and `httpauth` are zeroed | The test keeps the slice it was handed and looks at it after the call: for `WriteTo` and `ReadFrom` on success, errors and panics; for `httpauth` on success and error. Shown to fail with each wipe removed | `access_temporaries_test.go`, `httpauth/scratch_test.go` |
+| A source that fails part-way is an error, not a shorter secret | A real HTTP response cut off after 10 of 32 bytes, and scripted readers for each way to fail; the buffer must keep its old contents | `readfrom_source_error_test.go` |
 | The region wipe holds for arbitrary sizes and contents | Fuzzed, over the three wipes whose target stays mapped: `Truncate`'s tail read back through the slice's full capacity with the head intact; `WipeAllSecrets` read back over the whole secret area, canary slack included; and every arena slot filled, released, re-acquired and read as zero. An allocation refusal skips loudly, never returns silently | `wipe_fuzz_test.go` (`FuzzWipe_RegionReadsBackZero`) |
 | The wipe is exact and not compiler-elided | Assembly (`REP STOSB` / `DC CIVAC`) is inherently un-elidable. The generic fallback takes its zero byte from a package-level atomic (so the stored value is not a compile-time constant), reads every byte back into an accumulator, and publishes the accumulator to a second atomic, so the stores are provably observed; `//go:noinline` stops a caller re-deriving what the body cannot. Confirmed in the GOARCH=386 disassembly — both loops and both atomics survive. The readback tests above would fail if a store were dropped | `wipe_unaligned_test.go`, `wipe_arm64.s`/`wipe_amd64.s`, `wipe_generic.go` |
 | Guard pages trap a linear over/under-flow | Reads one byte past each edge in a re-exec'd child and requires the runtime's fault report at that address; in-region bytes must not fault (clean child exit) | `guard_canary_test.go`, `fault_probe_test.go` |
@@ -140,7 +153,7 @@ that is said outright rather than dressed up.
 | A destroyed region's addresses are not handed to the next allocation, and a slice retained past `Destroy` faults (Linux, Windows) | After `Destroy` the whole reservation reads as mapped and inaccessible, sixteen following allocations land elsewhere, and a child process that reads through a retained slice after allocating and filling new buffers dies on a fault at that address. The FIFO releases the oldest reservation first, honours both limits and a zero limit, and 20,000 destroy cycles run under the ordinary lock budget. Shown to fail without the quarantine: the first following allocation reused the range and the retained read returned its bytes. On Linux a replace that fails after the kernel has removed the range leaves it alone: a mapping planted in the hole survives `Destroy`, which reports the failure; shown to fail when the failure falls back to the unmap | `quarantine_test.go`, `fault_probe_test.go` (`retained_after_destroy`), `quarantine_failure_linux_test.go` |
 | A `WithClosedAtRest` buffer is inaccessible except during a use (Linux, Windows) | The page reads as mapped and no-access after construction and after every access method, mutator, `Seal`/`Unseal` cycle and panicking callback, and as accessible inside a callback; of two overlapping borrows the first to return does not close it under the second; a child process reading through a slice retained from a callback dies on a fault at that address; on Windows the page is in the working set and locked inside each callback. With open and close made no-ops the suite faults | `closedatrest_test.go`, `closedatrest_windows_test.go`, `fault_probe_test.go` (`closed_at_rest_retained`) |
 | The emergency wipe never zeroes a buffer whose lock it does not hold | A registration re-handed the same base address after a destroy-during-wait is refused rather than wiped | `registry_emergency_test.go` (`TestWipeInPlace_RefusesAliasedRegistration`) |
-| The termination wipe ends the process, and stays armed when it does not | Where the signal cannot be re-raised the exit status equals the un-intercepted one (`STATUS_CONTROL_C_EXIT` on Windows, checked against a real console Ctrl-C); a handler that leaves the process running re-arms for the next signal; a child re-executed through `sh -c 'trap "" INT; exec …'` — so that it INHERITS SIGINT as ignored, the disposition every `cmd &` in a script gives its child — reports the inherited ignore, is signalled once the handler is installed, and must exit with that same status rather than survive with its secrets zeroed | `terminationwipe_exit_test.go`, `terminationwipe_rearm_*_test.go`, `terminationwipe_ignored_unix_test.go` |
+| The termination wipe ends the process, and stays armed when it does not | Where the signal cannot be re-raised the exit status equals the un-intercepted one (`STATUS_CONTROL_C_EXIT` on Windows; a child that gets a real console Ctrl-Break must exit with it, and log what its wipe found); a handler that leaves the process running re-arms for the next signal; a child re-executed through `sh -c 'trap "" INT; exec …'` — so that it INHERITS SIGINT as ignored, the disposition every `cmd &` in a script gives its child — reports the inherited ignore, is signalled once the handler is installed, and must exit with that same status rather than survive with its secrets zeroed | `terminationwipe_exit_test.go`, `terminationwipe_rearm_*_test.go`, `terminationwipe_ignored_unix_test.go` |
 | Borrow/copy/compare paths do not allocate (no heap escape) | `testing.AllocsPerRun` gate asserts 0 allocs on `WithBytes`/`ByteAt`/`CopyOut`/`CopyIn`/`ConstantTimeEqual`/… | `alloc_test.go` |
 | A sealed buffer holds ciphertext at rest | The raw region of a sealed buffer is compared byte by byte with its plaintext XORed with a keystream computed independently with `crypto/hmac`, canary slack included, from one byte to several `Scrub` windows; the keystream is pinned to a fixed vector. No two seals share a keystream, the reseal inside a failed `Unseal` included. A prekey replaced between the cipher and the tag, or between the tag's check and the decryption, gives `ErrWiped` and a buffer that stays sealed, never garbage. A `WithUnauthenticatedSeal` buffer is the control | `sealstream_test.go`, `sealcipher_test.go` |
 | Another process that reads a sealed buffer past its `PROT_NONE` gets ciphertext, and the key is nowhere (Linux) | A victim seals two buffers outside `memfd_secret`; its parent reads all of its memory through `/proc/<pid>/mem`, which ignores page protection. The unencrypted control and the sealed ciphertext must be found; the plaintext, the root key, both HMAC pads and the keystream must not, not even half of one. Shown to fail with the wipes and the `Scrub` window removed: the root key turned up four times | `extraction_sealed_linux_test.go` |
@@ -155,8 +168,8 @@ that is said outright rather than dressed up.
 | Ed25519 matches RFC 8032 | All 5 official vectors, byte-identical differential vs `crypto/ed25519`, differential fuzz, and an S < L malleability check | `ed25519direct_test.go`, `fuzz_test.go` |
 | RSA under 2048 bits and ECDSA on P-224 are refused by every route | Generation, both constructors, and the parsers over PKCS#1, PKCS#8, SEC 1, OpenSSH, encrypted PKCS#8 and encrypted OpenSSH (there from the cleartext public half, with a wrong passphrase), all with `AllowHeapTransients` passed; 2040- and 2047-bit near misses are refused and 2048 is accepted. Shown to fail with the floor lowered to 1024 | `weakkeys_test.go` |
 | ECDSA deterministic mode matches RFC 6979 | Six appendix vectors (P-256/384/521, SHA-256), byte-identical differential vs `crypto/ecdsa`, differential fuzz | `ecdsa_test.go`, `fuzz_block3_test.go` |
-| X25519 matches RFC 7748 | The in-place ladder against RFC 7748 §5.2's vectors, single and 1000-times iterated; a differential and a fuzz target against `curve25519` over random, non-canonical and low-order points (an all-zero output exactly where the standard library reports low order); zero allocations; and the ladder text-identical to the toolchain's own `crypto/ecdh`, shown to fail on a changed constant. Through `X25519Key`: §6.1 vectors both directions, differential fuzz, low-order-point rejection | `internal/x25519/x25519_test.go`, `alloc_test.go`, `upstream_identity_test.go`; `x25519_test.go`, `fuzz_block2_test.go` |
-| HKDF matches RFC 5869, and HMAC RFC 2104, in place | Test cases 1–3 (SHA-256); differentials against `x/crypto/hkdf` and `crypto/hmac` for all ten in-place hashes (SHA-224/256/384/512, SHA-512/224 and /256, SHA3-224/256/384/512) over key, salt, secret, info and output lengths either side of the hash's block and of the stack region — so both the stack and the locked-buffer working region run — up to the RFC's 255-block maximum; each standard constructor identified as its one-shot and SHA-1, MD5, BLAKE2b and a wrapped SHA-256 not; the heap path for those refused under a refusing policy and correct when admitted; and the in-place calls allocating nothing but the hash probe, attributed by memory profile. Shown to fail against a wrong inner pad and an off-by-one block counter | `kdf_test.go`, `hmac_inplace_test.go`, `classification_test.go` |
+| X25519 matches RFC 7748 | The in-place ladder against RFC 7748 §5.2's vectors, single and iterated 1,000 times (the RFC's 1,000,000-times value takes about half a minute, so the weekly `forks.yml` checks it, and fails if the test did not run in full); a differential and a fuzz target against `curve25519` over random, non-canonical and low-order points (an all-zero output exactly where the standard library reports low order); zero allocations; and the ladder text-identical to the toolchain's own `crypto/ecdh`, shown to fail on a changed constant. Through `X25519Key`: §6.1 vectors both directions, differential fuzz, low-order-point rejection | `internal/x25519/x25519_test.go`, `alloc_test.go`, `upstream_identity_test.go`; `x25519_test.go`, `fuzz_block2_test.go` |
+| HKDF matches RFC 5869, and HMAC RFC 2104, in place | Test cases 1–3 (SHA-256); differentials against `x/crypto/hkdf` and `crypto/hmac` for all ten in-place hashes (SHA-224/256/384/512, SHA-512/224 and /256, SHA3-224/256/384/512) over key, salt, secret, info and output lengths either side of the hash's block and of the stack region — so both the stack and the locked-buffer working region run — up to the RFC's 255-block maximum; each standard constructor identified as its one-shot and SHA-1, MD5, BLAKE2b and a wrapped SHA-256 not; the heap path for those refused under a refusing policy and correct when admitted; a digest with input already absorbed sent down that path too, after the plain hash has been seen; and the in-place calls allocating nothing but the hash probe, attributed by memory profile. Shown to fail against a wrong inner pad and an off-by-one block counter | `kdf_test.go`, `hmac_inplace_test.go`, `classification_test.go` |
 | Argon2 is the standard function | RFC 9106 §5 vectors for Argon2d/i/id (K and X set), the `x/crypto/argon2` reference KAT, and a differential table plus fuzz target against `x/crypto` | `secmem-crypto/argon2_public_test.go`, `secmem-crypto/kdf_test.go`, `secmem-crypto/internal/argon2/argon2_test.go` |
 | Argon2's working state is wiped | The test owns the workspace and asserts every region is non-zero after the derivation (control) and zero after the wipe, and that the named views tile the region exactly | `secmem-crypto/internal/argon2/wipe_test.go` |
 | The core's vector-register clear reaches what `secmem-crypto`'s windows leave | The fork's own clear is gone; these tests show the clear at the end of the `Scrub` window covers it. Argon2: the SSE blamka run bare must leave block state visible in X0–X15 (control; a zero is a failure, not a skip), the same step inside a worker-shaped `Scrub` window and a whole `Derive` must leave the file all zero. The passphrase path: the same bcrypt_pbkdf derivation and AES-CTR run bare over plain memory must leave residue (not `opensshCrypt` itself, whose scratch borrow clears the registers when it returns since core v0.6.0), and `opensshCrypt` run inside the `ScrubErr` window its callers use must leave none, shown to fail with the core's register clear removed. Pinned to one thread for the whole sequence; residue is excused and the step repeated only when the stack is shown to have moved during it, as in the core's proof; the dump is a test-only assembly probe (`secmem-crypto/internal/regprobe`) | `secmem-crypto/internal/argon2/scrubclear_amd64_test.go`, `secmem-crypto/vecclear_amd64_test.go` |
@@ -169,6 +182,7 @@ that is said outright rather than dressed up.
 | `BcryptPBKDFInto` is bcrypt_pbkdf, through the exported entry point | OpenBSD's reference vectors run through the public function (which is what fixes the argument order and the rule that `out.Len()` is the key length), plus an independent interoperability pin: for four ssh-keygen fixtures the salt and rounds are read from the file, the 48-byte key and IV derived here, and the private block decrypted with `crypto/aes` and `cipher.NewCTR` alone — the format's duplicated check integers must match, and a control at `rounds+1` must fail to open the same file. Also pinned: that the output length is an input, not a truncation (a 32-byte derivation is not a prefix of a 64-byte one) | `secmem-crypto/bcrypt_pbkdf_test.go` |
 | `BcryptPBKDFInto` allocates nothing on the heap | The same memory-profile attribution as the parse and marshal proofs, at rate 1, with no allowance for an AES block because this path has none: any object owned by `bcrypt_pbkdf.go`, or by the scratch helper in `openssh_wire.go` it shares with the passphrase paths, fails the test. Shown to fail against a planted escaping allocation | `secmem-crypto/parse_proof_encrypted_test.go` |
 | A chosen bcrypt cost is written and honoured | The count the caller asks for is read back out of the marshalled file's header — which separates "the parameter was used" from "the parameter was accepted and ignored", as a round-trip through this package alone cannot — and the file is then opened by this package, by `x/crypto/ssh`, and by a real ssh-keygen at costs either side of the default | `secmem-crypto/marshal_rounds_test.go` |
+| The comment in an OpenSSH file is the caller's | Read back from the private block, plain and encrypted, by a parser in the test, and by ssh-keygen when it is installed; shown to fail with the comment dropped | `ssh_openssh_export_test.go` |
 | This package never writes an OpenSSH file its readers would refuse | The write cap is anchored to `x/crypto/ssh`'s own maximum, not to itself: x/crypto is handed a header claiming 2^30 rounds, which it refuses before running the KDF in an error naming the maximum it enforces, and that number must equal `MaxOpenSSHKDFRounds`. Drift in either direction fails instantly. This package's own gate is then pinned at the same boundary by patching a header to each side of it and making the private block an odd length, so the parse stops at the check immediately after the rounds gate: `ErrUnsupportedKey` means the gate fired, `errMalformed` means the file got past it. Neither test pays for a derivation at the cap, which would cost about half a minute per CI job to prove the same thing less precisely | `secmem-crypto/marshal_rounds_test.go` |
 | Legacy PEM encryption stays refused, and says so as a decision | Both entry points are given `Proc-Type` / `DEK-Info` files across the DES, 3DES and AES `DEK-Info` ciphers; each refusal must wrap `ErrRetiredAlgorithm` alongside its usual sentinel, and each — the plain entry point as much as the passphrase one — must name the command that converts the file. The complementary test is what gives the marker meaning: everything refused as merely unimplemented — an OpenSSH cipher this package does not run (the AES-GCM pair), an unknown KDF, the scrypt KDF and AES-GCM schemes of PKCS#8 PBES2 — must **not** wrap it, so the marker cannot decay into a synonym for `ErrUnsupportedKey`. The PKCS#8 counterpart runs both entry points over real `openssl` files under PBES1, the PKCS#12 PBEs and PBES2 over 3DES and RC2, with the same two requirements | `secmem-crypto/retired_test.go` |
 | ML-DSA PKCS#8 files open as OpenSSL and Go write them, and only if their halves agree | Files from a real `openssl genpkey` for all three parameter sets open as the key `openssl pkey -pubout` names, plain and encrypted, and so does the standard library's form. OpenSSL's expanded key is compared with this module's expansion of the same seed, and again with one bit of each byte changed in turn, which must fail every time. Malformed variants, a foreign public key and a file without the seed are refused, a thousand failed parses exhaust no locked memory, and the comparison leaves nothing on the stack | `parse_mldsa_test.go`, `mldsa_stack_test.go`, `parse_proof_mldsa_test.go` |
@@ -199,9 +213,11 @@ that is said outright rather than dressed up.
 | The collector does not move the stack during a legacy `Scrub` window | Every window's `fn` forces collections, the worst moment, and the stack's size must not change: from a small stack, a deep caller, one left large by an earlier deep call, a nested window, and goroutines the runtime starts on 512 KiB and 4 MiB. A control that reserves the band and holds nothing, `Scrub`'s shape before 0.8.3, must be moved. From every caller depth up to 128 KiB, `fn`'s use of the band must not grow the stack either. Shown to fail with nothing held | `scrub_hold_test.go` |
 | The same, observed from outside the process | `TestKeyResidue_UnderCollections` runs the residue scan of every contained entry point with the collector running without pause and each operation on a new goroutine, with and without a deep goroutine parked: nothing may be found. Against the code before the fixes it finds keys of nearly every type, most in the first round. Entry points that rely on `Scrub` are skipped against a released core older than 0.8.3. ML-DSA's per-signature secrets are random and cannot be searched for, so for them the row above is the proof | `residue_test.go` |
 | `MLDSASigner.Seal` closes both copies of the key | The expanded key contains the seed, so both buffers are asserted sealed, `Sign` and `WithSeed` return `ErrSealed`, and `Unseal` gives a signer whose signatures verify; a `Seal` that cannot finish leaves neither sealed. A seed buffer sealed or destroyed through a retained reference stops `Sign` | `mldsa_test.go` |
+| Every key type can be sealed while idle | For all seven types: a sealed key refuses every use of the private half with `ErrSealed` and still gives its public half; `Unseal` gives a key that works; both calls are idempotent; after `Destroy`, and on a nil receiver, they return `ErrDestroyed`; `Seal` waits for an operation in progress; goroutines using, sealing and unsealing one key see only success or `ErrSealed`; a byte changed while sealed makes `Unseal` return `ErrIntegrity`. Parsed keys are sealed through the interfaces. The residue scan covers four of the types with a seal between uses | `keyseal_test.go`, `keyseal_mldsa_test.go`, `keyseal_corrupt_test.go`, `residue_seal_test.go`, `residue_mldsa_test.go` |
+| A caller can fake `Signer` and `DecapsulationKey` in a test, although only this module implements them | From an external test package, a struct that embeds the interface satisfies it, uses the methods it defines, passes the rest to the key inside it, and panics where there is none | `fake_test.go` |
 | The AEAD wrapper preserves the cipher contract | A published AES-256-GCM vector threaded through `SealFrom` and `OpenInto` byte-for-byte | `kat_test.go`, `aead_test.go` |
 | `OpenInto` lands plaintext in the buffer with no heap intermediate | `testing.AllocsPerRun` gate asserts 0 allocs | `alloc_test.go` |
-| `WithAESGCM` is AES-GCM, and wipes every copy of the schedule | For AES-128/192/256 the lent AEAD's output is byte-identical to `crypto/cipher`'s in both directions and a tampered ciphertext is refused; it satisfies `OpenInto`'s in-place check. Tripwire: on this toolchain the GCM layout resolves to the Block copy's two round-key arrays and, on amd64 and arm64, the GHASH table; through a nil-in-production probe the test holds the objects the call built, sees the round keys non-zero inside the callback, and after the callback returns, returns an error, or panics sees every region — and the `aes.Block`'s own arrays — zero and the GCM object no longer computing AES-GCM under the key. A kept AEAD panics with `ErrAEADOutOfScope` on `Seal` and `Open`; bad sizes never reach the callback; an unexpected layout is an error, never a partial wipe. Shown to fail with the GCM wipe removed and with the scope guard removed; the residue test finds the key, both schedules and the GHASH table hundreds of times with the wipes removed, and nothing with them | `aesgcm_test.go`; `residue_scenarios_test.go` (`WithAESGCM+SealFrom+OpenInto`) |
+| `WithAESGCM` is AES-GCM, and wipes every copy of the schedule | For AES-128/192/256 the lent AEAD's output is byte-identical to `crypto/cipher`'s in both directions and a tampered ciphertext is refused; it satisfies `OpenInto`'s in-place check. Tripwire: on this toolchain the GCM layout resolves to the Block copy's two round-key arrays and, on amd64, arm64 and ppc64x, the GHASH table; through a nil-in-production probe the test holds the objects the call built, sees the round keys non-zero inside the callback, and after the callback returns, returns an error, or panics sees every region — and the `aes.Block`'s own arrays — zero and the GCM object no longer computing AES-GCM under the key. A kept AEAD panics with `ErrAEADOutOfScope` on `Seal` and `Open`; bad sizes never reach the callback; an unexpected layout is an error, never a partial wipe. Shown to fail with the GCM wipe removed and with the scope guard removed; the residue test finds the key, both schedules and the GHASH table hundreds of times with the wipes removed, and nothing with them | `aesgcm_test.go`; `residue_scenarios_test.go` (`WithAESGCM+SealFrom+OpenInto`) |
 | `OpenInto` fails loud when the AEAD did not write in place | An AEAD stub that returns a fresh slice makes the call error, with the stray heap plaintext wiped, instead of reporting success over an unwritten buffer | `aead_openinto_test.go` (`TestOpenInto_RejectsAEADThatDoesNotWriteInPlace`) |
 | A PKCS#8 key of another type handed to `NewRSASigner` is refused without being parsed | The algorithm identifier is read in place; the test wraps the parsed-key wipe hook, which only a materialized key can reach, and bounds the refusal's allocations | `secmem-crypto/rsa_test.go` (`TestNewRSASigner_RejectsNonRSAWithoutParsing`) |
 | Diceware word selection is not a secret-dependent memory access | Every draw is shown to read every wordlist entry regardless of the index chosen, and the result matches a direct index for every entry | `passphrase_ct_test.go` |
@@ -210,24 +226,62 @@ that is said outright rather than dressed up.
 | Concurrent Sign is safe | 8×25 concurrent signs and Sign-vs-Destroy races under `-race` | `ed25519_test.go`, `ecdsa_test.go`, `rsa_test.go` |
 | Legacy `ssh-rsa` (SHA-1) is unreachable | Every signing path of an `AsSSH` RSA signer is asserted to offer/use only rsa-sha2 | `ssh_test.go` |
 | In FIPS 140-3 mode nothing runs outside Go's module unless asked to | Every exported function is on one of three lists, and one on none fails the suite. Each gated one is called with the mode forced on and off: it returns `ErrFIPSMode`, leaves the buffer it was given alive and unwritten, and works with `AllowOutsideFIPSModule`; the ones the standard library performs are shown not to be refused. The same checks run in child processes under a real `GODEBUG=fips140=on` and `fips140=only`, and the gate is pinned to `crypto/fips140.Enabled` by identity | `fips_test.go`, `fips_mldsa_test.go` |
-| What each entry point leaves in a live process's memory, per build mode | A victim subprocess receives known key material straight into a `SecureBuffer` (read from its stdin into the borrowed slice, never through a buffered reader), builds the object, uses it, is garbage-collected, and is destroyed; at each phase its parent freezes it and reads every readable page of it, counting hits outside the memory the kernel reports as locked — on Linux with `SIGSTOP`, `/proc/<pid>/mem` and `smaps`; on Windows by suspending every thread of the victim, reading it with `VirtualQueryEx` and `ReadProcessMemory`, and asking `QueryWorkingSetEx` per page whether the kernel has it locked, which a control pins by requiring a `SecureBuffer` page to be reported locked and a heap page not to be. It hunts every encoding that recovers the key, not just the raw bytes: big- and little-endian integers and the RSA FIPS-form key's limbs and Montgomery constants; the Ed25519 expanded secret, nonce digest, and both scalars in `edwards25519`'s internal layout; the HMAC key XORed into both pads and the SHA-256 chaining value after each pad block; the ML-KEM secret polynomial, σ, the SHAKE state that absorbed z and the message each decapsulation recovers (encapsulated with a known message through `crypto/mlkem/mlkemtest`), and on the sender side the message, the shared key and the encryption randomness beside it (`Encapsulate768`'s wrapper driven through the same derandomized encapsulation); the full AES round-key schedules; Argon2's H0; and every derived output. A *contained* entry point must leave nothing outside locked memory after construction, between operations, after GC, or after `Destroy`; a *transient* one must leave copies after use — so a standard-library change that removes them fails the test and forces the docs to be rewritten — and on a `runtimesecret` build they must be gone within 12 GC cycles. Four controls pin the premises: a heap copy made inside `Scrub` is erased by the collector only on a `runtimesecret` build, and one made outside it survives on both; and a secret copied between two locked buffers while another goroutine forces asynchronous preemption is saved out of the registers the copy used — the general-purpose ones onto the goroutine's stack, the vector ones into the per-P buffer `asyncPreempt` writes them to and the off-heap block the runtime copies it into, which no window reaches and nothing clears — on both builds, unless the copy runs inside `Scrub`, whose signal mask and register clears leave nothing. (On linux/arm64 that second control is what showed the general-purpose registers needed clearing too.) Where `Capabilities.AsyncPreemptSuppressed` is false — Windows, which has no preemption signal to block — that last control asserts the spill instead, and measures what the platform cannot prevent. Because that spill can land in any scenario there — it caught a microsecond-long X25519 shared secret about once in a hundred runs — the Windows victims of every scenario but the three that exist to observe a preemption — those two controls and `WithBytesErr/copy-then-preempted` — run with `GODEBUG=asyncpreemptoff=1`, so the scan reports this module rather than the runtime; suppressing it for the controls too makes them fail, which is the tripwire. Every scan must also find a heap canary the victim keeps alive, so a scan that reads nothing fails rather than passes. A scenario whose class depends on a core fix names the first core release that carries it, and is skipped with that reason when the module resolves an older released core (the `released-deps` job) rather than failing there. The result per key type is in [PROTECTION.md](PROTECTION.md). Shown to fail against a seed copied to the heap, against a copy of only the Ed25519 nonce scalar's internal layout, against a scanner that skips unlocked memory, against ECDSA reclassified as contained, and against runtime erasure claimed for a copy made outside `Scrub`, and on Windows against a scan that reads nothing and one that reports every page locked | `secmem-crypto/residue_test.go`, `residue_linux_test.go`, `residue_windows_test.go`, `residue_scenarios_test.go` |
+| What each entry point leaves in a live process's memory, per build mode | A separate process freezes one that has used the key and searches all of its memory: see [How the residue scan works](#how-the-residue-scan-works). The result per key type is in [PROTECTION.md](PROTECTION.md) | `secmem-crypto/residue_test.go`, `residue_linux_test.go`, `residue_windows_test.go`, `residue_scenarios_test.go` |
 | RSA and ECDSA keys are refused where their heap copies are never erased | The shipped policy is pinned to `secmem.RuntimeSecretActive` by identity and by value, so a permissive default fails the suite. Under a refusing policy all four constructors return `ErrHeapTransients` before reading their input and without taking ownership of a buffer, the parsers refuse RSA and EC files through both entry points while Ed25519 files parse, `AllowHeapTransients` admits all of them, and the X25519 and ML-KEM constructors and `Encapsulate768`, which are not gated, succeed. Shown to fail against a permissive default and a parser that drops the option; run on a real `GOEXPERIMENT=runtimesecret` build as well as a legacy one | `policy_test.go`; the SSH agent example's `TestAdd_ECDSARefusedWithoutOptIn` |
+
+### How the residue scan works
+
+The scan answers one question: after an operation, is the key, or anything that
+gives the key back, still somewhere in memory it should not be?
+
+1. **A victim process** receives a known key straight into a `SecureBuffer`,
+   builds the object under test, uses it, runs the garbage collector, and destroys
+   it.
+2. **Its parent freezes it** after each of those steps and reads every readable
+   page. On Linux it uses `SIGSTOP`, `/proc/<pid>/mem` and `smaps`. On Windows it
+   suspends every thread and uses `VirtualQueryEx`, `ReadProcessMemory`, and
+   `QueryWorkingSetEx` to ask the kernel which pages are locked.
+3. **It counts matches outside locked memory**, for every form of the key it can
+   compute: the raw bytes, both byte orders, and the internal forms each algorithm
+   uses (RSA's FIPS-form key and Montgomery constants; Ed25519's expanded secret,
+   nonce digest and scalars; HMAC's padded keys and first digest states; ML-KEM's
+   secret polynomial, recovered message and hash state; AES round keys; Argon2's
+   first hash), and every output.
+
+**What must be true.** A *contained* entry point leaves nothing outside locked
+memory, at any step. One that is not contained *must* leave copies: if a new Go
+release removes them, the test fails and the documents have to be corrected. On a
+`runtimesecret` build those copies must be gone within 12 garbage collections.
+
+**How the scan is itself checked:**
+
+- Every scan must find a marker the victim keeps on the heap, so a scan that reads
+  nothing fails.
+- A copy made on the heap inside `Scrub` must be erased only on a `runtimesecret`
+  build, and one made outside must survive on both.
+- A copy loop interrupted by the scheduler must leave the key outside locked
+  memory, and must not when it runs inside `Scrub`. On Windows, where the
+  interruption cannot be blocked, the second must leave it too.
+- On Windows a `SecureBuffer` page must be reported as locked and a heap page not.
+- It was shown to fail with a seed copied to the heap, with one internal form of an
+  Ed25519 nonce copied, with ECDSA declared contained, with a scanner that skips
+  unlocked memory, and on Windows with a scan that reads nothing or calls every
+  page locked.
+
+**On Windows** all but three scenarios run with `GODEBUG=asyncpreemptoff=1`. A
+scheduler interruption there can save registers outside the window at any moment;
+it was seen in about one run in a hundred of the X25519 scenario. The setting
+makes the scan report on this module and not on the Go runtime. The three
+scenarios that exist to observe that interruption run without it.
+
+A scenario that depends on a fix in the core names the first core release that has
+it, and is skipped, with that reason, against an older one.
 
 ## Deliberately not proven — and why
 
-Honesty requires naming the properties that are asserted structurally or by a
-stand-in rather than measured directly.
+These properties follow from how the code is built, or are checked through a
+stand-in, and are not measured directly.
 
-- **A `SecureBuffer`'s own post-`Destroy` zero-readback does not exist, by
-  design.** `Destroy` wipes the region and then unmaps it, or on Linux and
-  Windows turns it into a no-access reservation (the destroy-time
-  quarantine), as one step, so there is no moment at which the freed region
-  is both zeroed and still readable — reading it afterward is a fault, not a
-  test. The deterministic
-  zeroization proof therefore lives on the `SecureArena` slot path
-  (`TestArena_ReleaseWipesSlot`), where a released slot is wiped and can be
-  legitimately re-acquired and read back, exercising the same production wipe
-  routine. This is a stand-in chosen because it is *possible*, not a gap.
 - **The wipe's cache-line flush is reported, not independently asserted.**
   Whether the zeros were flushed to DRAM versus left in cache
   (`Capabilities.FlushedWipe`) is not observable from Go. The flush is
@@ -247,13 +301,11 @@ stand-in rather than measured directly.
   wipe is proven to zero the band it reserves (above), and the preemption block
   is proven against the kernel's own record of the mask, and the vector-register
   clear is proven by planting a pattern and reading the registers back (above).
-  One residue source is documented rather than closed by `Scrub`: the
-  `ucontext` the kernel writes to the signal stack on a synchronous fault, a
-  constraint of the OS. (A GC stack-shrink during the window used to be listed
-  here too; the window now prevents it, see the table.) It is described in the
-  stack-residue section of [THREAT-MODEL.md](THREAT-MODEL.md). (The
-  general-purpose registers at `Scrub`'s return used to be listed here as
-  unverifiable; they are now cleared and proven, see the table.)
+  One residue source is documented rather than closed by `Scrub`: the `ucontext`
+  the kernel writes to the signal stack on a synchronous fault, a constraint of
+  the OS. It is described in the [stack-residue
+  section](THREAT-MODEL.md#stack-residue-what-scrub-reaches-and-what-it-does-not)
+  of the threat model.
 - **Constant-time comparison is structural, not timing-measured.**
   `ConstantTimeEqual` (buffer and `Secret`) delegates to
   `crypto/subtle.ConstantTimeCompare`; correctness of the boolean result is
@@ -275,11 +327,15 @@ stand-in rather than measured directly.
   cost of not reimplementing ECDSA/RSA, stated in the signer type docs, and
   it is why both signer types refuse by default on a build where those copies
   are never erased (`policy_test.go` proves the refusal, not the erasure).
+- **That a locked page stays off the disk in hibernation is not tested, because it
+  is not true.** See
+  [THREAT-MODEL.md](THREAT-MODEL.md#what-secmem-does-not-protect-against--on-any-platform).
+  That Linux refuses to hibernate while `memfd_secret` memory exists is the
+  kernel's documented behaviour and has not been tested here.
 - **secmem is not a FIPS 140-validated module.** The crypto known-answer tests
-  anchor to the published RFC vectors a validation would use
-  (RFC 8032/6979/7748/5869) and, for ML-KEM and ML-DSA, to byte-for-byte
-  agreement with the standard library's FIPS 203 and FIPS 204 implementations; the zeroization
-  discipline mirrors the FIPS "zeroization of CSPs" requirement. No CMVP
+  anchor to the published RFC vectors a validation would use (RFC
+  8032/6979/7748/5869) and, for ML-KEM and ML-DSA, to byte-for-byte agreement
+  with the standard library's FIPS 203 and FIPS 204 implementations. No CMVP
   validation has been performed and none is claimed.
 - **`memfd_secret`'s close-on-exec flag is asserted structurally, not
   observed.** The descriptor exists only between the `memfd_secret` call and
@@ -288,12 +344,11 @@ stand-in rather than measured directly.
   sets it with `fcntl` is likewise unexercised on the kernels the suite has
   run on. The flag is passed at creation in `mlock_linux.go`, and that is the
   extent of the evidence.
-- **That `HKDFInto`'s heap path runs Extract inside its scrub window is a
-  code property, not a measured one.** The v0.4.0 fix moved the `hkdf.New`
-  call under `secmem.ScrubErr`; the residue test measures the in-place path
-  (SHA-2, SHA-3) and finds no pseudorandom key, but the heap path for other
-  hashes is refused on a legacy build and not scanned, so its ordering is
-  reviewed, not tested.
+- **That `HKDFInto`'s heap path runs Extract inside its scrub window is a code
+  property, not a measured one.** The `hkdf.New` call is inside
+  `secmem.ScrubErr`. The residue test measures the in-place path (SHA-2, SHA-3)
+  and finds no pseudorandom key, but the heap path for other hashes is refused
+  on a legacy build and not scanned, so its ordering is reviewed, not tested.
 - **Argon2 is pinned to RFC 9106's §5 vectors and to `x/crypto`.** The RFC
   vectors set a secret key and associated data, which `Argon2Into` exposes
   (`golang.org/x/crypto/argon2` does not); the in-tree fork is additionally
@@ -302,17 +357,12 @@ stand-in rather than measured directly.
 
 ## Benchmarks: what they are for, and how to report them
 
-secmem's benchmarks are not a performance claim and are not a comparison
-against other libraries. They exist for one purpose: **to show that the
-hardened path is cheap enough that nobody is tempted to route around it.** A
-secure-memory API that is slow in the hot path gets bypassed "just for this
-one case", and the bypass is the vulnerability. So the number that matters is
-never the absolute ns/op — it is the *cost of the guarantee* relative to the
-unhardened thing a caller would otherwise write.
+The benchmarks measure what the protection costs next to the unprotected code a
+caller would otherwise write. They are not a comparison with other libraries.
 
 ### The cost model the benchmarks are shaped around
 
-Three regimes, and they differ by orders of magnitude:
+Four regimes, which differ by orders of magnitude:
 
 | Regime | Bound by | Benchmarks |
 |---|---|---|
@@ -328,81 +378,31 @@ operation; that is what `SecureArena` exists to amortize
 
 ### What the contention benchmarks found
 
-They exist because a premise had gone unmeasured for the life of the type.
-`slotMeta` carried 48 bytes per slot of cache-line padding "to avoid false
-sharing between concurrent slot operations", and a note about a future
-lock-free upgrade — while every arena benchmark was single-goroutine. Nothing
-had ever established that concurrent slot operations contend, or where.
+`BenchmarkArenaBorrowParallel` gives each goroutine its own slot, so the only
+thing the goroutines share is the arena's reader count. Measured on an Intel Core
+Ultra 7 265KF on Windows, `-count=10`, with clocks not pinned (so the ratios mean
+more than the nanoseconds):
 
-`BenchmarkArenaBorrowParallel` is the experiment that settles it: each goroutine
-holds its **own** slot for the whole run and only borrows it, so no two
-goroutines share a secret, a slot, or a free-list node. Perfect scaling is the
-null hypothesis, and any departure is attributable to the one thing that is
-shared.
+| Cores | 1 | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|
+| Borrow, ns | 11.6 | 42.6 | 43.6 | 50.3 | 47.8 |
 
-Measured on an Intel Core Ultra 7 265KF, Windows, `-count=10`, **clocks not
-pinned** (so treat the ratios as the finding and the absolute nanoseconds as
-indicative — see rule 3 below):
+The step at two cores is the cache line holding the reader count moving between
+cores. It then stays flat. For linear scaling use several arenas, which share no
+counter. `Acquire` and `Release` (399 ns at 16 cores) take a mutex, because they
+change the free list.
 
-- The borrow path does **not** scale. Per-operation cost rose roughly sixfold
-  from 1 to 16 cores, i.e. aggregate throughput *fell* as cores were added.
-- `BenchmarkArenaBorrowSerial` stayed flat across the same `-cpu` values,
-  confirming the cause is contention rather than core count or frequency.
-- `BenchmarkBufferRWLock_RLockUnlock_Parallel` reproduces the same curve on its
-  own and accounted for roughly **85%** of the contended borrow cost at 16
-  cores. The remainder is the arena's `alloc` mutex and the liveness check.
+With a mutex on every borrow, as the code first had it, the figure rose from
+29.7 ns on one core to 180.9 ns on sixteen. `buflock.go` explains the present
+design.
 
-Two conclusions worth keeping:
-
-1. The lock primitive dominated, and it was mutex-based **by design** — `sync.Cond`
-   is what makes every blocking state durably blocked under `testing/synctest`
-   (see `buflock.go`). The measurement did not overturn that trade; it showed
-   the trade was drawn in the wrong place. Blocking must go through `sync.Cond`
-   for synctest to observe it — but a fast path that *succeeds* never blocks,
-   so nothing requires the mutex on the success path. That distinction is what
-   the fix exploits.
-2. Cache-line padding on the slot metadata targeted nothing at all — every
-   *write* to `slots[…]` is serialized under `alloc`, so write-write ping-pong
-   cannot occur — and a lock-free redesign of that metadata alone would have
-   targeted the smaller ~15%.
-
-### What fixing it changed, measured
-
-Both hot-path mutexes are gone. `bufferRWLock`'s read side became one atomic
-`Add` in each direction, biased negative while a writer is active or waiting so
-a single `Add` both tests for writers and enrolls the reader; everything that
-blocks still blocks in `cond.Wait`, so the synctest tests pass unchanged
-and writer preference, `tryLock`'s refusal contract, and the drain-before-`munmap`
-guarantee are intact (`buflock.go` carries the full missed-wakeup argument, and
-`TestBufferRWLock_ExclusionStress` hammers it on real threads). The arena's
-liveness check stopped taking `alloc` by folding liveness into the generation's
-parity — even = free, odd = live — so one atomic load answers released,
-recycled, and live at once, with the ABA guard tightened rather than weakened.
-
-Same box, same method, before → after:
-
-- Uncontended borrow: 30.4 → 12.6 ns. Contended at 16 cores: 180.9 → 47.8 ns.
-- The **shape** is the real result: per-op cost used to grow monotonically with
-  cores (29.7 / 49.8 / 89.9 / 171.7 / 180.9 ns across 1/2/4/8/16); it now steps
-  once at 2 cores and holds flat (11.6 / 42.6 / 43.6 / 50.3 / 47.8 ns). The
-  step is the cache-line transfer on the shared reader count — the physics of
-  any centralized counter, roughly 4× the uncontended cost here — not lock
-  convoying, which is what the monotonic growth was.
-- The lock primitive alone: 22.5 → 11.8 ns uncontended; 152.9 → 31.4 ns
-  contended at 16.
-- Churn (`Acquire`+`Release`) moved 444 → 399 ns at 16 cores and remains
-  serialized on `alloc` **by design** — lifecycle mutates the free list. That is
-  the pattern "allocate once, borrow often" already steers away from.
-
-The guidance softens but stands: for true linear scaling, **shard**. Separate
-arenas share no counter and no metadata lines. What sharding buys now is escape
-from one bouncing cache line rather than from a serializing mutex.
+### Signer benchmarks
 
 `secmem-crypto`'s signer benchmarks are deliberately paired with a stdlib
 counterpart (`BenchmarkECDSASignerSignP256` next to
 `BenchmarkECDSAStdlibSignP256`, and the same for RSA) because the delta *is*
-the finding: it prices the per-signature re-parse that keeps the key off the
-heap between operations. Report the pair, never the hardened number alone.
+the finding: it is the cost of rebuilding the key for each signature. Report the
+pair, never the hardened number alone.
 
 ### Reporting rules
 
@@ -421,10 +421,5 @@ heap between operations. Report the pair, never the hardened number alone.
 
 ### Not yet collected
 
-**No arm64 benchmark numbers are recorded.** The arm64 hardware available for
-this work is a Jetson Orin Nano whose clocks must be pinned for any number to
-mean anything, and pinning them requires coordinating exclusive use of a box
-that is another project's measurement instrument. Correctness ran there and is
-recorded in [KERNELS.md](KERNELS.md); performance did not, and an unpinned
-figure is worse than no figure because it looks authoritative. This section is
-the placeholder, deliberately empty of numbers, until a pinned run happens.
+No arm64 benchmark numbers have been recorded: the arm64 hardware available has
+not been run with pinned clocks.

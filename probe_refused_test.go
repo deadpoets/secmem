@@ -6,10 +6,10 @@ import (
 	"testing"
 )
 
-// A refused probe allocation must read as a refusal. Before ProbeErr the
-// report was indistinguishable from an allocation with no protection, and
-// Warnings said secrets were on the Go heap and could reach swap, about a
-// process in which no secret could be placed anywhere.
+// A refused probe allocation must read as a refusal. Without ProbeErr the
+// report would be indistinguishable from an allocation with no protection, and
+// Warnings would say that secrets are on the Go heap and can reach swap, about
+// a process in which no secret can be placed anywhere.
 func TestProbe_RefusedAllocationIsReportedAsRefused(t *testing.T) {
 	t.Parallel()
 	refusal := errors.New("mlock: operation not permitted")

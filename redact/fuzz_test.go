@@ -9,10 +9,10 @@ import (
 	"github.com/deadpoets/secmem/redact"
 )
 
-// FuzzSanitize proves the sanitizer's invariants hold for arbitrary input:
-// it never panics, its output is idempotent (a second pass is a no-op), and
-// no C0/C1 control byte survives — the CWE-117 backstop that must hold even
-// when every content rule misses.
+// FuzzSanitize checks three invariants on arbitrary input: Sanitize does not
+// panic, its output is idempotent (a second pass is a no-op), and no control
+// character (C0, DEL or C1) and no invalid UTF-8 survives — the CWE-117 backstop
+// that must hold even when every content rule misses.
 func FuzzSanitize(f *testing.F) {
 	for _, seed := range []string{
 		"",
@@ -21,8 +21,8 @@ func FuzzSanitize(f *testing.F) {
 		"line1\r\nline2\x00\x07",
 		"ghp_" + strings.Repeat("a", 36),
 		strings.Repeat("A", 9000),
-		// Regression seed: hex run past maxLen, broken by a non-hex word char,
-		// so truncation creates the boundary that made rules non-idempotent.
+		// A hex run past maxLen, broken by a non-hex word char: truncation
+		// creates a word boundary the input did not have.
 		strings.Repeat("a", 6000) + "r" + strings.Repeat("a", 6000),
 		"\x1b[31mred\x1b[0m",
 		"\u009b31mred", // the one-character C1 form of the same escape

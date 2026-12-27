@@ -4,17 +4,18 @@
 // used, so whatever reads the memory of a dormant buffer without going through
 // its PROT_NONE mapping reads ciphertext: a RAMBleed side channel, a process
 // dump, a debugger. Then it takes a keyed tag over the bytes it leaves at
-// rest, and Unseal verifies that before anything reads them, so a bit that changed while the buffer was dormant — a Rowhammer
-// flip, a DRAM soft error, a stray write through a stale pointer that the
-// PROT_NONE page did not catch because it landed while the buffer was being
-// resealed — is refused with ErrIntegrity instead of being handed out as the
-// secret. A one-bit fault in a dormant signing key is not a nuisance: a
-// signature made under a key that differs from the real one in a known
-// position reveals that bit of the real key.
+// rest, and Unseal verifies that before anything reads them, so a bit that
+// changed after the tag was taken — a Rowhammer flip, a DRAM soft error, a
+// stray write that landed before the page became PROT_NONE — is refused with
+// ErrIntegrity instead of being handed out as the secret. (A stray write
+// before the tag is tagged as if it belonged there.) A one-bit fault in a
+// dormant signing key is not a nuisance: a signature made under a key that
+// differs from the real one in a known position can reveal that bit of the
+// real key.
 //
 // The tag is keyed, never a bare hash. An unkeyed digest of a password-sized
 // secret sitting on the Go heap would be an offline guess-confirmation
-// oracle; the key makes the tag worthless to anyone who reads it.
+// oracle; the keyed tag is none to a reader who does not have the prekey.
 //
 // # The prekey
 //
@@ -184,8 +185,8 @@ func (k *sealKeyring) initWith(alloc func(int) (secRegion, []byte, allocInfo, er
 	// pages are larger (64 KiB on some arm64 and ppc64 kernels); requiring
 	// the two to be equal made every Seal fail there. The bytes after the
 	// prekey stay zero and are never read. They carry no canary, so the
-	// janitor gets the empty layout: the region is read-only for its whole
-	// life, and a stray write to them faults.
+	// janitor gets the empty layout: once filled the region is read-only for
+	// the rest of its life, and a stray write to them faults.
 	if len(data) != sealPrekeyLen || len(region.inner) < sealPrekeyLen {
 		secureWipeSlice(region.inner)
 		_ = freeSecretMem(region)

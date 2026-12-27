@@ -1,13 +1,14 @@
 # secmem across runtime environments
 
 Whether secmem can protect a secret depends on three things about the
-environment it runs in: the process **privilege** (does it hold
-`CAP_IPC_LOCK`?), the **`RLIMIT_MEMLOCK`** budget, and the kernel's
-**`CONFIG_SECRETMEM`**. This document records how secmem behaves across those
-axes, and — per the honesty contract — marks what was measured on real hardware
-versus what is reasoned from it. It is a Linux document; the Windows
-equivalent of the memlock budget (the process working-set minimum) is
-covered in [WINDOWS.md](WINDOWS.md).
+environment it runs in: the process's **privilege** (does it hold
+`CAP_IPC_LOCK`, the capability to lock any amount of memory?), the
+**`RLIMIT_MEMLOCK`** budget (how much an ordinary process may lock), and whether
+the kernel offers **`memfd_secret`**, memory hidden from every other process.
+This document records how secmem behaves as those change, and marks what was
+measured and what is reasoned. It is a Linux document; the Windows equivalent of
+the memlock budget (the process working-set minimum) is covered in
+[WINDOWS.md](WINDOWS.md).
 
 The one invariant across every environment: **secmem never silently degrades.**
 If it cannot obtain locked, off-heap memory the constructor returns an error
@@ -31,7 +32,7 @@ for _, w := range caps.Warnings() {
 }
 ```
 
-Or from the test binary, with no code:
+(`ProbeErr` needs `v1.0.0-rc.3` or later.) Or from the test binary, with no code:
 
 ```sh
 go test -run TestReportEnvironment -v
@@ -45,9 +46,9 @@ distro images), running the identical binary in three privilege contexts:
 
 | Context | Outcome | Why |
 |---|---|---|
-| **root** (or any `CAP_IPC_LOCK` holder) | allocation **succeeds** | `CAP_IPC_LOCK` bypasses `RLIMIT_MEMLOCK` entirely, so `mlock` (and `memfd_secret`) always succeed. |
+| **root** (or any `CAP_IPC_LOCK` holder) | allocation **succeeds** | `CAP_IPC_LOCK` lifts `RLIMIT_MEMLOCK` for `mlock`, and for `memfd_secret` on kernels that charge it at `mmap` (the others are described below). |
 | **non-root**, allocation within `RLIMIT_MEMLOCK` | allocation **succeeds** | small secrets fit the default per-user memlock budget. |
-| **non-root**, allocation exceeds `RLIMIT_MEMLOCK` (e.g. `ulimit -l 0`) | **fails closed** (the wrapped `mlock` error: `ENOMEM` over a non-zero limit, `EPERM` at a zero one) | the pages cannot be locked, so secmem refuses rather than leave the secret swappable. |
+| **non-root**, allocation exceeds `RLIMIT_MEMLOCK` (e.g. `ulimit -l 0`) | **fails closed** (the wrapped `mlock` error: `ENOMEM` over a non-zero limit, `EPERM` at a zero one; after `v1.0.0-rc.5` the message gives the limit and names `EnsureMemlockLimit`) | the pages cannot be locked, so secmem refuses rather than leave the secret swappable. |
 
 **Kernels that charge `memfd_secret` per fault** ("mm/secretmem: properly
 account locked pages": mainline since September 2026, and backported to stable
@@ -62,27 +63,27 @@ root process with a low `RLIMIT_MEMLOCK` therefore still gets its buffer, on
 the mmap+mlock tier once the secretmem budget is spent: check
 `Capabilities().MemfdSecret` per buffer, and raise the limit
 (`EnsureMemlockLimit`) to keep large allocations on the stronger tier. Releases
-before this fix do not populate, and on such a kernel an over-budget allocation
-kills the process with `SIGBUS` at its first write.
+before v0.8.1 and v1.0.0-rc.2 do not do this, and on such a kernel an over-budget
+allocation kills the process with `SIGBUS` at its first write.
 
 The takeaway that matters for deployment: the fail-closed path is only reachable
-by a process **without `CAP_IPC_LOCK` and with a memlock budget smaller than
-the secret** — which includes root in a default container (below).
+by a process **without `CAP_IPC_LOCK` and with a memlock budget smaller than the
+secret** — which includes root in a default container (below).
 [ADOPTION.md](ADOPTION.md) has the formula for sizing that budget from the
-containers a service holds at peak. A
-process holding `CAP_IPC_LOCK` can always lock memory, so there the question is never "will it
-fail closed" but "are the *other* protections (kernel isolation, dump exclusion)
-in force" — which `Probe` answers.
+containers a service holds at peak. A process holding `CAP_IPC_LOCK` can always
+lock memory through `mlock`, so there the question is whether the other
+protections (kernel isolation, dump exclusion) are in force, which `Probe`
+answers. Physical memory is still finite.
 
 ## Containers
 
 - **Root containers** (the common default): the container "root" does **not**
-  hold `CAP_IPC_LOCK` by default — the default Docker and containerd
-  capability set omits it. Unless the container runs with
-  `--cap-add IPC_LOCK` (or privileged), locking is bounded by
-  `RLIMIT_MEMLOCK` exactly as for a non-root process, and the fail-closed path
-  is reachable. With the capability, `mlock` always works. Either way, check
-  `Probe` for `memfd_secret` and dump-exclusion status.
+  hold `CAP_IPC_LOCK` by default — the default Docker and containerd capability
+  set omits it. Unless the container runs with `--cap-add IPC_LOCK` (or
+  privileged), locking is bounded by `RLIMIT_MEMLOCK` exactly as for a non-root
+  process, and the fail-closed path is reachable. With the capability, `mlock`
+  is not limited. Either way, check `Probe` for `memfd_secret` and
+  dump-exclusion status.
 
 - **Rootless containers** (rootless podman/docker): the process is unprivileged,
   and `RLIMIT_MEMLOCK` is whatever the runtime sets. Allocations beyond that
@@ -96,10 +97,9 @@ in force" — which `Probe` answers.
 - **Seccomp**: `memfd_secret(2)` is an ordinary syscall. Podman's default
   profile permits it (measured, next section); Docker's default profile is
   expected to as well but has not been run here, and a hardened profile could
-  block it. If blocked, secmem falls through to the `mmap`+`mlock` L3 path and
-  reports `memfd_secret = false` — no crash, honest downgrade. That fall-through
-  under a blocking profile is reasoned, not measured. Confirm with `Probe` in
-  your actual container.
+  block it. If blocked, secmem falls through to the `mmap`+`mlock` tier and
+  reports `memfd_secret = false`. That fall-through under a blocking profile is
+  reasoned, not measured. Confirm with `Probe` in your actual container.
 
 ### Rootless podman — measured
 
@@ -134,27 +134,80 @@ What this does and does not show:
   per fault, where the guard pages are not charged and the counts in the second
   row will differ; rootless Docker; arm64.
 
-## Kernel configuration
+## Is memfd_secret live, and how to turn it on
 
-`memfd_secret`'s L4 path (kernel isolation from `/proc/<pid>/mem`, ptrace, and
-other readers) is attempted on linux/amd64 and linux/arm64 only. It requires
-`CONFIG_SECRETMEM=y`, present from Linux 5.14, and on arm64 a linear map the
-kernel can split at page granularity — `rodata=full` (or `DEBUG_PAGEALLOC`, or
-KFENCE); see [KERNELS.md](KERNELS.md). **Version alone is not sufficient** —
-measured across distros:
+`memfd_secret` is the tier that hides a buffer from `/proc/<pid>/mem`, `ptrace`
+reads and core dumps, even for root. secmem tries it on linux/amd64 and
+linux/arm64. The kernel needs all of these:
 
-| Distro image | Kernel | Arch | `memfd_secret` |
+1. **It was built with `CONFIG_SECRETMEM=y`.** The option exists from Linux 5.14.
+2. **It is switched on.** From Linux 6.5 it is on by default. **Before 6.5 it is
+   off by default**, and the kernel has to be booted with `secretmem.enable=y`.
+3. **On arm64, the kernel's own map of RAM can be split into single pages**:
+   `rodata=full`, `DEBUG_PAGEALLOC` or KFENCE. See
+   [KERNELS.md](KERNELS.md#arm64-config_secretmemy-is-not-enough--can_set_direct_map-gates-it).
+
+If one is missing, the system call returns `ENOSYS` whichever it is, so the error
+does not say what to change. Look instead:
+
+```sh
+grep CONFIG_SECRETMEM /boot/config-$(uname -r)     # built in?
+uname -r                                           # before 6.5 it needs the option
+cat /proc/cmdline                                  # secretmem.enable=y present?
+sudo cat /sys/module/secretmem/parameters/enable   # Y or N
+```
+
+To switch it on, on Debian 12 and its relatives:
+
+```sh
+# In /etc/default/grub, add secretmem.enable=y inside the quotes of
+# GRUB_CMDLINE_LINUX, then:
+sudo update-grub
+sudo reboot
+```
+
+On Rocky Linux 9 and other systems that use `grubby`:
+
+```sh
+sudo grubby --update-kernel=ALL --args="secretmem.enable=y"
+sudo reboot
+```
+
+Confirm it from your program: `secmem.Probe().MemfdSecret` is true. If it is
+false, `Probe().Warnings()` has a line that begins "no kernel isolation
+(memfd_secret)". After `v1.0.0-rc.5` it also names the boot option. It cannot
+tell whether that is the cause: the kernel gives the same answer when the feature
+is not compiled in.
+
+**A side effect:** the kernel refuses to hibernate while any process holds
+`memfd_secret` memory. On a laptop that uses hibernation, that is a change the
+user will notice. It is also what keeps the secret out of the hibernation image.
+
+What was found on each system:
+
+| System | Kernel | Arch | `memfd_secret` |
 |---|---|---|---|
 | Ubuntu 24.04 | 6.8 | amd64 | live |
 | Fedora 44 | 7.0.8 | amd64 | live |
 | Ubuntu 24.04 (Oracle Cloud) | 6.17 | arm64 | live |
 | Oracle Linux 9 (UEK) | 6.12 | arm64 | live |
 | Ubuntu 22.04 (Oracle Cloud) | 6.8 | arm64 | live |
-| Debian 12 | 6.1 | amd64 | **fallback** — no `CONFIG_SECRETMEM` |
-| Rocky 9 | 5.14 | amd64 | **fallback** — no `CONFIG_SECRETMEM` |
-| Oracle Linux 10 (UEK) | 6.12 | arm64 | **fallback** — no `CONFIG_SECRETMEM` (regressed from OL9's identical 6.12 UEK, which has it live) |
+| Debian 12 | 6.1 | amd64 | **off by default**; live with `secretmem.enable=y` |
+| Rocky Linux 9 | 5.14 | amd64 | **off by default**; live with `secretmem.enable=y` |
+| Oracle Linux 10 (UEK) | 6.12 | arm64 | **not live**; the cause was not established |
 
-Where the L4 path is unavailable, secmem uses `mmap`+`mlock` (still off-heap,
-still locked, still guarded) and says so through `Capabilities.MemfdSecret =
-false`. Do not assume the isolation guarantee from the kernel version; read
-`Probe` at startup and treat its report as authoritative for your build and host.
+> **Corrected 2026-12-27.** This table used to say that the Debian 12 and Rocky 9
+> kernels are built without `CONFIG_SECRETMEM`. Both have it, switched off. The
+> two "live with" results come from booting each distribution's own kernel
+> (6.1.0-50-amd64 and 5.14.0-741.38.1.el9_9.x86_64) in QEMU, with and without the
+> option. The only program in that virtual machine was a small one that made the
+> system call, called `Probe` and allocated a buffer. It was not a full
+> installation, the test suite was not run there, and the isolation was not
+> attacked. The earlier full runs of the suite on both systems, without the
+> option, still stand: they cover the `mmap` and `mlock` tier. The reason
+> recorded for Oracle Linux 10 was the same guess, and has been removed.
+
+Where `memfd_secret` is not live, secmem uses `mmap` and `mlock`: still off the
+heap, locked and guarded, but readable by root and by any process allowed to
+trace yours. Read `Probe` at startup rather than inferring this from a kernel
+version.

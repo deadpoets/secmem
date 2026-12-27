@@ -13,8 +13,8 @@ import (
 	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
 )
 
-// What the tests of the two kinds of key file built around a seed share:
-// ML-DSA's (RFC 9881) and ML-KEM's (RFC 9935).
+// What the tests of PKCS#8 key files share, mostly for the two built around a
+// seed: ML-DSA's (RFC 9881) and ML-KEM's (RFC 9935).
 
 // seedKeyFixture loads a file openssl wrote as PEM and as raw DER.
 func seedKeyFixture(t testing.TB, dir, name string) (pemBytes, raw []byte) {

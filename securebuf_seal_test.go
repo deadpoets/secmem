@@ -86,8 +86,10 @@ func TestUnseal_Idempotent(t *testing.T) {
 	}
 }
 
-// TestSeal_AccessMethodsReturnErrSealed verifies that all access methods return
-// ErrSealed after Seal() is called.
+// TestSeal_AccessMethodsReturnErrSealed verifies that the methods that read or
+// write the contents return ErrSealed after Seal(). ExposeString and Truncate
+// have their own tests (TestExposeString_BufferStateErrors,
+// TestTruncate_OnSealedBufferReturnsErrSealed).
 func TestSeal_AccessMethodsReturnErrSealed(t *testing.T) {
 	// Not parallel: subtests share one sealed buf with a deferred Destroy, so they
 	// must run serially before the parent returns (a parallel subtest would touch

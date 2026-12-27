@@ -6,7 +6,7 @@ package secmem
 import "unsafe"
 
 // cpuid executes the CPUID instruction and returns all four output registers.
-// Called once during init() for CPU feature detection.
+// Used during init() for CPU feature detection.
 //
 //go:noescape
 func cpuid(eax, ecx uint32) (a, b, c, d uint32)
@@ -17,9 +17,10 @@ func cpuid(eax, ecx uint32) (a, b, c, d uint32)
 //go:noescape
 func setCLFLUSHOPTFlag(v byte)
 
-// secureWipe zeroes length bytes at ptr, then evicts all cache lines.
+// secureWipe zeroes length bytes at ptr, then flushes the cache lines they
+// occupy, so the zeros reach DRAM.
 // The 5-step sequence: LFENCE → REP STOSB → SFENCE → CLFLUSH[OPT] loop → SFENCE+LFENCE.
-// NOSPLIT in the assembly prevents stack growth that could copy secret data.
+// NOSPLIT in the assembly: the wipe must not itself grow (and so copy) the stack.
 //
 //go:noescape
 func secureWipe(ptr unsafe.Pointer, length uintptr)

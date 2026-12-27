@@ -6,15 +6,9 @@ import (
 	"testing"
 )
 
-// TestReadOnly_MutatorsRefuseInsteadOfFaulting is the named regression for a
-// bug FuzzBufferLifecycle surfaced: before the fix, a mutating method called
-// after ReadOnly() wrote to the PROT_READ page and crashed the process with
-// SIGSEGV, instead of returning an error like every other misuse in the
-// library.
-//
-// The contract asserted here: after ReadOnly(), every mutating method —
-// CopyIn, SetByteAt, Truncate, and ReadFrom (the one the first fix missed) —
-// returns ErrReadOnly, with no fault and no silent write. ReadWrite() restores
+// TestReadOnly_MutatorsRefuseInsteadOfFaulting: a write to a PROT_READ page
+// crashes the process, so after ReadOnly() every mutating method — CopyIn,
+// SetByteAt, Truncate and ReadFrom — must return ErrReadOnly. ReadWrite() restores
 // mutability. Reads remain allowed throughout (PROT_READ permits them).
 func TestReadOnly_MutatorsRefuseInsteadOfFaulting(t *testing.T) {
 	t.Parallel()
@@ -74,10 +68,8 @@ func TestReadOnly_MutatorsRefuseInsteadOfFaulting(t *testing.T) {
 // is still read-only — both the flag and the physical page protection — so a
 // post-unseal mutator still refuses rather than faulting.
 //
-// This also pins the cross-platform contract: the seal cipher writes in place
-// (Windows CryptProtectMemory), so Seal must lift PROT_READ for the encrypt and
-// Unseal must restore it. Before that fix, ReadOnly→Seal returned an error on
-// Windows while succeeding on Linux.
+// Seal encrypts in place, so it has to lift PROT_READ for the write and Unseal
+// has to restore it.
 func TestReadOnly_SurvivesSealUnseal(t *testing.T) {
 	t.Parallel()
 

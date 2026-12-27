@@ -3,9 +3,9 @@
 //
 // # Why not sync.RWMutex?
 //
-// Go 1.26 synctest classifies sync.RWMutex.Lock as "not durably blocked" —
-// synctest.Wait() never returns while a goroutine is blocked on it. This is a
-// permanent design decision: mutexes can be unlocked from outside a bubble.
+// testing/synctest does not count a goroutine blocked on a mutex as durably
+// blocked, so synctest.Wait does not return while one is. That is by design:
+// a mutex can be unlocked from outside the bubble.
 //
 // sync.Cond.Wait IS durably blocked in synctest. Every path in this lock that
 // BLOCKS therefore blocks in cond.Wait — which is all synctest needs, because
@@ -14,20 +14,17 @@
 //
 // # Why there is a fast path
 //
-// The first version of this lock took its mutex on every rLock and rUnlock, to
-// move a reader count. Measured under contention (see TESTING.md, "What the
-// contention benchmarks found"), that made the lock ~85% of the cost of an
-// arena borrow at 16 cores — goroutines borrowing entirely disjoint secrets
-// serialized on the two mutex round trips per borrow, and aggregate throughput
-// FELL as cores were added. For a lock whose read side sits under every
-// SecureBuffer access and every ArenaSlot borrow, the read path is the hot
-// path, and a mutex on it is the wrong primitive.
+// The read side sits under every SecureBuffer access and every ArenaSlot
+// borrow. With a mutex on it, goroutines borrowing entirely disjoint slots of
+// an arena serialize on the reader count and throughput FALLS as cores are
+// added (measured: TESTING.md, "What the contention benchmarks found"). So the
+// read path is a single atomic Add in each direction and takes no mutex unless
+// a writer is involved.
 //
-// The read path is now a single atomic Add in each direction and takes no
-// mutex at all unless a writer is involved. Writers (Destroy, ReadOnly /
-// ReadWrite, Seal, the emergency wipe) stay on the mutex+cond slow path —
-// they are rare lifecycle events, and they are exactly the operations whose
-// blocking must be observable under synctest.
+// Writers (Destroy, ReadOnly / ReadWrite, Seal, the content mutators, the
+// emergency wipe) stay on the mutex+cond slow path: they are expected to be
+// far rarer than reads, and they are the operations whose blocking must be
+// observable under synctest.
 //
 // # Locking protocol
 //
@@ -57,9 +54,9 @@
 //     atomically excludes fast-path readers. A CAS beaten by a transient
 //     reader reports false, which is within tryLock's best-effort contract.
 //
-// Writer preference is unchanged from the original: the bias is installed the
-// moment the FIRST writer starts waiting and is not lifted until the LAST
-// writer finishes, so new readers cannot starve Destroy.
+// Writers are preferred: the bias is installed the moment the FIRST writer
+// starts waiting and is not lifted until the LAST writer finishes, so new
+// readers cannot starve Destroy.
 //
 // # Why the missed-wakeup argument holds
 //
@@ -79,7 +76,7 @@
 // writer's munmap/mprotect cannot race a borrow that was still reading. A
 // reader enters only after an Add(1) that observed the bias lifted, which
 // happens-after the writer's entire critical section. The mu acquire/release
-// pairs cover the slow-path flags as before.
+// pairs cover the slow-path flags.
 //
 // This type is internal to the secmem package — all methods are unexported.
 

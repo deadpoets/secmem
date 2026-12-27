@@ -103,9 +103,8 @@ type RSASigner struct {
 // derBuf — call [RSASigner.Destroy] to release it. On failure, ownership is
 // not transferred.
 //
-// Callers starting from PEM must decode the PEM block themselves and place
-// only the DER bytes in the SecureBuffer — and wipe the intermediate
-// decode, which lived on the plain heap.
+// From PEM, use [ParsePrivateKey] or [ParsePrivateKeyWithPassphrase], which
+// decode straight into a SecureBuffer; [encoding/pem] puts the DER on the heap.
 //
 // A modulus under 2048 bits is refused with an error wrapping
 // [ErrUnsupportedKey] and [ErrRetiredAlgorithm]; there is no way to opt in.

@@ -17,10 +17,10 @@ import (
 
 // TestInstallTerminationWipeNoExit_RearmsAfterCtrlBreak delivers two genuine
 // console events to a child in its own process group. Windows is where the
-// NoExit installer has an effect at all — the re-raise is impossible, so the
-// process survives its signal — and so where the handler used to be one-shot:
-// the second event landed on the default disposition and terminated the child
-// with STATUS_CONTROL_C_EXIT, the secret created after the first wipe intact.
+// NoExit installer matters most — the re-raise is impossible, so the process
+// survives its signal. A one-shot handler would leave the second event to the
+// default disposition, which terminates the child with STATUS_CONTROL_C_EXIT and
+// leaves the secret created after the first wipe intact.
 //
 // Ctrl-Break rather than Ctrl-C: CREATE_NEW_PROCESS_GROUP disables Ctrl-C for
 // the new group, and GenerateConsoleCtrlEvent cannot target a group with it
@@ -33,7 +33,7 @@ import (
 // event by injecting a thread, and the runtime parks a callback arriving on a
 // thread it did not create until package initialization has finished
 // (cgocallbackg1 waits on main_init_done). A child that never leaves init is
-// deaf to every console event — measured, not inferred.
+// deaf to every console event (measured).
 //
 // The child observes the handler's re-arm through the hook and prints a line
 // the parent waits for before sending the second event; without that the

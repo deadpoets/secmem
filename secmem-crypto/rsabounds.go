@@ -49,9 +49,9 @@ const (
 // ErrUnsupportedKey, and refused for good.
 var errWeakRSA = fmt.Errorf("%w: RSA modulus under %d bits (%w); generate a new key", ErrUnsupportedKey, rsaMinModulusBits, ErrRetiredAlgorithm)
 
-// checkRSAIntegers applies the caps, then the floor, to the integers of one key, each a
-// stripped big-endian magnitude. crt is whichever of dp, dq and qinv the
-// caller has; each is bounded like a prime.
+// checkRSAIntegers applies the caps, then the floor, to the integers of one
+// key, each a stripped big-endian magnitude. crt is whichever of dp, dq and
+// qinv the caller has; each is bounded like a prime.
 func checkRSAIntegers(n, e, d, p, q []byte, crt ...[]byte) error {
 	switch {
 	case bitLen(n) > rsaMaxModulusBits:
@@ -74,9 +74,8 @@ func checkRSAIntegers(n, e, d, p, q []byte, crt ...[]byte) error {
 	return nil
 }
 
-// errNotRSADER is checkRSAKeySize's answer for bytes that are neither
-// structure NewRSASigner accepts. It names both, as the constructor's error
-// for such input always has.
+// errNotRSADER is the answer for bytes that are neither structure
+// NewRSASigner accepts. It names both.
 var errNotRSADER = errors.New("DER is neither a PKCS#1 RSAPrivateKey nor a PKCS#8 PrivateKeyInfo")
 
 // locatePKCS1 finds the RSAPrivateKey (RFC 8017 A.1.2) in der, which is

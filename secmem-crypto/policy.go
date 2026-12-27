@@ -8,31 +8,33 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// ErrHeapTransients is returned, wrapped, when a constructor refuses to build
-// a key type whose every operation copies secret material through the Go
-// heap on a build where nothing erases those copies: [RSASigner] and
-// [ECDSASigner], which copy the private key.
+// ErrHeapTransients is returned, wrapped, when a call would copy secret
+// material through the Go heap on a build where nothing erases those copies.
+// It refuses the key types whose every signature copies the private key,
+// [RSASigner] and [ECDSASigner], and [HKDFInto] and [HMACInto] over a hash
+// that has no in-place implementation.
 //
 // That is every build except linux/amd64 and linux/arm64 compiled with
 // GOEXPERIMENT=runtimesecret: Windows, macOS, and Linux without the
-// experiment. There the standard library's per-operation copies of the
-// scalar or the key (listed in each type's doc and in the README under
-// "What each signer actually buys you") are reclaimed by the collector but
-// never zeroed, so a heap dump of a process that signs or agrees keys
-// contains the key whether or not the durable copy lives in a SecureBuffer.
+// experiment. There the standard library's per-operation copies of the scalar
+// or the key (listed in each type's doc and in the README under "What each
+// signer actually buys you") are reclaimed by the collector but never zeroed,
+// so a heap dump of a process that signs can contain the key whether or not
+// the durable copy lives in a SecureBuffer.
 //
 // Returned by [NewRSASigner], [GenerateRSASigner], [NewECDSASigner],
 // [GenerateECDSASigner], by [ParsePrivateKey] and
 // [ParsePrivateKeyWithPassphrase] for an RSA or EC key file, and by
 // [HKDFInto] and [HMACInto] given a hash other than SHA-2 or SHA-3, which
-// have no in-place implementation. The refusal
-// happens before the key is handed to the standard library, so a refused
-// call makes none of the heap copies it exists to prevent. A caller who
-// accepts that residual passes [AllowHeapTransients]; a caller who does not
-// should build with the experiment or keep the key in an HSM or KMS.
-// Ed25519 and X25519 keys, which this module operates on in place, and
-// [MLKEM768Key], [MLKEM1024Key], [Encapsulate768] and [Encapsulate1024], which
-// leave nothing behind, are never refused.
+// have no in-place implementation. The refusal happens before the key is
+// handed to the standard library, so a refused call makes none of the heap
+// copies it exists to prevent. A caller who accepts that residual passes
+// [AllowHeapTransients]; a caller who does not should build with the
+// experiment or keep the key in an HSM or KMS. Ed25519, X25519, ML-KEM and
+// ML-DSA keys, which this module operates on in locked memory and on a stack
+// it wipes, are never refused for this. Nor are [Encapsulate768] and
+// [Encapsulate1024], which wipe the one heap slice the standard library
+// makes.
 var ErrHeapTransients = errors.New("secmemcrypto: operation would leave key material on the unprotected heap on this build")
 
 // ErrFIPSMode is returned, wrapped, when Go's FIPS 140-3 mode is on
@@ -137,12 +139,11 @@ func BufferOptions(opts ...secmem.Option) Option {
 // Pass it when the durable key in locked memory is what you want and the
 // transients are an accepted residual: a process that loads a key and uses
 // it rarely spends most of its life with the key only in the buffer. Do not
-// pass it to make an error go away on a service that signs or agrees keys
+// pass it to make an error go away on a service that signs
 // continuously — that process has an unwiped copy of the key on the heap at
 // almost every moment, and the buffer does not change that. It has no
 // effect on a GOEXPERIMENT=runtimesecret build, where nothing is refused, nor
-// on Ed25519, X25519, [MLKEM768Key], [MLKEM1024Key], [Encapsulate768] or
-// [Encapsulate1024], which never make the copies.
+// on Ed25519, X25519, ML-KEM or ML-DSA, which never make the copies.
 func AllowHeapTransients() Option {
 	return func(o *options) { o.allowHeapTransients = true }
 }

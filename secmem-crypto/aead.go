@@ -13,17 +13,19 @@ import (
 )
 
 // OpenInto authenticates and decrypts ciphertext with aead, writing the
-// plaintext DIRECTLY into out. The common `aead.Open(nil, ...)` idiom
-// returns plaintext on the heap first and only then copies it into
-// protected memory, leaving a plaintext copy the garbage collector zeroes
-// whenever it feels like it; OpenInto closes that window by decrypting in
-// place inside the locked buffer.
+// plaintext DIRECTLY into out. The common `aead.Open(nil, ...)` idiom returns
+// plaintext on the heap first and only then copies it into protected memory,
+// leaving a plaintext copy that the garbage collector reclaims at some later
+// point and does not zero; OpenInto avoids it by decrypting in place inside
+// the locked buffer.
 //
-// out must be sized to exactly the plaintext length —
-// len(ciphertext) - aead.Overhead(). A different size is an error, never a
-// silent heap allocation: an undersized buffer would otherwise force the
-// AEAD to allocate the plaintext on the heap (the very thing this avoids),
-// and an oversized one would leave stale bytes past the plaintext.
+// out must be sized to exactly the plaintext length — len(ciphertext) -
+// aead.Overhead(). A different size is an error, never a silent heap
+// allocation: an undersized buffer would otherwise force the AEAD to allocate
+// the plaintext on the heap (the very thing this avoids), and an oversized
+// one would leave stale bytes past the plaintext. For an empty plaintext that
+// means a buffer cut to nothing with [secmem.SecureBuffer.Truncate]: the core
+// does not allocate an empty one.
 //
 // On any decryption failure OpenInto zeroes the output buffer before
 // returning: the stdlib GCM and x/crypto ChaCha20Poly1305 AEADs already
@@ -37,9 +39,11 @@ import (
 // an AEAD that allocated its output instead of appending into dst —
 // OpenInto wipes that stray heap copy, zeroes out, and returns an error
 // naming the AEAD, rather than reporting success for plaintext that never
-// entered protected memory. The decryption runs inside [secmem.ScrubErr]
-// so block-cipher residue on the stack/registers is erased on
-// GOEXPERIMENT=runtimesecret builds.
+// entered protected memory. The decryption runs inside [secmem.ScrubErr],
+// which wipes what the cipher leaves on the stack and in registers.
+//
+// OpenInto does nothing about the AEAD's own key, which stays wherever the
+// caller's cipher.AEAD keeps it; see [WithAESGCM].
 //
 // out is borrowed for the call; if you nest the call inside another
 // buffer's borrow — inside [WithAESGCM], or with the ciphertext or

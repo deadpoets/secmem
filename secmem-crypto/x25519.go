@@ -94,8 +94,8 @@ func GenerateX25519Key(opts ...Option) (*X25519Key, error) {
 // so an unclamped scalar is accepted and behaves identically to its clamped
 // form for PublicKey/SharedSecret.
 //
-// The constructor allocates nothing, but the key keeps opts' [BufferOptions]
-// for the buffers its methods return.
+// The constructor allocates no SecureBuffer, but the key keeps opts'
+// [BufferOptions] for the buffers its methods return.
 func NewX25519Key(scalarBuf *secmem.SecureBuffer, opts ...Option) (*X25519Key, error) {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: new x25519 key"); err != nil {
@@ -207,9 +207,12 @@ func (k *X25519Key) WithScalar(fn func(scalar []byte) error) error {
 }
 
 // ConstantTimeEqual reports, in constant time, whether k and other hold the same
-// scalar. If either key cannot be read it returns false and an error: one
-// wrapping [secmem.ErrDestroyed] for a nil or destroyed key, or
-// [secmem.ErrSealed] for a sealed one. Check the error first; without it, two
+// scalar bytes. Two scalars that differ only in the bits X25519 clamps away make
+// the same public key but compare unequal.
+//
+// If either key cannot be read it returns false and an error: one wrapping
+// [secmem.ErrDestroyed] for a nil or destroyed key, or [secmem.ErrSealed] for
+// a sealed one. Check the error first; without it, two
 // copies of one key would look like different keys whenever one is sealed.
 func (k *X25519Key) ConstantTimeEqual(other *X25519Key) (bool, error) {
 	if k == nil || other == nil || k.scalarBuf == nil || other.scalarBuf == nil {

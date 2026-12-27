@@ -42,14 +42,14 @@
 // where it can be returned, after which the allocation falls through to L3
 // like any other L4 refusal.
 //
-// L4 used to reserve an anonymous range and mmap the file MAP_FIXED over its
-// middle. That is not atomic on failure: when the MAP_FIXED mmap fails (for
-// example EAGAIN once the memlock budget is spent), the kernel has already
-// removed the middle, so the reservation has a hole another thread can map
-// into. The error path then unmapped the whole reservation, destroying that
-// thread's mapping — in practice the Go runtime's heap metadata, which
-// crashed the GC. With a single mapping there is no hole at any instant and
-// every error path unmaps only memory this call created.
+// Why not MAP_FIXED over the middle of an anonymous reservation: that is not
+// atomic on failure. When the mmap fails (for example EAGAIN once the memlock
+// budget is spent), the kernel can already have removed the middle, leaving a
+// hole another thread can map into, and an error path that then unmaps the
+// whole reservation destroys that thread's mapping — in practice the Go
+// runtime's heap metadata, which crashed the GC. With a single mapping there is
+// no hole at any instant and every error path unmaps only memory this call
+// created.
 //
 // Destroy unmaps the OUTER range in one munmap call. Unmapping only the
 // middle would leak the guards; unmapping guards separately would risk
@@ -123,9 +123,8 @@ func allocSecretMem(size int) (region secRegion, data []byte, info allocInfo, er
 	// inherently true, whether or not the kernel also marks the VMA VM_LOCKED
 	// (see the file header). noFork is whatever MADV_DONTFORK actually
 	// achieved on the memfd mapping, reported and never assumed: the mapping
-	// is MAP_SHARED, so
-	// without it a forked child does not merely inherit a copy-on-write
-	// snapshot, it shares the live secret pages.
+	// is MAP_SHARED, so without it a forked child does not merely inherit a
+	// copy-on-write snapshot, it shares the live secret pages.
 	if r, noFork, e := allocMemfdSecret(pageSize, rounded, total); e == nil {
 		return r, r.inner[:size:size], allocInfo{
 			offHeap:     true,
@@ -190,10 +189,9 @@ func allocMapAnonGuarded(pageSize, rounded, total int) (secRegion, allocInfo, er
 }
 
 // allocMemfdSecret attempts the L4 path: one memfd_secret mapping covering the
-// secret and both guards, with the guards left PROT_NONE. Returns an error
-// (ENOSYS, EPERM, lockdown, disabled) if unavailable; the caller falls
-// through to L3. noFork reports whether MADV_DONTFORK took effect on the
-// mapping.
+// secret and both guards, with the guards left PROT_NONE. Returns an error if
+// the tier is unavailable or over budget; the caller falls through to L3.
+// noFork reports whether MADV_DONTFORK took effect on the mapping.
 func allocMemfdSecret(pageSize, rounded, total int) (region secRegion, noFork bool, err error) {
 	// This tier is attempted on amd64 and arm64 only. That is a scope
 	// decision, not a syscall-number hazard: 447 is memfd_secret on 386 and
@@ -206,25 +204,21 @@ func allocMemfdSecret(pageSize, rounded, total int) (region secRegion, noFork bo
 		return secRegion{}, false, errors.New("memfd_secret: offered on amd64 and arm64 only")
 	}
 	// Close-on-exec, asked for at creation. Without it the descriptor stays
-	// inheritable for the whole window below — ftruncate and the mmap — and
-	// a fork+exec from any other
-	// goroutine during it hands the child a live descriptor to the secret
-	// pages. secretmem is readable through that fd, so the strongest tier
-	// would be the one that leaks across exec.
+	// inheritable for the whole window below — ftruncate and the mmap — and a
+	// fork+exec from any other goroutine during it hands the child a live
+	// descriptor. The child can map it and read the secret pages, so the
+	// strongest tier would be the one that leaks across exec.
 	//
 	// The bit is O_CLOEXEC, not FD_CLOEXEC. memfd_secret(2)'s man page names
 	// FD_CLOEXEC, but the kernel tests `flags & O_CLOEXEC` and returns EINVAL
 	// for anything outside SECRETMEM_FLAGS_MASK|O_CLOEXEC. Passing FD_CLOEXEC
 	// (bit 0) would therefore not merely fail to set close-on-exec — it would
 	// fail the syscall outright and silently drop every allocation to the
-	// weaker L3 path, which is worse than the leak being fixed.
+	// weaker L3 path.
 	//
-	// That distinction is kernel-version sensitive and this file cannot be
-	// executed from the maintainer's platform, so EINVAL is not trusted to
-	// mean "flag unsupported" and nothing else: it retries bare and sets
-	// close-on-exec with fcntl instead. Slightly larger window than the
-	// atomic form, still far smaller than none, and a tier downgrade is
-	// impossible either way.
+	// Should a kernel ever refuse the flag itself with EINVAL, the call is
+	// retried bare and close-on-exec set with fcntl, which leaves a small
+	// window but does not give up the tier.
 	fd, _, errno := unix.Syscall(sysMemfdSecret, uintptr(unix.O_CLOEXEC), 0, 0)
 	if errno == unix.EINVAL {
 		fd, _, errno = unix.Syscall(sysMemfdSecret, 0, 0, 0)
@@ -236,7 +230,7 @@ func allocMemfdSecret(pageSize, rounded, total int) (region secRegion, noFork bo
 		}
 	}
 	if errno != 0 {
-		return secRegion{}, false, errno // ENOSYS = kernel too old / not built; EPERM = lockdown
+		return secRegion{}, false, errno // ENOSYS = kernel too old, not built, or disabled; EPERM = a seccomp filter
 	}
 	intFD := int(fd)
 
@@ -379,11 +373,11 @@ func freeSecretMem(region secRegion) error {
 // MADV_DONTNEED_LOCKED (Linux 5.18+), which discards without the pages being
 // unlocked first, and is equally valid on a VMA that is not locked. Unlocking
 // first is not an alternative: munlock cannot clear VM_LOCKED on a secretmem
-// VMA (mlock_fixup skips it), and on the
-// anon tier it would leave the frames swappable for the instant before the
-// advice — harmless after a wipe, not on the release-unwiped path. On a kernel
-// older than 5.18 the advice is unknown, the call fails with EINVAL and the
-// frames are simply released by the munmap that follows.
+// VMA (mlock_fixup skips it), and on the anon tier it would leave the frames
+// swappable for the instant before the advice — harmless after a wipe, not on
+// the release-unwiped path. On a kernel older than 5.18 the advice is unknown,
+// the call fails with EINVAL and the frames are simply released by the munmap
+// that follows.
 //
 // What the advice buys differs per tier, and wipeAndFree's comments rely on
 // exactly this:

@@ -61,10 +61,10 @@ func requireContents(t *testing.T, buf *SecureBuffer, want string) {
 }
 
 // TestReadFrom_SourceErrors is the difference between a source that ended and
-// one that failed. ReadFrom used io.ReadFull, which has one value for "ended
-// early", io.ErrUnexpectedEOF, and it took that value for a clean end even when
-// the source itself returned it: a secret cut short by a dropped connection
-// was stored and reported as a success.
+// one that failed. io.ReadFull cannot tell them apart: it reports "ended early"
+// as io.ErrUnexpectedEOF, which is also what a source cut off by a dropped
+// connection returns. Built on it, ReadFrom would store a shortened secret and
+// report success.
 func TestReadFrom_SourceErrors(t *testing.T) {
 	wrappedEOF := fmt.Errorf("source: %w", io.EOF)
 	for _, tc := range []struct {

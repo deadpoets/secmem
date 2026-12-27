@@ -284,9 +284,9 @@ const ksmMergeAnyChildEnv = "SECMEM_KSM_MERGE_ANY_CHILD"
 // that, confirms with a plain anonymous control mapping that the kernel now
 // records "mg", and then requires the secret area to lack it.
 //
-// Runs in a child because the prctl is process-wide. It needs
-// CAP_SYS_RESOURCE, so on an unprivileged runner the child skips with EPERM
-// and the root lane in CI is where the proof runs.
+// Runs in a child because the prctl is process-wide. On kernels where the
+// prctl needs CAP_SYS_RESOURCE an unprivileged child skips with EPERM, and the
+// root lane in CI is where the proof runs.
 func TestMadvise_UnmergeableInForce(t *testing.T) {
 	if os.Getenv(ksmMergeAnyChildEnv) == "1" {
 		ksmMergeAnyChild(t)

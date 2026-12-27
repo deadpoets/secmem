@@ -34,7 +34,7 @@ type Ed25519Signer struct {
 // to release it, not seedBuf.Destroy directly. On failure, ownership is not
 // transferred; the caller is still responsible for seedBuf.
 //
-// The constructor allocates nothing, but the signer keeps opts'
+// The constructor allocates no SecureBuffer, but the signer keeps opts'
 // [BufferOptions] for the buffers its Marshal methods allocate.
 func NewEd25519Signer(seedBuf *secmem.SecureBuffer, opts ...Option) (*Ed25519Signer, error) {
 	return newEd25519Signer(seedBuf, resolveOptions(opts))
@@ -160,7 +160,7 @@ func (s *Ed25519Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts)
 }
 
 // SignMessage implements [crypto.MessageSigner]. For pure Ed25519 the
-// message-signing and Ed25519Signer contracts coincide (the "digest" IS the
+// message-signing and crypto.Signer contracts coincide (the "digest" IS the
 // message), so this delegates to [Ed25519Signer.Sign] unchanged; stdlib callers
 // (crypto/x509, crypto/tls) interface-upgrade to MessageSigner when
 // available and get identical signatures either way.

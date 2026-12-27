@@ -7,8 +7,8 @@
 // stack arrays inside the caller's Scrub window, with every array wiped
 // before return. It is slow by big-integer standards (one conditional
 // subtraction per bit of x) and that is fine: it runs once per parsed key,
-// and a 2048-bit d against a 1024-bit p-1 is about forty thousand limb
-// operations.
+// and a 2048-bit d against a 1024-bit p-1 is about a hundred thousand
+// limb operations.
 
 package secmemcrypto
 

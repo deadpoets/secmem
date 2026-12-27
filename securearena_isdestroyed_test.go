@@ -4,10 +4,9 @@ import "testing"
 
 // TestArena_IsDestroyedWaitsForTheWipe pins what IsDestroyed answers while
 // Destroy is still waiting on a borrow. Destroy raises its fail-fast flag
-// before it takes the lock, so that new borrows stop queueing; IsDestroyed
-// used to return that flag, and so said "destroyed" while a callback was still
-// reading plaintext from a slab that had not been wiped. SecureBuffer's
-// IsDestroyed never did.
+// before it takes the lock, so that new borrows stop queueing. IsDestroyed must
+// not answer from that flag, or it would say "destroyed" while a callback is
+// still reading plaintext from a slab that has not been wiped.
 func TestArena_IsDestroyedWaitsForTheWipe(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

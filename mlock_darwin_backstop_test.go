@@ -74,10 +74,9 @@ func pageIsZero(b []byte) bool {
 // makes the allocation-time advice worth anything: freeSecretMem must let
 // munmap do the unwiring. With the advice in force and the mapping still
 // wired, the kernel zeroes the frames as it deletes the entry, so the witness
-// reads zeros where the pattern was written. Against the previous
-// freeSecretMem (munlock, then munmap) the witness keeps the pattern: the
-// munlock clears the advice without zeroing — the companion test below runs
-// that exact sequence.
+// reads zeros where the pattern was written. If freeSecretMem called munlock
+// before munmap the witness would keep the pattern: the munlock clears the
+// advice without zeroing — the companion test below runs that sequence.
 //
 // Only the first page is required: kernels up to xnu-11215 (macOS 15) reset
 // the flag inside vm_fault_unwire's per-page loop and zero one page per map
@@ -126,10 +125,9 @@ func TestDarwin_FreeSecretMem_ZeroesWiredFrames(t *testing.T) {
 
 // TestDarwin_MunlockClearsZeroWiredAdvice pins the kernel contract behind
 // that ordering: an explicit munlock consumes the advice without zeroing
-// (vm_map_unwire_nested clears the flag before unwiring), so munlock-then-
-// munmap — the teardown freeSecretMem used to run — leaves every frame
-// intact. If this ever fails the kernel changed, not freeSecretMem: the
-// comments in mlock_darwin.go are then due for a revisit.
+// (vm_map_unwire_nested clears the flag before unwiring), so munlock then
+// munmap leaves every frame intact. If this ever fails the kernel changed, not
+// freeSecretMem: the comments in mlock_darwin.go are then due for a revisit.
 func TestDarwin_MunlockClearsZeroWiredAdvice(t *testing.T) {
 	const pages = 2
 	pageSize := unix.Getpagesize()

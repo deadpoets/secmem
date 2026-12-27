@@ -1,8 +1,8 @@
 //go:build !race && !asan
 
 // Allocation counts are only meaningful without the race detector's
-// instrumentation, so this gate is excluded under -race. The non-race CI job
-// (test-386-linux) executes it.
+// instrumentation, so this gate is excluded under -race. The CI jobs without
+// it, test-noescape and test-386-linux, execute it.
 
 package secmemcrypto
 

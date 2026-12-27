@@ -554,7 +554,7 @@ func TestEd25519Signer_ZeroValue_NeverPanics(t *testing.T) {
 
 // TestEd25519Signer_ConcurrentSign exercises the production access pattern:
 // crypto/tls drives crypto.Signer from concurrent handshake goroutines.
-// Run under -race (the suite always is, per the Makefile/CI).
+// It means most under -race, which CI's test jobs and `make test` use.
 func TestEd25519Signer_ConcurrentSign(t *testing.T) {
 	t.Parallel()
 	signer, err := GenerateEd25519Signer()

@@ -8,10 +8,10 @@ import (
 )
 
 // exposeMethods names, per package, the methods that hand the caller a Go
-// string copy of the secret. They are E4 sinks on the call itself rather than
-// on a tainted argument: the copy is made inside the library, out of reach of
-// the escape scan, and is exactly the immutable heap string E1 reports for
-// string(b) inside a closure.
+// string copy of the secret. They are E4 sinks (the codes are README.md's) on
+// the call itself rather than on a tainted argument: the copy is made inside
+// the library, out of reach of the escape scan, and is exactly the immutable
+// heap string E1 reports for string(b) inside a closure.
 var exposeMethods = map[string]map[string]bool{ //nolint:gochecknoglobals // immutable lookup table.
 	secmemPkg: {"ExposeString": true},
 }

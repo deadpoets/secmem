@@ -14,7 +14,7 @@ import (
 
 // TestECDSASigner_SealedBuffer verifies every ECDSASigner borrow path
 // surfaces a clean errors.Is(ErrSealed) while the backing buffer is sealed,
-// and recovers after Unseal — the block-1 sealed-regression standard.
+// and recovers after Unseal.
 func TestECDSASigner_SealedBuffer(t *testing.T) {
 	t.Parallel()
 	buf := scalarBufFromHex(t, elliptic.P256(),

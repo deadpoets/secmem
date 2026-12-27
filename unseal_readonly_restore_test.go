@@ -10,11 +10,11 @@ import (
 // on a buffer that was read-only when it was sealed: the page has been made
 // writable and the contents decrypted, and re-applying PROT_READ then fails.
 //
-// Unseal returned with the sealed flag still set and called that failing
-// closed, but nothing was closed: the region was left read-write plaintext,
-// and a Seal in response returned nil from its already-sealed early return
-// without protecting anything. The flag has to be true of the memory, so the
-// failure path seals again before it returns.
+// Returning at that point with the sealed flag set would not be failing closed:
+// the region would be read-write plaintext, and a Seal in response would return
+// nil from its already-sealed early return without protecting anything. The flag
+// has to be true of the memory, so the failure path seals again before it
+// returns.
 func TestUnseal_FailedReadOnlyRestoreStaysSealed(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

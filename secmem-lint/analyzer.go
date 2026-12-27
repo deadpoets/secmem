@@ -120,8 +120,8 @@ func (c *checker) checkBorrow(acc accessor, status accessorStatus) {
 // report emits a finding with the shared secmem-lint prefix, unless the line is
 // suppressed or the identical finding was already emitted. The same closure
 // body can be reached from several call sites (a named function or a closure
-// variable passed to WithBytes twice), and one finding per line is the
-// contract.
+// variable passed to WithBytes twice); a finding with the same position and
+// message is reported once.
 func (c *checker) report(pos token.Pos, msg string) {
 	if c.sup.suppressed(c.pass, pos) {
 		return
@@ -178,7 +178,7 @@ type methodCall struct {
 	shift    int // 1 for a method expression, whose first argument is the receiver
 }
 
-// receiverKey builds the identity chain of a resolved method call's receiver:
+// receiverKeyOf builds the identity chain of a resolved method call's receiver:
 // the chain of the receiver expression (see checker.receiverKey) extended by
 // the embedded fields the method was promoted through.
 func (c *checker) receiverKeyOf(mc methodCall) ([]types.Object, bool) {

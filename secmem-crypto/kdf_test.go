@@ -42,10 +42,9 @@ func deriveHKDF(t *testing.T, secret, salt, info []byte, size int) []byte {
 	return readBuf(t, out)
 }
 
-// RFC 5869 Appendix A test vectors (SHA-256) — verified against the
-// published RFC text. TC1 and TC2 exercise the salted extract step and
-// info binding the previous salt-less API could not express; TC3 covers
-// the zero-salt/zero-info degenerate corner.
+// RFC 5869 Appendix A test vectors (SHA-256) — verified against the published
+// RFC text. TC1 and TC2 exercise the salted extract step and info binding;
+// TC3 covers the zero-salt/zero-info degenerate corner.
 
 func TestHKDFSHA256Into_RFC5869TestCase1(t *testing.T) {
 	t.Parallel()
@@ -121,7 +120,7 @@ func TestHKDFInto_HashAgility(t *testing.T) {
 
 	// Cross-check the SHA-512 path against a direct x/crypto/hkdf read —
 	// there is no official RFC 5869 SHA-512 vector, so the property check
-	// is against the engine this wrapper builds on.
+	// is against an independent implementation.
 	want := make([]byte, 32)
 	if _, err := io.ReadFull(hkdf.New(sha512.New, secret, salt, info), want); err != nil {
 		skipIfLockRefused(t, err)
@@ -331,7 +330,7 @@ func TestArgon2IDKeyInto_ZeroCostParams_ErrorNotPanic(t *testing.T) {
 	if err := Argon2IDKeyInto([]byte("p"), []byte("s"), 1, 64, 0, out); err == nil {
 		t.Error("expected error for threads=0, got nil")
 	}
-	// memory=0 is raised to the algorithm minimum by x/crypto itself — it
+	// memory=0 is raised to the algorithm minimum, as x/crypto does — it
 	// must derive successfully, not error or panic.
 	if err := Argon2IDKeyInto([]byte("p"), []byte("s"), 1, 0, 1, out); err != nil {
 		skipIfLockRefused(t, err)

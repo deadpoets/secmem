@@ -1,4 +1,4 @@
-// security/wipe_arm64.s — ARM64 assembly for hardened cryptographic memory wipe.
+// wipe_arm64.s — ARM64 assembly for the memory wipe.
 //
 // ARM Architecture Reference Manual (ARMv8-A) references:
 //   DMB ISHST  — Data Memory Barrier, Inner Shareable, Stores only
@@ -29,14 +29,14 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // func secureWipe(ptr unsafe.Pointer, length uintptr)
 //
-// Hardened, architecturally-complete wipe of the memory region at ptr for
-// length bytes. The 5-step sequence:
+// Wipes length bytes at ptr and pushes the zeros out to memory. The 5-step
+// sequence:
 //
-//   Step 1 — DMB ISHST:  Serialize stores — prevent write reordering before zeroing.
+//   Step 1 — DMB ISHST:  Order earlier stores before the zeroing.
 //   Step 2 — zero loop:  MOVD ZR (8-byte) chunks + byte tail — zero the region.
-//   Step 3 — DMB ISH:    Serialize stores before cache eviction.
-//   Step 4 — DC CIVAC:   Evict every 64-byte cache line (L1/L2/L3) holding data.
-//   Step 5 — DSB ISH + ISB SY: Completion barriers after eviction.
+//   Step 3 — DMB ISH:    Order the zeroing before the flush.
+//   Step 4 — DC CIVAC:   Write back and evict every 64-byte line of the region.
+//   Step 5 — DSB ISH + ISB SY: Wait for the flushes to complete.
 //
 // Register allocation:
 //   R0 = ptr (original base address — preserved through flush phase)
@@ -45,7 +45,7 @@
 //   R3 = remaining byte count (zero phase)
 //   R4 = alignment scratch (flush phase)
 //
-// NOSPLIT: no stack frame — prevents any secret data from being copied to the stack.
+// NOSPLIT, no stack frame: the wipe cannot itself grow (and so copy) the stack.
 // ─────────────────────────────────────────────────────────────────────────────
 TEXT ·secureWipe(SB), NOSPLIT, $0-16
 	MOVD	ptr+0(FP), R0		// R0 = base address
@@ -54,7 +54,7 @@ TEXT ·secureWipe(SB), NOSPLIT, $0-16
 	CBZ	R1, done
 
 	// ── Step 1: DMB ISHST ──────────────────────────────────────────────────
-	// Ensure all prior stores are visible before we begin zeroing.
+	// Order all prior stores before the zeroing.
 	WORD	$0xD5033ABF		// DMB ISHST
 
 	// ── Step 2: Zero the region ────────────────────────────────────────────
@@ -103,8 +103,7 @@ flush_loop:
 
 	// ── Step 5: DSB ISH + ISB SY ──────────────────────────────────────────
 	// DSB ISH: wait for all cache operations to complete (Inner Shareable).
-	// ISB SY:  flush the instruction pipeline — ensures subsequent reads see
-	//          the evicted (zero) values rather than stale prefetched data.
+	// ISB SY:  resynchronize the pipeline, so nothing after it starts early.
 	WORD	$0xD5033B9F		// DSB ISH
 	WORD	$0xD5033FDF		// ISB SY
 

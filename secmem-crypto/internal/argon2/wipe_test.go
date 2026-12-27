@@ -36,13 +36,12 @@ func isZero(b []byte) bool {
 	return true
 }
 
-// TestWorkspaceWipe is acceptance criterion 2 made deterministic: the test
-// owns the Workspace, so after Derive it can look at every region the
-// algorithm used. The first half is the control: each region the algorithm
-// writes must be non-zero after Derive, or the assertion in the second half
-// would be vacuous. hashState is only used for outputs longer than 64
-// bytes, so it is exercised with a 100-byte tag. The shared constant
-// zeroBlock must still be zero afterwards: if it is ever written the
+// TestWorkspaceWipe: the test owns the Workspace, so after Derive it can look
+// at every region the algorithm used. The first half is the control: each
+// region the algorithm writes must be non-zero after Derive, or the assertion
+// in the second half would be vacuous. hashState is only used for outputs
+// longer than 64 bytes, so it is exercised with a 100-byte tag. The shared
+// constant zeroBlock must still be zero afterwards: if it is ever written the
 // derivation is wrong, not just leaky.
 func TestWorkspaceWipe(t *testing.T) {
 	for _, mode := range []Mode{ModeI, ModeID, ModeD} {

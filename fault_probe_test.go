@@ -2,7 +2,7 @@
 
 // Out-of-process guard-page fault proofs.
 //
-// Proving that a read past the secret area faults means taking a deliberate
+// Proving that a read outside the secret area faults means taking a deliberate
 // hardware fault. Recovering one in-process with debug.SetPanicOnFault trips a
 // Go runtime bug on windows/amd64 with AMX-capable CPUs: the OS exception frame
 // overruns the 4 KiB the runtime reserves below a goroutine stack and corrupts
@@ -60,13 +60,17 @@ const (
 //
 //nolint:gochecknoglobals // test-only case registry for the re-exec dispatcher.
 var faultProbeCases = map[string]func() (skip bool){
-	// NewEmptyBuffer(100): the two in-bounds reads must NOT fault...
+	// NewEmptyBuffer(100), probed at the edges of its page-rounded secret
+	// area. The area is larger than the 100 usable bytes: an overrun that
+	// stops inside it meets canary slack, not a guard (guard_canary_test.go).
+	// Reads of the area's first and last byte must NOT fault...
 	"empty_first_byte": func() bool { return probeEmptyBuffer(func(base, end uintptr) uintptr { return base }) },
 	"empty_last_byte":  func() bool { return probeEmptyBuffer(func(base, end uintptr) uintptr { return end - 1 }) },
-	// ...and the two just-out-of-bounds reads MUST fault on the guard pages.
+	// ...and reads one byte below and one byte past it MUST fault.
 	"empty_below": func() bool { return probeEmptyBuffer(func(base, end uintptr) uintptr { return base - 1 }) },
 	"empty_past":  func() bool { return probeEmptyBuffer(func(base, end uintptr) uintptr { return end }) },
-	// The syscall-safe (allocMapAnon) path is guarded too: past-the-end faults.
+	// The syscall-safe (allocMapAnon) path is guarded too: a read one byte
+	// past the area faults.
 	"syscallsafe_past": func() bool {
 		buf, err := NewBuffer([]byte("guarded-ingest"), WithoutMemfdSecret())
 		if err != nil {

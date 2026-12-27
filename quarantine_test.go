@@ -31,10 +31,10 @@ func withQuarantineLimits(t *testing.T, l QuarantineLimits) {
 }
 
 // TestQuarantine_DestroyedRangeIsNotReused is the property the quarantine
-// exists for. Destroy used to unmap the reservation, and the allocator handed
-// the same addresses to the next buffer, so a slice retained from the dead
-// buffer silently became a view of a live one. The range must instead stay
-// reserved and inaccessible, and no later allocation may land in it.
+// exists for. If Destroy unmapped the reservation, the allocator could hand the
+// same addresses to the next buffer, and a slice retained from the dead buffer
+// would silently become a view of a live one. The range must instead stay
+// reserved and inaccessible, and no allocation may land in it while it is held.
 func TestQuarantine_DestroyedRangeIsNotReused(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

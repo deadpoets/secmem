@@ -1,28 +1,24 @@
 # Common pitfalls
 
-These are the mistakes that quietly defeat secure-memory handling. Most of
-them look fine and compile fine; that is exactly why they are dangerous. The
-good news is that the common shapes of the most important one are caught for
-you at compile time by [`secmem-lint`](secmem-lint/) — but knowing *why* each
-is wrong is what keeps you from reintroducing it in a shape the linter can't
-see (its README lists exactly which shapes it resolves).
+These mistakes compile, look fine, and defeat the protection.
+[`secmem-lint`](secmem-lint/) catches the common shapes of the first two. It does
+not catch every shape, and its README lists the ones it does.
 
 Each entry is the mistake, why it defeats the protection, and the correct
-form.
+form. The code is for `v1.0.0-rc.5`; `v0.8` [differs in a few
+places](README.md#install).
 
 ## 1. Letting the secret slice escape the borrow
 
-This is the cardinal sin, and the one `secmem-lint` is built to catch at
-compile time.
+This is the most important one.
 
 ```go
-// BAD — the borrowed slice escapes; now there is a heap copy that is never
-// locked and never wiped, and the SecureBuffer's protections are moot.
-var leaked []byte
+// BAD — the slice outlives the borrow, or its bytes are copied to the heap.
+var leaked, copied []byte
 buf.WithBytes(func(b []byte) {
-    leaked = b            // escape by aliasing
+    leaked = b                     // an alias: crashes or reads zeros later
+    copied = append(copied, b...)  // a heap copy: never locked, never wiped
 })
-use(leaked)              // ... or: return b, or append(dst, b...), or go f(b)
 ```
 
 ```go
@@ -33,15 +29,13 @@ buf.WithBytes(func(b []byte) {
 // If you must move bytes out, copy them into ANOTHER SecureBuffer, never a []byte.
 ```
 
-Why it matters: the entire premise is that the secret exists in exactly one
-off-heap location. An escaped slice is a second copy on the Go heap —
-unlocked, unguarded, scanned by the collector, and never wiped: Go's GC does
-not move heap objects, but it does not zero what it frees either, so the
-bytes stay in the span until the allocator reuses it. `secmem-lint` flags
-assignment-out, return, `append`, `copy` into outer memory, channel sends,
-capture-by-goroutine, and the borrowed slice wrapped in a conversion,
-composite or closure; it does not follow the slice into a helper you call.
-Run it in CI.
+Why it matters: an alias kept past the closure points at memory that is later
+closed, wiped or unmapped, so using it reads zeros or crashes the process. A
+copy is worse: it sits on the Go heap, unlocked and never wiped, because the
+collector does not zero what it frees. `secmem-lint` flags assignment-out,
+return, `append`, `copy` into outer memory, channel sends, capture-by-goroutine,
+and the borrowed slice wrapped in a conversion, composite or closure; it does
+not follow the slice into a helper you call. Run it in CI.
 
 ## 2. Converting the secret to a string
 
@@ -92,8 +86,8 @@ still gets through.
 ## 4. Forgetting to Destroy (or Destroying at the wrong time)
 
 ```go
-// BAD — no Destroy; relies on the janitor finalizer, which wipes LATE and
-// only if the program keeps running long enough for the GC to notice.
+// BAD — no Destroy; relies on the garbage-collection cleanup, which wipes late
+// and only if the program runs long enough for the collector to notice.
 buf, _ := secmem.NewEmptyBuffer(32)
 useThenDrop(buf)
 ```
@@ -110,9 +104,24 @@ secmem.Scope(32, func(buf *secmem.SecureBuffer) error {
 })
 ```
 
-Why it matters: `Destroy` is the deterministic wipe. The janitor and
-termination-wipe are backstops for the paths you missed, not the plan.
-`Destroy` works correctly on sealed and read-only buffers — it restores write
+Why it matters: `Destroy` is the deterministic wipe. The garbage-collection
+cleanup and `InstallTerminationWipe` (SIGINT and SIGTERM, if you install it) are
+backstops. Neither runs, and nor do deferred calls, when the process ends by
+`os.Exit`, `log.Fatal`, SIGKILL, the OOM killer or a fatal runtime error. A panic
+that nothing recovers runs the deferred calls of its own goroutine only. After
+any of these the bytes stay in RAM until the kernel clears the page to reuse it.
+Two of them you can avoid:
+
+- **`os.Exit` and `log.Fatal`:** return an error to `main` instead, or call
+  `secmem.WipeAllSecrets()` first. This includes a `log.Fatal(err)` a few lines
+  below `defer key.Destroy()`. `secmem-lint` reports it (rule L2, in no release
+  yet).
+- **Closing the terminal**, which sends SIGHUP. A command-line program should ask
+  for it: `secmem.InstallTerminationWipe(syscall.SIGINT, syscall.SIGTERM,
+  syscall.SIGHUP)`. It is not a default, because services often reload on SIGHUP,
+  and because it ends a program started with `nohup`.
+
+`Destroy` works on sealed and read-only buffers — it restores write
 access internally before wiping — so you do not need to `Unseal`/`ReadWrite`
 first.
 
@@ -161,7 +170,7 @@ as read-only too; call `ReadWrite` first if the closure writes.
 // also leaves its whole working state behind — the 64 MiB matrix, the
 // pre-hash one step from the password, per-goroutine scratch on stacks no
 // wrapper can reach, and a BLAKE2b digest still holding the raw password.
-key, _ := argon2.IDKey(pw, salt, t, m, p, 32)
+key := argon2.IDKey(pw, salt, t, m, p, 32)
 ```
 
 ```go
@@ -176,6 +185,23 @@ Why it matters: a KDF's output is as sensitive as the key it produces.
 `secmem-crypto`'s `*Into` helpers write the derived material directly into a
 `SecureBuffer` so it is never a heap `[]byte` you have to clean up by hand.
 See [`examples/password-login`](examples/password-login/) for the full flow.
+
+The same goes for copying a secret out of its buffer:
+
+```go
+// BAD — dst is ordinary memory, and nothing wipes it.
+dst := make([]byte, key.Len())
+_, err := key.CopyOut(dst, 0)
+```
+
+```go
+// GOOD — use the bytes where they are.
+err := key.WithBytesErr(func(b []byte) error { return use(b) })
+```
+
+If an API needs its own slice, add `defer secmem.SecureWipe(dst)` right after
+`make`. `secmem-lint` reports a `CopyOut` with no wipe (rule E5, in no release
+yet).
 
 ## 7. Comparing secrets with `==` or `bytes.Equal`
 
@@ -192,7 +218,9 @@ ok, err := buf.ConstantTimeEqual(candidate)
 
 Why it matters: authentication comparisons on secret material must not reveal
 match length through timing. `SecureBuffer.ConstantTimeEqual` (and
-`Secret.ConstantTimeEqual`) compare in constant time.
+`Secret.ConstantTimeEqual`) compare in constant time. Check the error first: it
+means that nothing was compared, for example because the buffer is sealed. Up to
+`v1.0.0-rc.5` the `Secret` form returns only the bool, which is then false.
 
 ## 8. Handing a token to an HTTP client as a string
 
@@ -228,6 +256,14 @@ host fails with `ErrInsecureScheme` rather than sending the token in the
 clear — opt in per host with an `http://host` entry, or for all hosts with
 `WithInsecureHTTP`.
 
+List the port unless it is the default one. After `v1.0.0-rc.5`, a request to a
+listed host on another port fails with `ErrHostMismatch`, and the message says
+which entry to add; up to it, the request goes out without the credential. A token
+held in a `Secret` is passed as `token.Buffer()`, which is also in no release yet.
+
+On `v0.8` the call is `httpauth.NewBearer(buf, nil, "api.example.com")`, and
+leaving the host out is **not** an error: the credential then goes to every host.
+
 ## 9. Leaving a secret inside a decoded document
 
 ```go
@@ -243,15 +279,16 @@ json.Unmarshal(body, &cfg)
 ```go
 // GOOD — the field's type takes the raw token straight into secure memory,
 // and the document itself lives in a buffer, so no copy is left behind.
-type secretField struct{ *secmem.SecureBuffer }
+type secretField struct{ secmem.Secret }
 
 func (f *secretField) UnmarshalJSON(raw []byte) error {
     // raw is the quoted token, a sub-slice of the document being decoded.
     if len(raw) < 2 || raw[0] != '"' || bytes.IndexByte(raw, '\\') >= 0 {
         return errors.New("secret must be a plain JSON string")
     }
-    buf, err := secmem.NewBuffer(raw[1 : len(raw)-1]) // copies, then wipes its input in place
-    f.SecureBuffer = buf
+    _ = f.Destroy() // the key may occur twice; the last one counts
+    var err error
+    f.Secret, err = secmem.NewSecret(raw[1 : len(raw)-1]) // copies, then wipes its input in place
     return err
 }
 
@@ -270,20 +307,29 @@ if err := doc.WithBytesErr(func(b []byte) error { return json.Unmarshal(b, &cfg)
 defer cfg.DBPassword.Destroy()
 ```
 
-Why it matters: `Secret` deliberately has no `UnmarshalJSON`, because a
-decoder that lands plaintext on the heap would be doing pitfall 2 for you,
-invisibly. A field type of your own makes the copy explicit and puts it
-where you want it. Two details carry the weight. `json.Unmarshal` hands an
-`Unmarshaler` a sub-slice of the input, so when the input is a buffer the
-token is read from locked memory and `NewBuffer` wipes that span in place;
-`json.NewDecoder` instead reads into an internal buffer you can neither
-reach nor wipe, so it is the wrong tool here. And `io.ReadAll` grows by
-doubling, leaving the abandoned halves on the heap; read up to a fixed
-bound into a buffer, or into a `[]byte` you own and `SecureWipe` afterwards. What
-remains is honest to state: a value with JSON escapes needs an explicit
-unescape, which is a heap transient at that call site; and YAML and TOML
-decoders copy tokens internally, so a secret in those formats is a residual
-to record, or a reason to deliver it through a file or descriptor instead.
+Why it matters: `Secret` deliberately has no `UnmarshalJSON`, because a decoder
+that lands plaintext on the heap would be doing pitfall 2 for you, invisibly. A
+field type of your own makes the copy explicit and puts it where you want it.
+Two details carry the weight. `json.Unmarshal` hands an `Unmarshaler` a
+sub-slice of the input, so when the input is a buffer the token is read from
+locked memory and `NewSecret` wipes that span in place; `json.NewDecoder`
+instead reads into an internal buffer you can neither reach nor wipe, so it is
+the wrong tool here. And `io.ReadAll` grows by doubling, leaving the abandoned
+halves on the heap; read up to a fixed bound into a buffer, or into a `[]byte`
+you own and `SecureWipe` afterwards. What is left: a value with JSON escapes
+needs an explicit unescape, which is a heap transient at that call site; and
+YAML and TOML decoders copy tokens internally, so a secret in those formats is a
+residual to record, or a reason to deliver it through a file or descriptor
+instead.
+
+`Len()` in the example is what arrived. Before `v0.8.4`, and in `v1.0.0-rc.5`,
+`NewBufferFromReader` returns no error when the connection drops part-way. A
+JSON document cut short does not parse, but a bare key read this way comes back
+shortened: compare its length with what you expect.
+
+`secmem-lint` reports the `json.Unmarshal` above as well, because it cannot tell
+which plain fields are secret. Check that every secret field has its own
+`UnmarshalJSON`, then suppress that line with a reason.
 
 ## 10. Writing to globals or caches inside a Scrub window
 
@@ -308,17 +354,17 @@ secmem.Scrub(func() {
 })
 ```
 
-Why it matters: `Scrub` wipes the stack band its callback used and clears
-the vector and general-purpose registers, and under `GOEXPERIMENT=runtimesecret` the runtime
-also erases heap allocated inside the window once nothing refers to it. A
-global, a package-level cache, a `sync.Map` or `sync.Pool` entry still
-refers to it, by design, and the `runtime/secret` contract says so: erasure
-does not extend to globals written by the callback or to goroutines it
-starts. The same shape hides inside libraries. `crypto/ed25519`'s FIPS
-code caches the private key it was given in a package-level structure no
-wipe can reach, which is one reason `secmem-crypto` signs Ed25519 in place
-rather than calling it. When a dependency caches what you hand it, either
-do not hand it the key, or write the residual down.
+Why it matters: `Scrub` wipes the stack band its callback used and clears the
+vector and general-purpose registers, and under `GOEXPERIMENT=runtimesecret` the
+runtime also erases heap allocated inside the window once nothing refers to it.
+A global, a package-level cache, a `sync.Map` or `sync.Pool` entry still refers
+to it, by design, and the `runtime/secret` contract says so: erasure does not
+extend to globals written by the callback, nor, before Go 1.27, to goroutines it
+starts. The same shape hides inside libraries. `crypto/ed25519`'s FIPS code
+caches the private key it was given in a package-level structure no wipe can
+reach, which is one reason `secmem-crypto` signs Ed25519 in place rather than
+calling it. When a dependency caches what you hand it, either do not hand it the
+key, or write the residual down.
 
 ## 11. Opting in to heap transients to make an error go away
 
@@ -345,9 +391,11 @@ library telling you that an RSA or ECDSA key will be copied onto the heap on
 every operation and that nothing on this build will erase the copies.
 `AllowHeapTransients()` is right for a key that is loaded once and used rarely,
 where the locked copy really is the only copy almost all of the time. For
-anything that signs continuously it buys nothing but a quieter log, and building with the experiment instead does not change that much: the
-copies still exist until the next collection. Record it as a residual if you pass it; see the
-`secmem-crypto` README, "RSASigner and ECDSASigner on a legacy build".
+anything that signs continuously it only hides the problem. Building with the
+experiment helps little there, because the copies exist until the next
+collection. If you pass the option, record it as a residual; see [the
+`secmem-crypto`
+README](secmem-crypto/README.md#rsasigner-and-ecdsasigner-on-a-legacy-build).
 
 ## 12. Keeping a `cipher.AEAD` for the life of a session
 
@@ -381,6 +429,4 @@ about 2.4 µs to seal 1 KiB against 0.2 µs on a kept AEAD, measured by
 
 ---
 
-Run `go vet ./...` and the `secmem-lint` analyzer in CI. The linter catches
-the common shapes of pitfall 1 — the one with no visible symptom and the worst
-consequence — before they ever ship.
+Run `go vet ./...` and [`secmem-lint`](secmem-lint/) in CI.

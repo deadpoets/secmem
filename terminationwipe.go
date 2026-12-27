@@ -141,16 +141,19 @@ func completeTermination(sig os.Signal, forceExit, inheritedIgnore bool, reraise
 //	defer secmem.InstallTerminationWipe()()
 //
 // With no arguments it handles [os.Interrupt] (SIGINT) and SIGTERM. Pass
-// explicit signals to override — note that adding SIGQUIT both suppresses Go's
-// default SIGQUIT goroutine dump and re-raises to a core-dumping disposition.
+// explicit signals to override. With SIGQUIT, the Go runtime still prints its
+// goroutine dump and exits, but only after the wipe.
 //
-// It does NOT clobber other signal handling. It registers its own channel with
-// [signal.Notify] (which is additive: a handler you installed with
-// signal.Notify still receives the signal too). On the signal it wipes,
-// deregisters ONLY its own channel with [signal.Stop] — never the process-global
-// signal.Reset/signal.Ignore — and re-raises the signal, so if secmem is the
-// only handler the restored default disposition terminates the process, and if
-// you have your own handler it receives the signal and decides when to exit.
+// It registers its own channel with [signal.Notify], which is additive: a
+// handler you installed with signal.Notify still receives the signal too. On
+// the signal it wipes, deregisters ONLY its own channel with [signal.Stop] —
+// never the process-global signal.Reset/signal.Ignore — and re-raises the
+// signal. If secmem is the only handler, the restored default disposition then
+// terminates the process. If you have your own handler, it decides when to
+// exit; it receives the signal twice, once from the original delivery and once
+// from the re-raise. That holds where the signal can be re-raised, which
+// excludes Windows: there this installer exits the process as soon as the wipe
+// is done, whatever another handler is still doing.
 //
 // # Closing the terminal (SIGHUP)
 //
@@ -186,27 +189,19 @@ func completeTermination(sig os.Signal, forceExit, inheritedIgnore bool, reraise
 // shell script, a Makefile recipe, a shell-script container entrypoint that
 // backgrounds the process — has SIGINT ignored in exactly this way (POSIX
 // requires it for asynchronous lists when job control is off), and so does a
-// `nohup` child for SIGHUP. Measured before
-// this was handled: such a child wiped, reported the re-raise as done, and
-// kept running with every secret gone. The installer therefore
-// records, once, which of its signals are ignored at the moment it is
-// called — [os/signal.Ignored] reports the inherited state only until Notify
+// `nohup` child for SIGHUP. The installer therefore records, once, which of its
+// signals are ignored at the moment it is called —
+// [os/signal.Ignored] reports the inherited state only until Notify
 // overrides it — and treats one of those as impossible to re-raise: the
 // default installer exits, the NoExit one warns and stays installed. The
 // exit status is the platform's one above — 130 on Unix, whichever of the
 // handler's signals it was, since an ignored signal has no un-intercepted
 // status to match.
 //
-// Verified behaviour before this was so: a real Ctrl-C wiped every secret and
-// the process kept running, exiting only on a SECOND Ctrl-C. That left it in the
-// one state [WipeAllSecrets] is not meant for. The wipe deliberately leaves
-// regions MAPPED so a retained slice does not fault — a trade justified
-// entirely by "the process is terminating imminently". A process that survives
-// instead runs on with every key dead: each borrow returns [ErrWiped], so an
-// application that treats the signal as "begin shutdown" finds every signing,
-// decryption and derivation call failing. That fails closed (it once did not:
-// borrows used to succeed and hand out the zeros), but it is still a process
-// that can no longer do its job and was told to stop.
+// The forced exit exists because a process that survives its own termination
+// signal runs on with every key dead: each borrow returns [ErrWiped], so every
+// signing, decryption and derivation call fails. It can no longer do its job,
+// and it was told to stop.
 //
 // Use [InstallTerminationWipeNoExit] if your own handler owns the exit.
 //
@@ -263,15 +258,13 @@ func InstallTerminationWipe(signals ...os.Signal) (uninstall func()) {
 // shutdown path that keeps doing cryptography gets [ErrWiped] from every key
 // operation. Finish what does not need a secret, and exit promptly.
 //
-// It has an effect only on Windows and for a signal the process inherited as
-// ignored (see "When the signal cannot be re-raised" in
-// [InstallTerminationWipe]); everywhere else the re-raise is a real kill
-// against a restored default disposition and the process terminates through
-// it. In those two cases the handler stays installed after the signal (see
-// "After the signal" in [InstallTerminationWipe]), so each Ctrl-C
-// wipes again and none of them ends the process: with no handler of your own,
-// a second Ctrl-C no longer terminates it the way it did while the handler was
-// one-shot. Termination is entirely yours.
+// It differs from [InstallTerminationWipe] only on Windows and for a signal the
+// process inherited as ignored (see "When the signal cannot be re-raised"
+// there); everywhere else the re-raise is a real kill, and with no handler of
+// your own the process terminates through it. In those two cases the handler
+// stays installed after the signal (see "After the signal" there), so each
+// Ctrl-C wipes again and none of them ends the process. Termination is entirely
+// yours.
 func InstallTerminationWipeNoExit(signals ...os.Signal) (uninstall func()) {
 	return installTerminationWipe(false, signals...)
 }
@@ -327,21 +320,9 @@ func installTerminationWipeHooks(forceExit bool, reraise func(os.Signal) error, 
 				// Re-raise so the now-default disposition terminates the process.
 				//
 				// This cannot work on Windows: os.Process.Signal rejects
-				// everything except Kill with "not supported by windows" —
-				// verified on go1.26, windows/amd64, for both os.Interrupt and
-				// SIGTERM. Discarding that error left the worst of the three
-				// possible outcomes: the process sails past Ctrl-C still running,
-				// with every secret already zeroed (every borrow returns
-				// ErrWiped), while this function's documentation says it
-				// terminates.
-				//
-				// Reported rather than escalated to a forced os.Exit, because
-				// the installer promises never to take the exit out from under a
-				// co-installed graceful shutdown — and signal.Notify is additive,
-				// so any such handler already received this signal
-				// independently. On Windows the exit is therefore the
-				// application's job, and the log line says so instead of leaving
-				// it to be discovered.
+				// everything except Kill with "not supported by windows".
+				// completeTermination then exits the process itself, or, for
+				// the NoExit installer, whose caller owns the exit, only logs.
 				//
 				// A signal the process inherited as ignored is the same case
 				// on every platform: the kill would succeed and the kernel
@@ -358,16 +339,13 @@ func installTerminationWipeHooks(forceExit bool, reraise func(os.Signal) error, 
 					return
 				}
 				// Nothing was re-raised and the process was left running (the
-				// NoExit installer on Windows). Nothing of ours is in flight, so
-				// registering again is safe, and staying installed is what the
-				// returned uninstall implies: the next signal wipes whatever was
-				// created since this one, instead of the process ending on it
-				// with those secrets intact. Between the Stop above and this
-				// Notify the default disposition is live — a signal landing in
-				// that window ends the process the way every second signal did
-				// while the handler was one-shot, but the window is now a few
-				// microseconds after a completed wipe rather than the whole
-				// remaining lifetime of the process.
+				// NoExit installer, on Windows or for an inherited ignore).
+				// Nothing of ours is in flight, so registering again is safe,
+				// and staying installed is what the returned uninstall implies:
+				// the next signal wipes whatever was created since this one.
+				// Between the Stop above and this Notify the original
+				// disposition is live; where that is the default, a signal
+				// landing in that brief window ends the process.
 				signal.Notify(ch, signals...)
 				if rearmed != nil {
 					rearmed()

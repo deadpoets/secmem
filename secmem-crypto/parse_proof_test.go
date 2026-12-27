@@ -1,7 +1,8 @@
 //go:build !race && !asan
 
 // Allocation-site attribution needs an exact memory profile, which the race
-// detector's instrumentation perturbs; the non-race CI job runs this.
+// detector's instrumentation perturbs; the CI jobs without it, test-noescape
+// and test-386-linux, run this.
 
 package secmemcrypto
 
@@ -14,17 +15,17 @@ import (
 )
 
 // TestParsePrivateKey_ParserAllocatesNoSecret is the proof behind
-// ParsePrivateKey's claim that the parser itself puts nothing on the heap
-// but public metadata. It sets the memory profiler to record every
-// allocation, parses each Ed25519, ECDSA, and (non-OpenSSH) RSA encoding,
-// and attributes every allocation that happened to the first frame of this
-// package on its stack. An allocation owned by parse.go or parse_openssh.go
-// fails the test unless its site is one of two known non-secret sources:
-// cryptobyte materialising an OBJECT IDENTIFIER (algorithm and curve names)
-// and the core secmem package's bookkeeping for a new buffer (a Go-side
-// struct; the bytes themselves are off-heap). Allocations owned by the
-// signer constructors (ed25519.go, ecdsa.go, rsa.go) are those types'
-// documented business, not the parser's.
+// ParsePrivateKey's claim that the parser itself puts nothing on the heap but
+// public metadata. It sets the memory profiler to record every allocation,
+// parses each Ed25519, ECDSA and RSA encoding, and attributes every
+// allocation that happened to the first frame of this package on its stack.
+// An allocation owned by parse.go or parse_openssh.go fails the test unless
+// its site is one of two known non-secret sources: cryptobyte materialising
+// an OBJECT IDENTIFIER (algorithm and curve names) and the core secmem
+// package's bookkeeping for a new buffer (a Go-side struct; the bytes
+// themselves are off-heap). Allocations owned by the signer constructors
+// (ed25519.go, ecdsa.go, rsa.go) are those types' documented business, not
+// the parser's.
 //
 // The OpenSSH RSA container is included: pkcs1DER computes the CRT
 // exponents over stack arrays (modreduce.go), so a heap copy there is a

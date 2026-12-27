@@ -11,11 +11,10 @@ import (
 	"testing"
 )
 
-// TestNoHeapEscape_HotPaths turns the "a secret accessed through the borrow,
-// copy, and compare paths never escapes to the Go heap" claim from a
-// benchmark a human has to read into an invariant CI enforces. If a future
-// change makes one of these paths allocate — the usual way a secret leaks
-// onto the GC heap — testing.AllocsPerRun catches it and this test fails.
+// TestNoHeapEscape_HotPaths pins that the borrow, copy and compare paths make
+// no heap allocation. A path that copied a secret into a new heap object would
+// have to allocate, testing.AllocsPerRun would count it, and this test would
+// fail.
 //
 // Closures are created ONCE outside the measured function so we measure the
 // method's own allocations, not the (one-time) closure value.
@@ -62,15 +61,9 @@ func TestNoHeapEscape_HotPaths(t *testing.T) {
 
 // TestNoHeapEscape_Scrub gates the Scrub window itself.
 //
-// This exists because it was missed. Adding the asynchronous-preemption
-// suppression put two allocations per call into Scrub and ScrubErr on Linux —
-// the restore closure, and the saved signal mask it captured — and NOTHING in
-// this module noticed. It was caught downstream, by secmem-crypto's gate on
-// OpenInto (which runs inside ScrubErr), on CI, on a platform the author's
-// machine cannot execute: the suppression is Linux-only, so Windows and macOS
-// compile a no-op stub and stay at zero either way. A regression in this
-// module should not need a different module's test, on a different OS, to
-// surface it.
+// The asynchronous-preemption suppression is Linux only: Windows and macOS
+// compile a no-op stub, so an allocation in it (a restore closure, a saved
+// signal mask that escapes) shows only when this test runs on Linux.
 //
 // Scrub is the wrapper for cipher and KDF hot paths, so per-call allocations
 // here are paid on every operation a caller hardens — and allocating inside a
@@ -107,10 +100,10 @@ func TestNoHeapEscape_Scrub(t *testing.T) {
 // either.
 //
 // Measured against a WithUnauthenticatedSeal buffer, which runs the same
-// cycle without the keystream and the tag: they must add nothing. The baseline itself is
-// zero except on Windows, where CryptProtectMemory is reached through
-// LazyProc.Call and its variadic argument slice is one allocation per call
-// (no key material: addresses and lengths).
+// cycle without the keystream and the tag: they must add nothing. The
+// baseline itself is zero except on Windows, where CryptProtectMemory is
+// reached through LazyProc.Call and its variadic argument slice is one
+// allocation per call (no key material: addresses and lengths).
 func TestNoHeapEscape_Seal(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

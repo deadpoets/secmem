@@ -43,7 +43,8 @@ const (
 // it.
 var funcSinks = map[string]string{ //nolint:gochecknoglobals // immutable lookup table.
 	// crypto: the Go 1.26+ FIPS cache builds a weak reference to the input,
-	// which panics on mmap'd (off-heap) SecureBuffer memory.
+	// and the runtime kills the process, unrecoverably, when the input is
+	// mmap'd (off-heap) SecureBuffer memory.
 	"crypto/ed25519.Sign":           "the FIPS cache panics on off-heap memory — sign in place with secmem-crypto's Ed25519Signer",
 	"crypto/ed25519.NewKeyFromSeed": reasonFIPS,
 	"crypto/hmac.New":               "it keeps a live reference to the key outside secure memory",

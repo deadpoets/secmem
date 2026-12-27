@@ -3,11 +3,10 @@ package secmem
 import "testing"
 
 // TestScrub_PanicNilIsNotSwallowed runs with GODEBUG=panicnil=1, where
-// panic(nil) recovers as nil instead of *runtime.PanicNilError. The legacy
-// window told "fn panicked" from "fn returned" by that value alone, so such a
-// panic was absorbed: Scrub returned normally and ScrubErr returned a nil
-// error for a function that never finished. A window must re-raise whatever
-// fn raised.
+// panic(nil) recovers as nil instead of *runtime.PanicNilError. A window that
+// told "fn panicked" from "fn returned" by that value alone would absorb such a
+// panic: Scrub would return normally, and ScrubErr with a nil error, for a
+// function that never finished. A window must re-raise whatever fn raised.
 func TestScrub_PanicNilIsNotSwallowed(t *testing.T) {
 	t.Setenv("GODEBUG", "panicnil=1")
 

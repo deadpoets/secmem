@@ -1,9 +1,9 @@
 # Expected skips on test-386-linux (GOARCH=386 on ubuntu-latest, no -race).
 # Derived from the t.Skip sites in the source: the first red run corrects it.
 #
-# memfd_secret is 64-bit only (mlock_linux.go refuses the syscall number on
-# 32-bit), so every proof that needs the memfd_secret tier skips here and the
-# anon tier is what this lane exercises.
+# mlock_linux.go offers the memfd_secret tier on amd64 and arm64 only, so
+# every proof that needs the memfd_secret tier skips here and the anon tier is
+# what this lane exercises.
 github.com/deadpoets/secmem TestMemfdIsolation_HoldsOnSecretMapping
 github.com/deadpoets/secmem TestExternalExtraction_SecureBufferUnreadable
 github.com/deadpoets/secmem TestMadvise_MemfdSecretTierFlagsInForce

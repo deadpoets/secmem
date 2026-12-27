@@ -1,9 +1,10 @@
 // Package redact sanitizes strings destined for logs and other text sinks:
 // it masks credential-shaped substrings and neutralizes log-injection
 // sequences (CWE-117). It is the boundary-level complement to
-// [github.com/deadpoets/secmem.Secret] — where Secret makes a held value
-// self-redacting, redact scrubs free-form
-// text that has already been assembled (a log line, an error message).
+// [github.com/deadpoets/secmem.Secret]: where Secret makes a held value
+// self-redacting, redact scrubs free-form text that has already been assembled
+// (a log line, an error message). Use a [Sanitizer] on single strings, or
+// install a [Handler] to cover a whole log/slog logger.
 //
 // HONESTY — what this is and is not:
 //
@@ -49,10 +50,10 @@
 //     token (base32 or bech32, an age "AGE-SECRET-KEY-1…") and hex glued to
 //     a prefix by an underscore ("dop_v1_<64 hex>") pass unless a rule
 //     names their format; a key name outside the built-in list unless you
-//     add a rule; a PEM body whose header was cut off by truncation before the sanitizer
+//     add a rule; a PEM body whose header was cut off before the sanitizer
 //     saw it. The [Handler] adds KEY-based redaction for structured log
-//     attributes, which covers the first gap for attributes with a
-//     credential-shaped key but not for a value logged under an innocent one.
+//     attributes, which catches any value under a credential-shaped key but
+//     not one logged under an innocent key.
 //
 // # What v1 freezes
 //
@@ -67,8 +68,8 @@
 // The package is stdlib-only and safe for concurrent use: a [Sanitizer] is
 // immutable after construction. [NewSanitizer] copies the rule and allowlist
 // slices it is given, and a [SanitizerOption] configures only the
-// constructor, so nothing the caller holds can change a built Sanitizer. (The compiled
-// patterns and [Rule.Filter] functions are shared, not copied; a
+// constructor, so nothing the caller holds can change a built Sanitizer. (The
+// compiled patterns and [Rule.Filter] functions are shared, not copied; a
 // [regexp.Regexp] is safe for concurrent use and a Filter must be.)
 package redact
 
@@ -129,8 +130,10 @@ func (r Rule) tag() string {
 }
 
 // Sanitizer applies an ordered set of rules to a string. It is immutable
-// after construction — [NewSanitizer] copies its inputs and no [SanitizerOption] can
-// reach a built Sanitizer — and safe for concurrent use.
+// after construction — [NewSanitizer] copies its inputs and no
+// [SanitizerOption] can reach a built Sanitizer — and safe for concurrent use.
+// Construct one with NewSanitizer, [NewDefaultSanitizer] or
+// [NewStrictSanitizer]; the zero value has no rules and redacts no credentials.
 type Sanitizer struct {
 	rules     []Rule
 	allowlist []*regexp.Regexp
@@ -206,18 +209,18 @@ func NewSanitizer(rules []Rule, opts ...SanitizerOption) *Sanitizer {
 	}
 }
 
-// maxSanitizePasses bounds the fixpoint iteration in [Sanitize]. Tags never
-// re-match a rule, so convergence is normally 1–3 passes; the bound only
-// guards against a pathological rule set and is never expected to be reached.
+// maxSanitizePasses bounds the fixpoint iteration in [Sanitizer.Sanitize]. The
+// built-in tags match no built-in rule, so convergence is normally 1–3 passes;
+// the bound guards against a rule set whose tags do.
 const maxSanitizePasses = 16
 
-// Sanitize applies every rule to message and returns the result. It is
-// idempotent — Sanitize(Sanitize(x)) == Sanitize(x) — because it iterates to a
-// fixpoint. That matters: a replacement tag creates a word boundary, which
-// can let a rule match on a later pass what it could not on the first; a
-// single pass would therefore not be stable, and callers (including
-// [Handler], which may see already-sanitized text) rely on re-sanitizing
-// being a no-op. An over-length message is truncated before the first pass
+// Sanitize applies every rule to message and returns the result. It repeats the
+// rules until nothing changes, because a replacement tag creates a word
+// boundary, which can let a rule match on a later pass what it could not on the
+// first. With the built-in rules it is therefore idempotent —
+// Sanitize(Sanitize(x)) == Sanitize(x). A custom rule whose tag is itself
+// matched by a rule may never settle; Sanitize then stops after 16 passes.
+// An over-length message is truncated before the first pass
 // (see [WithMaxLen]); control characters are replaced and an over-length
 // result is truncated within each pass.
 func (s *Sanitizer) Sanitize(message string) string {
@@ -276,10 +279,8 @@ func (s *Sanitizer) applyRule(message string, rule Rule) string {
 	if len(matches) == 0 {
 		return message
 	}
-	// The allowlist is indexed ONCE per rule application. It used to be
-	// re-scanned over message[:matchStart] for every match, which made a
-	// message with many entropy matches quadratic: 200 KB took over twenty
-	// seconds on the default configuration.
+	// The allowlist is indexed ONCE per rule application. Scanning it again for
+	// every match would make a message with many entropy matches quadratic.
 	var allow allowIndex
 	if gated {
 		allow = s.indexAllowlist(message)
@@ -359,16 +360,14 @@ func (a allowIndex) exempts(start, end int) bool {
 }
 
 // stripNonPrintable replaces C0/C1-range control characters, DEL, and bytes
-// that are not valid UTF-8 with a tag, preserving valid printable UTF-8. This
-// is the final CWE-117 backstop: any injection byte a rule missed cannot reach
-// the sink intact.
+// that are not valid UTF-8 with a tag, preserving all other UTF-8. This is the
+// final CWE-117 backstop: no control character a rule missed reaches the sink.
+// It does not touch printable-range Unicode that some viewers treat specially,
+// such as the line separators U+2028/U+2029 or the bidirectional overrides.
 //
-// The C1 range (U+0080–U+009F) is the half this used to miss while claiming to
-// cover it. `r >= 32 && r != 127` passes every C1 code point, and C1 carries
-// real terminal control — most notably U+009B, the single-character CSI, which
-// a terminal decoding the output as ISO-2022/Latin-1 treats exactly as the
-// two-byte ESC-[ sequence the ansi rule strips. A backstop that lets the
-// alternate spelling through is not a backstop.
+// The C1 range (U+0080–U+009F) is included because it carries real terminal
+// control — most notably U+009B, the single-character CSI, which some terminals
+// treat exactly as the two-byte ESC-[ sequence the ansi rule strips.
 //
 // Invalid UTF-8 is handled explicitly rather than left to range's implicit
 // U+FFFD substitution, so a raw injection byte is reported as redacted instead
@@ -411,8 +410,8 @@ const credSep = `(?:\\?"|'|\]|%5[dD])?\s*(?:=>|[=:]|%3[dDaA])\s*` //nolint:gosec
 // credValue is the value part. The alternation is ordered so a quoted literal
 // is consumed whole — a JSON-escaped one (\"...\") first, then a plain
 // double- or single-quoted one — before falling back to a run of
-// non-whitespace. \S+ stops at the first space, which is what used to leave
-// ` 2"` behind from password="hunter 2".
+// non-whitespace, which stops at the first space and would leave ` 2"` behind
+// from password="hunter 2".
 //
 // The escaped-quoted alternative stops at the first \" so that one value in
 // an escaped JSON document does not swallow every field after it.
@@ -449,21 +448,18 @@ const (
 
 var (
 	// Tier 0: a PEM private-key block, header through footer, as one match.
-	// This must run before the CRLF rule: with the line breaks already
-	// replaced by tags the block is no longer contiguous, and only its header
-	// line was being redacted while every base64 body line went through. A
-	// block whose footer is missing (cut off by truncation) still has its
-	// header tagged, and the body lines are left to the entropy rules.
+	// This must run before the CRLF rule, which would break up the block and
+	// leave only its header line to match. A block whose footer is missing
+	// (cut off by truncation) still has its header tagged, and the body lines
+	// are left to the entropy rules.
 	pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?`)
 
 	// Tier 1: header and URL forms. The Authorization value is "<scheme>
-	// <credential>" — the old auth rule needed "=" or ":" right after "auth"
-	// and so never saw "Authorization: Bearer ..." or "Basic ..." at all.
-	// A bracketed value is consumed to its closing bracket: that is how fmt
-	// prints an http.Header (map[Authorization:[Bearer x]]) and how JSON
-	// encodes one (["Bearer x"]), and stopping at the first space there
-	// redacted the scheme and left the credential. The scheme may likewise
-	// follow an opening bracket or quote whose closer was cut off.
+	// <credential>", so both words are consumed. A bracketed value is consumed
+	// to its closing bracket: that is how fmt prints an http.Header
+	// (map[Authorization:[Bearer x]]) and how JSON encodes one (["Bearer x"]).
+	// The scheme may likewise follow an opening bracket or quote whose closer
+	// was cut off.
 	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + credSep +
 		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\[[^\]]*\]|(?:[\["']*[a-z0-9_-]+\s+)?\S+)`)
 	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + credSep +
@@ -501,24 +497,22 @@ var (
 	shellCmdRe = regexp.MustCompile(`\$\([^)]*\)`)
 
 	// Tier 3: high-entropy heuristic (lowest confidence, allowlist-gated).
-	// The base64 class admits the base64url alphabet and no longer requires
-	// "=" padding — JWT segments, base64url tokens and most modern API keys
-	// are unpadded — so [looksLikeBase64Secret] does the false-positive
-	// screening the padding requirement used to. Hex requires 40+ chars to
-	// spare UUIDs (32 hex) and short container IDs, and accepts a 0x prefix:
-	// \b does not fall between "x" and a hex digit, so "0x" + 64 hex was
-	// never matched.
+	// The base64 class admits the base64url alphabet and does not require "="
+	// padding — JWT segments, base64url tokens and most modern API keys are
+	// unpadded — so [looksLikeBase64Secret] screens out false positives. Hex
+	// requires 40+ chars to spare UUIDs (32 hex) and short container IDs, and
+	// accepts a 0x prefix explicitly, because \b does not fall between "x" and
+	// a hex digit.
 	base64Re = regexp.MustCompile(`[A-Za-z0-9+/_-]{40,}={0,2}`)
 	hexRe    = regexp.MustCompile(`\b(?:0[xX])?[0-9a-fA-F]{40,}\b`)
 )
 
 // looksLikeBase64Secret is the [Rule.Filter] for the base64 entropy rule. A
-// padded run is redacted unconditionally, as before. An unpadded run must
-// contain a digit, an upper-case and a lower-case letter: random base64 of
-// 40+ characters fails that with probability around 1e-3 (the digit is the
-// scarce class), while the false positives the padding requirement guarded
-// against — file paths, module paths, long snake_case or CamelCase
-// identifiers, separator lines of dashes — almost never satisfy all three.
+// padded run is redacted unconditionally. An unpadded run must contain a digit,
+// an upper-case and a lower-case letter: random base64 of 40 characters fails
+// that with probability around 1e-3 (the digit is the scarce class), while
+// likely false positives — file paths, module paths, long snake_case or
+// CamelCase identifiers, separator lines of dashes — seldom satisfy all three.
 func looksLikeBase64Secret(m string) bool {
 	if strings.HasSuffix(m, "=") {
 		return true
@@ -600,10 +594,9 @@ var (
 //	rules := append(redact.CommonProviderRules(), redact.DefaultRules()...)
 //	s := redact.NewSanitizer(rules, redact.WithAllowlist(redact.DefaultAllowlist()))
 //
-// Put them FIRST: the default base64 heuristic no longer needs "=" padding,
-// so a real provider token is usually caught by it too — redacted either
-// way, but tagged "base64_secret" rather than by name if the entropy rule
-// gets there first.
+// Put them FIRST: the default base64 heuristic catches many of these tokens
+// too, and the one that gets there first decides whether the tag names the
+// provider or says "base64_secret".
 //
 // The set is intentionally limited to a few ubiquitous formats; it is not a
 // comprehensive secret scanner and makes no attempt to be one. PEM
@@ -624,11 +617,12 @@ func CommonProviderRules() []Rule {
 	}
 }
 
-// DefaultAllowlist returns prefix patterns for legitimate high-entropy strings
-// that entropy rules should NOT redact — git commit hashes, content digests,
-// container/build IDs, request/trace IDs, and fingerprints. These are
-// field-name prefixes, not the values themselves, so they exempt only a value
-// that directly follows a recognized label.
+// DefaultAllowlist returns patterns for legitimate high-entropy strings that
+// entropy rules should NOT redact: values labelled commit, container_id,
+// build_id, request_id, trace_id, span_id or fingerprint. The patterns match
+// the label, not the value, so they exempt only a value that directly follows
+// one. A content digest such as "sha256:<64 hex>" is not exempt; add a pattern
+// for it with [WithAllowlist] if your logs carry them.
 func DefaultAllowlist() []*regexp.Regexp {
 	return []*regexp.Regexp{
 		regexp.MustCompile(`(?i)commit[=:\s]+`),

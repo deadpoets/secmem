@@ -17,10 +17,8 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// TestNewRSASigner_RejectsECDHKey covers L1: a PKCS#8 blob holding an X25519
-// (ECDH) key must be rejected with a clear error and without panicking. The
-// reject path also best-effort wipes the parsed scalar (verified by code); this
-// test guards the reachable branch and its error.
+// TestNewRSASigner_RejectsECDHKey covers a PKCS#8 blob holding an X25519
+// (ECDH) key: it must be rejected with a clear error and without panicking.
 func TestNewRSASigner_RejectsECDHKey(t *testing.T) {
 	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -47,11 +45,9 @@ func TestNewRSASigner_RejectsECDHKey(t *testing.T) {
 	}
 }
 
-// TestSignEd25519Direct_ShortMessagesMatchStdlib covers H3's correctness: after
-// moving the nonce hash off the streaming SHA-512 hasher onto Sum512 over a
-// wiped scratch, signatures must remain byte-identical to crypto/ed25519 —
-// especially for short messages (< one 128-byte SHA-512 block), where the
-// change is most likely to matter.
+// TestSignEd25519Direct_ShortMessagesMatchStdlib checks that hashing the
+// nonce with Sum512 over a wiped scratch gives signatures byte-identical to
+// crypto/ed25519's for messages around the size of a 128-byte SHA-512 block.
 func TestSignEd25519Direct_ShortMessagesMatchStdlib(t *testing.T) {
 	seed := bytes.Repeat([]byte{0x42}, ed25519.SeedSize)
 	sk := ed25519.NewKeyFromSeed(seed)
@@ -59,13 +55,13 @@ func TestSignEd25519Direct_ShortMessagesMatchStdlib(t *testing.T) {
 		{},
 		[]byte("x"),
 		bytes.Repeat([]byte("m"), 31),
-		bytes.Repeat([]byte("m"), 95), // 32 (prefix) + 95 = 127 < 128: still one block
+		bytes.Repeat([]byte("m"), 95), // 32 (prefix) + 95 = 127: a byte short of a block, before padding
 		bytes.Repeat([]byte("m"), 96), // exactly one block boundary
 		bytes.Repeat([]byte("m"), 200),
 	}
 	for _, msg := range cases {
 		want := ed25519.Sign(sk, msg)
-		// Pass a fresh seed copy: signEd25519Direct may wipe its input.
+		// A fresh copy each time, so one case cannot affect the next.
 		got, err := signEd25519Direct(append([]byte(nil), seed...), msg)
 		if err != nil {
 			skipIfLockRefused(t, err)

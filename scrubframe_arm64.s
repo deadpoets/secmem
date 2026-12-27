@@ -2,49 +2,25 @@
 
 // scrubframe_arm64.s — ARM64 stack-frame scrub for the legacy Scrub path.
 //
-// The amd64 counterpart (scrubframe_amd64.s) has existed since the first
-// release; arm64 fell through to the no-op stub in scrubframe_generic.go, so on
-// every arm64 build WITHOUT GOEXPERIMENT=runtimesecret — which is every arm64
-// build today, since the experiment is linux-only and not yet default — Scrub
-// reserved no stack headroom and burned no residue. It was a documented no-op
-// pretending to be a scrub. This is that gap closed.
-//
 // ARM Architecture Reference Manual (ARMv8-A) references:
 //   STP  — Store Pair of registers; 16 bytes per instruction.
 //   DMB ISHST — Data Memory Barrier, Inner Shareable, Stores. Same barrier the
 //               wipe uses (wipe_arm64.s) to order the zeroing stores.
 //
-// Deliberately NO cache maintenance. DC CIVAC in the wipe evicts secret pages
-// that outlive the process's use of them; this frame is goroutine stack that
-// the runtime will reuse in-process, so ordering the stores is sufficient and
-// eviction would only cost cycles. Same reasoning the amd64 file records for
-// omitting CLFLUSH.
+// Deliberately NO cache maintenance, for the reason scrubframe_amd64.s gives
+// for omitting CLFLUSH.
 
 #include "textflag.h"
 
 // func wipeScratchFrameFull()
 //
 // Allocates 32768 bytes of local frame and zeros it, matching the amd64 frame
-// size exactly so the two platforms reserve and burn the same band.
+// size exactly so the two platforms wipe the same band. A window calls it before
+// fn and again, directly, once fn's frames are dead. scrub_legacy.go is the
+// account of record, including what this does NOT reach.
 //
-// Two jobs, both load-bearing, and the order they happen in is the whole point.
-// scrub_legacy.go ("Why the wipe runs twice", "Panics and Goexit") is the
-// account of record, including what this does NOT reach; in short:
-//
-//   1. Called on ENTRY, the large frame forces any stack growth to happen
-//      BEFORE fn writes a secret. A goroutine starts on a small stack, so a
-//      32 KiB frame triggers morestack. That copy leaves the caller's stack
-//      as it was on entry behind on the abandoned segment, which this cannot
-//      reach.
-//   2. Called on EXIT, directly and after fn's frames are dead (not from a
-//      deferred call, which would run below them on a panic), it zeroes the
-//      band fn's call tree used. Step 1 guarantees no growth happened in
-//      between, so this runs on the SAME stack the residue is on rather than
-//      on a fresh copy.
-//
-// NOT NOSPLIT, deliberately: the stack-growth check at entry is the mechanism
-// for job 1, and marking this NOSPLIT would both defeat that and blow the
-// linker's nosplit budget at this frame size.
+// Not NOSPLIT: a frame this size exceeds the linker's nosplit budget. The
+// stack has been grown for it by reserveStack before fn runs.
 //
 // R0 = write pointer, R1 = remaining bytes. Both are scratch under the Go ABI.
 //
@@ -62,7 +38,7 @@
 // the prologue ever changes (frame-pointer settings, a future toolchain).
 TEXT ·wipeScratchFrameFull(SB), $32768-0
 	MOVD	$·zeroFrameSize(SB), R1
-	MOVD	(R1), R1		// R1 = 32768, opaque to the optimizer
+	MOVD	(R1), R1		// R1 = 32768
 	MOVD	$frame-32768(SP), R0	// R0 = base of the LOCAL area (not RSP)
 
 loop:

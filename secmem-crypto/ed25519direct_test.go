@@ -18,11 +18,12 @@ type rfc8032Vector struct {
 	sigHex  string
 }
 
-// RFC 8032 §7.1 — all five official Ed25519 test vectors, including TEST 4
-// (the only official vector whose message spans multiple SHA-512 blocks)
-// and TEST 5. Beyond matching the RFC's expected bytes, every vector's
-// signature is also cross-checked against crypto/ed25519.Verify at test
-// time, so a transcription error in this table cannot pass silently.
+// RFC 8032 §7.1 — all five official Ed25519 test vectors. The RFC calls the
+// last two TEST 1024 (the only one whose message is longer than a SHA-512
+// block) and TEST SHA(abc); this table calls them TEST 4 and TEST 5. Beyond
+// matching the RFC's expected bytes, every vector's signature is also
+// cross-checked against crypto/ed25519.Verify at test time, so a
+// transcription error in this table cannot pass silently.
 var rfc8032Vectors = []rfc8032Vector{
 	{
 		name:    "TEST 1",
@@ -46,7 +47,7 @@ var rfc8032Vectors = []rfc8032Vector{
 		sigHex:  "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
 	},
 	{
-		// RFC 8032 TEST 4 — 1023-byte message: the multi-block SHA-512 case.
+		// RFC 8032 TEST 1024 — 1023-byte message: the multi-block SHA-512 case.
 		name:    "TEST 4 (1023-byte msg)",
 		seedHex: "f5e5767cf153319517630f226876b86c8160cc583bc013744c6bf255f5cc0ee5",
 		pubHex:  "278117fc144c72340f67d0f2316e8386ceffbf2b2428c9c51fef7c597f1d426e",
@@ -117,7 +118,7 @@ var rfc8032Vectors = []rfc8032Vector{
 		sigHex: "0aab4c900501b3e24d7cdf4663326a3a87df5e4843b2cbdb67cbf6e460fec350aa5371b1508f9f4528ecea23c436d94b5e8fcd4f681e30a6ac00a9704a188a03",
 	},
 	{
-		// RFC 8032 TEST 5 — the message is SHA-512("abc").
+		// RFC 8032 TEST SHA(abc) — the message is SHA-512("abc").
 		name:    "TEST 5",
 		seedHex: "833fe62409237b9d62ec77587520911e9a759cec1d19755b7da901b96dca3d42",
 		pubHex:  "ec172b93ad5e563bf4932c70e1245034c35467ef2efd4d64ebf819683467e2bf",

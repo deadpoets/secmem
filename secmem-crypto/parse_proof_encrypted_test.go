@@ -1,7 +1,8 @@
 //go:build !race && !asan
 
 // Allocation-site attribution needs an exact memory profile, which the race
-// detector's instrumentation perturbs; the non-race CI job runs this.
+// detector's instrumentation perturbs; the CI jobs without it, test-noescape
+// and test-386-linux, run this.
 
 package secmemcrypto
 

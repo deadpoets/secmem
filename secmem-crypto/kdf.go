@@ -55,7 +55,7 @@ const (
 	// Argon2i uses data-independent memory access throughout. It is the
 	// side-channel-resistant variant and needs more passes than Argon2id
 	// for the same resistance to time-memory trade-offs (RFC 9106 §7.3
-	// recommends t=3 or more).
+	// calls 3 passes almost optimal for it, against 1 for Argon2id).
 	Argon2i
 	// Argon2d uses data-dependent memory access throughout: the strongest
 	// trade-off resistance and the fastest, but its memory access pattern
@@ -177,11 +177,11 @@ func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, 
 //     program has is decided where it can be seen.
 //   - On the legacy Scrub path (Windows, macOS, or any build without
 //     GOEXPERIMENT=runtimesecret) an asynchronous preemption can still
-//     interrupt a worker and copy its registers into runtime-owned
-//     buffers this package cannot reach; the in-place stack wipe covers
-//     the copy on the goroutine's own stack, not those. With a core older
-//     than 0.8.3, a GC stack shrink during a segment can also free a worker
-//     stack unwiped.
+//     interrupt a worker and copy its registers into runtime-owned buffers
+//     this package cannot reach; the in-place stack wipe covers the copy on
+//     the goroutine's own stack, not those. With a core older than 0.8.3, or
+//     v1.0.0-rc.1 to rc.4, a GC stack shrink during a segment can also free a
+//     worker stack unwiped.
 //   - Scrub reserves stack headroom on entry, which can grow the calling
 //     goroutine's stack; a password held in a stack array of the caller
 //     is copied by that growth like any other frame. Keep the password in
@@ -212,9 +212,8 @@ func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, 
 // more there; on the slower, memory-bound hardware password hashing is
 // usually tuned on the fraction is smaller. The per-segment Scrub windows
 // and register clears are microseconds in total. internal/argon2's
-// benchmarks measure the halves separately. Callers that wrapped the
-// previous Argon2IDKeyInto in [secmem.ScrubErr] on the old doc's advice
-// should drop the wrapper: it would put the workspace allocation inside a
+// benchmarks measure the halves separately. Do not wrap the call in
+// [secmem.ScrubErr]: that would put the workspace allocation inside a
 // runtime/secret window, which registers 64 MiB for GC-time erasure that
 // the explicit wipe already performs.
 //
@@ -299,13 +298,13 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // Over a SHA-2 or SHA-3 hash — sha256.New, sha256.New224, sha512.New,
 // sha512.New384, sha512.New512_224, sha512.New512_256, and crypto/sha3's
 // New224/256/384/512, or anything returning those same digest types and
-// agreeing with them on a fixed input — HMAC is computed in place: two of
-// the standard library's one-shot hash calls, whose digest state is a stack
-// local, over a working region that holds the padded key and the message.
-// The region is a stack array inside a [secmem.ScrubErr] window for an info
-// up to about 1 KiB and a locked buffer beyond that. The residue test finds
-// neither the key, nor the key XORed into either pad, nor either digest
-// state, outside locked memory.
+// agreeing with them on a fixed input — HMAC is computed in place: two of the
+// standard library's one-shot hash calls, whose digest state is a stack
+// local, over a working region that holds the padded key and the message. The
+// region is a stack array inside a [secmem.ScrubErr] window for an info up to
+// about 1 KiB and a locked buffer beyond that; where that memory cannot be
+// locked the call fails. The residue test finds neither the key, nor the key
+// XORed into either pad, nor either digest state, outside locked memory.
 //
 // Over any other hash, and over one of these whose constructor returns a
 // digest with input already absorbed, crypto/hmac's heap object holds the
@@ -401,9 +400,10 @@ func HMACSHA256Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Optio
 // over a working region that holds the pseudorandom key, the running T block
 // and the padded key and message — a stack array inside a [secmem.ScrubErr]
 // window for a secret and info up to about 1 KiB, a locked buffer beyond
-// that — and the output is written straight into out. The residue test finds
-// neither the secret, nor the pseudorandom key or its padded forms, nor the
-// digest states, outside locked memory.
+// that, or an error where it cannot be locked — and the output is written
+// straight into out. The residue test finds neither the secret, nor the
+// pseudorandom key or its padded forms, nor the digest states, outside locked
+// memory.
 //
 // Over any other hash the derivation uses golang.org/x/crypto/hkdf, whose
 // reader keeps the pseudorandom key and HMAC state in heap fields nothing

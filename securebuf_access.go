@@ -1,21 +1,18 @@
 // securebuf_access.go implements the controlled access API for SecureBuffer.
 //
-// The borrowing accessors hold the lock for the whole operation, so Destroy
-// (which takes the write lock) cannot race an in-flight access. The copy-out
-// methods (ExposeString, WriteTo, ReadFrom) are the deliberate exception: they
-// snapshot the contents under the lock and release it before returning or
-// streaming the copy, so a slow reader/writer cannot block Destroy, including
-// the emergency-wipe path.
+// Every access holds the lock while it touches the region, so Destroy (which
+// takes the write lock) cannot race it. WriteTo and ReadFrom hold it only for
+// the copy between the region and a temporary heap slice, not while they talk
+// to the writer or reader, so a slow peer cannot block Destroy or an emergency
+// wipe.
 //
 // Locking protocol:
 //
-//	rLock — held by the read accessors for the full operation; concurrent
-//	        reads are safe.
+//	rLock — held by the read accessors; concurrent reads are safe.
 //	lock  — held by Destroy and the mutating methods; blocks until rLocks drain.
 //
-// This eliminates the classic TOCTOU race of lock → copy pointer → unlock →
-// use pointer: between the unlock and the use, Destroy could Munmap the
-// region, causing a SIGSEGV.
+// Never unlock between taking the data pointer and using it: Destroy could
+// unmap the region in between.
 
 package secmem
 
@@ -29,16 +26,18 @@ import (
 // WithBytes calls fn with the underlying byte slice. The slice is valid ONLY
 // for the duration of fn — it MUST NOT be stored or referenced after fn returns.
 //
-// The RLock is held for the entire callback, so Destroy blocks until fn returns.
-// This is the preferred access pattern; use WithBytesErr when fn returns an error.
+// The buffer's shared lock is held for the entire callback, so Destroy blocks
+// until fn returns. This is the preferred access pattern; use WithBytesErr when
+// fn returns an error.
 //
 // NOT REENTRANT: fn MUST NOT call any method on the SAME buffer that takes its
-// lock: the access methods (WithBytes, WithBytesErr, CopyOut, ConstantTimeEqual,
-// …) and equally the queries Len, MappedLen, IsSealed and IsDestroyed. The
-// lock is writer-preferring, so if another goroutine calls
-// Destroy/CopyIn/Seal/ReadOnly, or [WipeAllSecrets] runs, while fn holds the
-// read lock, a nested same-buffer read lock would block on the waiting writer
-// while that writer blocks on fn's outstanding read lock — a deadlock.
+// lock. Methods that change the buffer (Destroy, CopyIn, SetByteAt, Truncate,
+// ReadFrom, Seal, Unseal, ReadOnly, ReadWrite), and [WipeAllSecrets], wait for
+// fn to return and so deadlock at once. The read accessors and the queries
+// (WithBytes, CopyOut, ConstantTimeEqual, Len, MappedLen, IsSealed,
+// IsDestroyed, …) deadlock whenever another goroutine is waiting to change the
+// buffer: the lock prefers writers, so the nested read waits for that writer
+// while the writer waits for fn.
 //
 // Nesting access to a DIFFERENT buffer (e.g. the decrypt-into pattern:
 // key.WithBytesErr → out.WithBytesErr) is safe only if every goroutine that
@@ -55,15 +54,18 @@ import (
 //
 // When it returns, the vector and general-purpose registers are cleared (on
 // amd64 and arm64), as they are after CopyIn, CopyOut, ByteAt, SetByteAt,
-// ConstantTimeEqual, WriteTo, ReadFrom and the copying constructors. A copy of the secret moves
-// through registers, and left there it would be saved onto a goroutine stack by
-// the next asynchronous preemption on the thread — measured by secmem-crypto's
-// residue test. That covers what fn leaves behind; a preemption landing while
-// fn is still running is only prevented inside a [Scrub] window.
+// ConstantTimeEqual, WriteTo, ReadFrom and the copying constructors. A copy of
+// the secret moves through registers, and left there it could be saved to
+// ordinary memory by the next asynchronous preemption on the thread — measured
+// by secmem-crypto's residue test. That covers what fn leaves in registers, not
+// what it leaves on its stack, and a preemption landing while fn is still
+// running is only prevented inside a [Scrub] window on Linux.
 //
 // Returns [ErrDestroyed] if the buffer has been destroyed, [ErrWiped] (which
 // wraps it) if [WipeAllSecrets] emptied it, and [ErrSealed] if it is sealed;
-// fn is not called in any of these cases.
+// fn is not called in any of these cases. A buffer built with
+// [WithClosedAtRest] can also fail to open, in which case fn is not called, or
+// to close again, in which case fn has already run.
 func (s *SecureBuffer) WithBytes(fn func([]byte)) error {
 	if fn == nil {
 		return errors.New("secmem.SecureBuffer.WithBytes: nil fn")
@@ -90,17 +92,12 @@ func (s *SecureBuffer) WithBytes(fn func([]byte)) error {
 	return nil
 }
 
-// WithBytesErr is like WithBytes but fn may return an error, which is propagated.
-// Returns [ErrDestroyed] if the buffer has been destroyed, [ErrWiped] if
-// [WipeAllSecrets] emptied it, and [ErrSealed] if it is sealed; fn is not
-// called in any of these cases.
-//
-// NOT REENTRANT: as with [SecureBuffer.WithBytes], fn must not call another
-// access method on the same buffer (deadlock risk under a concurrent writer);
-// nesting onto a different buffer is safe only in a consistent order, as
-// there (ascending [SecureBuffer.LockOrder]). As there too, a write through the
-// slice while the buffer is read-only faults rather than returning
-// [ErrReadOnly].
+// WithBytesErr is like [SecureBuffer.WithBytes] but fn may return an error,
+// which is propagated. Everything said there applies here too: the errors
+// returned without calling fn, the rule that fn must not call a method on the
+// same buffer, the lock order for nesting onto a different one
+// ([SecureBuffer.LockOrder]), and that a write through the slice while the
+// buffer is read-only faults rather than returning [ErrReadOnly].
 func (s *SecureBuffer) WithBytesErr(fn func([]byte) error) error {
 	if fn == nil {
 		return errors.New("secmem.SecureBuffer.WithBytesErr: nil fn")
@@ -142,9 +139,9 @@ func (s *SecureBuffer) WithBytesErr(fn func([]byte) error) error {
 // Do not use ExposeString for material whose exposure must end at Destroy.
 //
 // The copy is taken under the read lock. On linux/amd64 and linux/arm64
-// GOEXPERIMENT=runtimesecret builds it is a garbage-collector-tracked allocation, erased once nothing references
-// it — best-effort timing, never a guarantee; a string you keep is never
-// erased.
+// GOEXPERIMENT=runtimesecret builds, the garbage collector erases it when it
+// finds that nothing references it any more — at a time nobody controls; a
+// string you keep is never erased.
 //
 // Returns [ErrDestroyed] if the buffer has been destroyed, [ErrWiped] if
 // [WipeAllSecrets] emptied it, and [ErrSealed] if it is sealed.
@@ -167,12 +164,16 @@ func (s *SecureBuffer) ExposeString() (string, error) {
 }
 
 // CopyOut copies bytes from the buffer into dst, starting at srcOffset.
-// Returns the number of bytes copied (min of len(dst) and available bytes).
+// Returns the number of bytes copied, the smaller of len(dst) and
+// Len()-srcOffset; copying fewer than len(dst) bytes is not an error.
 //
 // It is a random-access copy, not an [io.Reader]; the streaming counterpart is
-// [SecureBuffer.WriteTo]. The RLock is held for the entire copy. If dst is
-// itself an off-heap region, no heap copy occurs. If dst is heap-allocated,
-// the caller is responsible for wiping it.
+// [SecureBuffer.WriteTo]. The caller is responsible for wiping dst. The copy is
+// as exposed as dst is: on the Go heap it is unlocked and may be swapped or
+// dumped.
+//
+// srcOffset must be in [0, Len). Returns [ErrDestroyed], [ErrWiped] or
+// [ErrSealed] in those states.
 func (s *SecureBuffer) CopyOut(dst []byte, srcOffset int) (int, error) {
 	if s == nil || s.bufferState == nil {
 		return 0, ErrDestroyed
@@ -199,12 +200,17 @@ func (s *SecureBuffer) CopyOut(dst []byte, srcOffset int) (int, error) {
 }
 
 // CopyIn copies bytes from src into the buffer, starting at dstOffset.
-// Returns the number of bytes written (min of len(src) and available space).
+// Returns the number of bytes written, the smaller of len(src) and
+// Len()-dstOffset. If that is less than len(src) the rest is dropped WITHOUT an
+// error, so check the count.
 //
 // It is a random-access copy, not an [io.Writer]; the streaming counterpart is
-// [SecureBuffer.ReadFrom]. The exclusive lock is held for the copy,
-// serializing all concurrent writes and preventing races with
-// ReadOnly/ReadWrite page-protection changes.
+// [SecureBuffer.ReadFrom]. Unlike [NewBuffer] it does not wipe src. The
+// exclusive lock is held for the copy, so it waits for in-flight borrows and
+// cannot race a page-protection change.
+//
+// dstOffset must be in [0, Len). Returns [ErrDestroyed], [ErrWiped],
+// [ErrSealed] or [ErrReadOnly] in those states.
 func (s *SecureBuffer) CopyIn(src []byte, dstOffset int) (int, error) {
 	if s == nil || s.bufferState == nil {
 		return 0, ErrDestroyed
@@ -230,12 +236,9 @@ func (s *SecureBuffer) CopyIn(src []byte, dstOffset int) (int, error) {
 	return s.store(s.data[dstOffset:], src)
 }
 
-// ByteAt returns the byte at index i.
-// Returns an error if i is out of range or the buffer has been destroyed.
-//
-// Design note: a conventional implementation panics on a bad index; secmem
-// returns an error instead, honoring the library's "no panics in library
-// code" policy.
+// ByteAt returns the byte at index i. An index outside [0, Len) is an error,
+// not a panic. Returns [ErrDestroyed], [ErrWiped] or [ErrSealed] in those
+// states.
 func (s *SecureBuffer) ByteAt(i int) (byte, error) {
 	if s == nil || s.bufferState == nil {
 		return 0, ErrDestroyed
@@ -263,11 +266,10 @@ func (s *SecureBuffer) ByteAt(i int) (byte, error) {
 	return s.data[i], nil
 }
 
-// SetByteAt sets the byte at index i to v.
-// Returns an error if i is out of range or the buffer has been destroyed.
-//
-// The exclusive lock is held to prevent races with ReadOnly/ReadWrite and
-// with concurrent CopyIn, SetByteAt, ReadFrom and Truncate calls.
+// SetByteAt sets the byte at index i to v. An index outside [0, Len) is an
+// error, not a panic. Returns [ErrDestroyed], [ErrWiped], [ErrSealed] or
+// [ErrReadOnly] in those states. Like [SecureBuffer.CopyIn] it takes the
+// exclusive lock.
 func (s *SecureBuffer) SetByteAt(i int, v byte) error {
 	if s == nil || s.bufferState == nil {
 		return ErrDestroyed
@@ -295,9 +297,10 @@ func (s *SecureBuffer) SetByteAt(i int, v byte) error {
 	return err
 }
 
-// ConstantTimeEqual performs a constant-time comparison of the buffer contents
-// against other. Returns (false, nil) when lengths differ.
-// Returns (false, ErrDestroyed) if the buffer has been destroyed.
+// ConstantTimeEqual compares the buffer contents with other in time that
+// depends on the length but not on the contents. When the lengths differ it
+// returns (false, nil) at once, so the length is not hidden. Returns false with
+// [ErrDestroyed], [ErrWiped] or [ErrSealed] in those states.
 func (s *SecureBuffer) ConstantTimeEqual(other []byte) (bool, error) {
 	if s == nil || s.bufferState == nil {
 		return false, ErrDestroyed
@@ -323,15 +326,19 @@ func (s *SecureBuffer) ConstantTimeEqual(other []byte) (bool, error) {
 	return subtle.ConstantTimeCompare(s.data, other) == 1, nil
 }
 
-// WriteTo implements io.WriterTo. Copies the buffer contents into a temporary
-// heap slice under the read lock, releases the lock, then writes the copy to w.
+// WriteTo implements [io.WriterTo]. It copies the buffer contents into a
+// temporary heap slice under the read lock, releases the lock, then writes the
+// copy to w, so a stalled network peer or slow pipe cannot block Destroy or
+// [WipeAllSecrets].
 //
-// This decouples Destroy from any I/O latency: a stalled network peer or slow
-// pipe no longer prevents Destroy (including the emergency-wipe path) from
-// proceeding. The temporary copy is wiped after the write, on every outcome.
+// While the write is in progress the secret exists in ordinary Go heap memory,
+// which is neither locked nor kept out of core dumps, and which WipeAllSecrets
+// does not reach. That copy is wiped when w.Write returns or panics; copies w
+// makes itself are out of reach. For network or pipe targets, set a write
+// deadline to bound how long it lives.
 //
-// NOTE: For network or pipe targets, wrap w with a write deadline before
-// calling WriteTo to bound the lifetime of the in-flight copy.
+// Returns the error of w.Write, or [ErrDestroyed], [ErrWiped] or [ErrSealed] in
+// those states.
 func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 	if s == nil || s.bufferState == nil {
 		return 0, ErrDestroyed
@@ -505,7 +512,8 @@ func readSource(r io.Reader, dst []byte) (n int, err error) {
 // [SecureBuffer.ReadFrom], which follows [io.ReaderFrom] and reports (0, nil),
 // a constructor can say so. Any other read error is returned with no buffer,
 // [io.ErrUnexpectedEOF] from a source that was cut off included. The data passes
-// through the Go heap on the way, as described at ReadFrom.
+// through the Go heap on the way, as described at ReadFrom. Errors from
+// allocating the buffer are those of [NewEmptyBuffer].
 func NewBufferFromReader(r io.Reader, size int, opts ...Option) (*SecureBuffer, error) {
 	buf, err := NewEmptyBuffer(size, opts...)
 	if err != nil {

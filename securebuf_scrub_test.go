@@ -15,10 +15,9 @@ import (
 // a WithBytesErr callback:
 //   - Does not panic (no stack-manipulation interaction with bufferRWLock)
 //   - Provides access to the correct bytes inside the callback
-//   - Reports secret.Enabled() = true (confirming runtime erasure is active)
+//   - Reports secret.Enabled() = true inside the callback
 //
-// This is the only test that imports runtime/secret. It is build-tagged to
-// ensure the main test suite compiles without GOEXPERIMENT=runtimesecret.
+// The erasure itself is not observed here.
 func TestScrub_WithBytesErr_Integration(t *testing.T) {
 	t.Parallel()
 

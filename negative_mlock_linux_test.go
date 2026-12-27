@@ -47,8 +47,7 @@ const mlockChildInconclusive = 3
 // capability — every root process, including the "root" inside a default
 // container — bypasses RLIMIT_MEMLOCK entirely, so the zero budget below would
 // be silently ignored and this negative test would assert nothing. Dropping it
-// makes the fail-closed contract genuinely testable under root, which is the
-// most common real deployment (root containers, rootless userns "root").
+// makes the fail-closed contract testable under root.
 //
 // Capabilities are per-thread and Go schedules goroutines across threads, so
 // the caller MUST runtime.LockOSThread() first and perform the mlock attempts
@@ -113,9 +112,9 @@ func init() {
 		os.Exit(1)
 	}
 
-	// Probe in the same state must say the allocation was refused. It used
-	// to report an allocation with no protection, and warn that secrets
-	// were on the Go heap, in a process that can hold no secret at all.
+	// Probe in the same state must say the allocation was refused, not
+	// describe an allocation with no protection or warn that secrets are on
+	// the Go heap: this process can hold no secret at all.
 	c := Probe()
 	if c.ProbeErr == nil {
 		os.Stderr.WriteString("Probe under RLIMIT_MEMLOCK=0 has no ProbeErr: " + c.String() + "\n")

@@ -5,10 +5,11 @@ import (
 	"fmt"
 )
 
-// ErrDestroyed is returned by [SecureBuffer], [SecureArena] and [ArenaSlot]
-// methods once the buffer or arena has been destroyed. It is the one sentinel
-// for "this object is dead": [ErrWiped], returned after [WipeAllSecrets],
-// wraps it, so errors.Is(err, ErrDestroyed) holds however the object died.
+// ErrDestroyed is returned by [SecureBuffer], [Secret], [SecureArena] and
+// [ArenaSlot] methods once the buffer or arena has been destroyed. It is the
+// one sentinel for "this object is dead": [ErrWiped], returned after
+// [WipeAllSecrets], wraps it, so errors.Is(err, ErrDestroyed) holds however the
+// object died.
 var ErrDestroyed = errors.New("secmem: secure memory has been destroyed")
 
 // ErrWiped is returned by every borrow, read and mutation after
@@ -26,8 +27,9 @@ var ErrDestroyed = errors.New("secmem: secure memory has been destroyed")
 var ErrWiped = fmt.Errorf(
 	"secmem: buffer was emergency-wiped by WipeAllSecrets and cannot be reused: %w", ErrDestroyed)
 
-// ErrSealed is returned by SecureBuffer access methods when the buffer is in
-// the sealed (PROT_NONE) state. Call [SecureBuffer.Unseal] before accessing.
+// ErrSealed is returned by [SecureBuffer] methods that need the contents or
+// change the protection while the buffer is sealed. Call [SecureBuffer.Unseal]
+// first.
 var ErrSealed = errors.New("secmem: secure buffer is sealed")
 
 // ErrReadOnly is returned by the mutating methods (CopyIn, SetByteAt, Truncate,
@@ -35,21 +37,20 @@ var ErrSealed = errors.New("secmem: secure buffer is sealed")
 // the read-only (PROT_READ) state set by [SecureBuffer.ReadOnly] or
 // [SecureArena.ReadOnly]. Call ReadWrite before mutating.
 //
-// The guard is a memory-safety boundary at the API: a mutating METHOD that
-// wrote through to the PROT_READ page would fault the process, so secmem
-// refuses the write there instead. It cannot cover a write made through the
-// slice a borrowing accessor hands out — [SecureBuffer.WithBytes],
-// [SecureBuffer.WithBytesErr], [ArenaSlot.WithBytes] — because no supported
-// OS has sub-page protection and the accessor cannot know what fn will do
-// with the slice. That write faults. Treat a borrowed slice as read-only for
-// as long as the buffer or slab is; see PITFALLS.md.
+// The guard is at the API: a mutating METHOD that wrote through to the
+// PROT_READ page would fault the process, so secmem refuses the write there
+// instead. It cannot cover a write made through the slice a borrowing accessor
+// hands out — [SecureBuffer.WithBytes], [SecureBuffer.WithBytesErr],
+// [ArenaSlot.WithBytes] — because the accessor cannot know what fn will do with
+// it. That write faults. Treat a borrowed slice as read-only for as long as the
+// buffer or slab is; see PITFALLS.md.
 var ErrReadOnly = errors.New("secmem: secure buffer is read-only — call ReadWrite before mutating")
 
-// ErrArenaFull is returned by SecureArena.Acquire when all slots are in use.
+// ErrArenaFull is returned by [SecureArena.Acquire] when all slots are in use.
 var ErrArenaFull = errors.New("secmem: secure arena is full — no free slots")
 
-// ErrSlotReleased is returned by ArenaSlot methods after the slot has been
-// released via Release(). Calling Release again is a no-op (idempotent).
+// ErrSlotReleased is returned by the borrowing methods of an [ArenaSlot] that
+// has been released. Calling Release again is not an error.
 var ErrSlotReleased = errors.New("secmem: arena slot has been released")
 
 // ErrNoSecureMemory is returned by constructors on platforms with no lockable
@@ -61,13 +62,13 @@ var ErrNoSecureMemory = errors.New(
 
 // ErrIntegrity is returned by [SecureBuffer.Unseal] when the bytes of a sealed
 // buffer are not the bytes [SecureBuffer.Seal] left there: the keyed tag Seal
-// took over the dormant region no longer matches. Something changed memory
-// the process had marked inaccessible — a Rowhammer bit flip, a DRAM soft
-// error, or a write that landed while the buffer was being resealed.
+// took over the dormant region no longer matches. Something changed the bytes
+// after the tag was taken — a Rowhammer bit flip, a DRAM soft error, or a stray
+// write that landed before the page became inaccessible.
 //
 // The buffer stays sealed and keeps refusing; the secret is not handed out
 // in its altered form, because a signature made under a key with one known
-// bit changed leaks that bit of the real key. [SecureBuffer.Destroy] is the
+// bit changed can leak that bit of the real key. [SecureBuffer.Destroy] is the
 // way out, and reports ErrIntegrity too while completing the wipe. A tag that
 // was itself corrupted is indistinguishable from a corrupted secret and is
 // reported the same way: fail closed.
@@ -77,8 +78,8 @@ var ErrIntegrity = errors.New(
 // ErrCanaryViolation is returned by [SecureBuffer.Destroy],
 // [SecureArena.Destroy], [ArenaSlot.Release] and [WipeAllSecrets] when the
 // canary slack adjacent to a secret was overwritten: some code in this
-// process wrote past the end of a buffer or slot. The wipe and release
-// complete regardless — the violation is reported, never left mapped.
+// process wrote past the end of a buffer or slot. The operation completes
+// regardless, the wipe included.
 //
 // This is a memory-safety bug report, not a security breach by itself: treat
 // it like a failed assertion. Find and fix the overflow; do not suppress the

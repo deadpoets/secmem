@@ -25,7 +25,7 @@ import (
 // one running the window. That reads as "not blocked" no matter what the window
 // did. It is a convincing false negative: it passes when the test happens to run
 // on the main thread (a short targeted run) and fails once the suite has spawned
-// enough threads that it does not, which is exactly how it was caught.
+// enough threads that it does not.
 func sigBlkMask(t *testing.T) uint64 {
 	t.Helper()
 	return sigBlkMaskAt(t, "/proc/thread-self/status")
@@ -70,10 +70,12 @@ func sigBit(sig unix.Signal) uint64 { return 1 << (uint(sig) - 1) }
 // the kernel reports SIGURG blocked for the calling thread WHILE fn runs, and
 // not before or after.
 //
-// SIGURG is Go's non-cooperative preemption signal, and its handler
-// (runtime.asyncPreempt) spills the entire register file onto this goroutine's
-// stack. Blocking it is the only thing that prevents that copy; this test is
-// what distinguishes "we called pthread_sigmask" from "the signal is masked".
+// SIGURG is Go's non-cooperative preemption signal. When it lands, the kernel
+// writes the registers to the signal stack, and runtime.asyncPreempt saves them
+// again: the general-purpose ones on this goroutine's stack, the vector ones in
+// a buffer of the P. Blocking the signal keeps the window's registers out of all
+// three. This test is what distinguishes "we called pthread_sigmask" from "the
+// signal is masked".
 //
 // The goroutine must be locked to its thread for any of this to mean anything —
 // a mask is a thread property, and an unpinned goroutine can migrate mid-window
@@ -146,12 +148,10 @@ func TestScrub_NestedWindowsRestoreExactly(t *testing.T) {
 // yield. This runs many concurrent windows against a deliberately GC-heavy
 // workload and requires the whole thing to finish — a regression that made
 // windows unpreemptible would hang here rather than fail quietly.
+//
 // The churn goroutine and the workers are on SEPARATE WaitGroups on purpose.
 // Putting the churner in the same group deadlocks the test itself: it runs until
-// stop closes, stop closes after the wait, and the wait includes the churner. An
-// earlier version did exactly that and looked, convincingly, like the library
-// hanging — the traceback is what told them apart (all eight workers had
-// finished; only the churner and the waiter remained).
+// stop closes, stop closes after the wait, and the wait includes the churner.
 func TestScrub_ConcurrentWindowsUnderGCPressure(t *testing.T) {
 	var workers, churn sync.WaitGroup
 	stop := make(chan struct{})
