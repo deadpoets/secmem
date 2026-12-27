@@ -2,7 +2,6 @@ package secmemcrypto_test
 
 import (
 	"fmt"
-	"log"
 
 	"github.com/deadpoets/secmem"
 	secmemcrypto "github.com/deadpoets/secmem/secmem-crypto"
@@ -17,7 +16,8 @@ import (
 func ExampleBcryptPBKDFInto() {
 	passphrase, err := secmem.NewBuffer([]byte("correct horse battery staple"))
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer passphrase.Destroy()
 
@@ -31,14 +31,16 @@ func ExampleBcryptPBKDFInto() {
 	// oldest-first (see SecureBuffer.LockOrder).
 	keyAndIV, err := secmem.NewEmptyBuffer(48) // 32-byte AES-256 key || 16-byte IV
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer keyAndIV.Destroy()
 
 	if err := passphrase.WithBytesErr(func(p []byte) error {
 		return secmemcrypto.BcryptPBKDFInto(p, salt, rounds, keyAndIV)
 	}); err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 
 	// The derived bytes stay in the buffer — use them inside a borrow. Only
