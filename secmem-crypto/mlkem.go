@@ -56,7 +56,9 @@ import (
 // library's, but it is outside the module Go submits for FIPS 140-3
 // validation. Where a validated module must perform the decapsulation, use
 // [crypto/mlkem] itself in a program built with GOFIPS140=certified or a
-// validated version. [Encapsulate] does use the standard library.
+// validated version. In FIPS 140-3 mode the constructors return [ErrFIPSMode]
+// unless given [AllowOutsideFIPSModule]. [Encapsulate768] does use the standard
+// library.
 //
 // It is not a [crypto.Decapsulator] either, and so not a key crypto/hpke
 // takes: that interface returns the shared key as a heap slice.
@@ -77,6 +79,9 @@ type MLKEM768Key struct {
 // [BufferOptions] for the seed's buffer and those Decapsulate returns.
 func GenerateMLKEM768Key(opts ...Option) (*MLKEM768Key, error) {
 	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: generate ML-KEM-768 key"); err != nil {
+		return nil, err
+	}
 	seedBuf, ek, err := mlkem768.generate(o.buf)
 	if err != nil {
 		return nil, err
@@ -90,16 +95,20 @@ func GenerateMLKEM768Key(opts ...Option) (*MLKEM768Key, error) {
 // owns seedBuf — call [MLKEM768Key.Destroy] to release it. On failure,
 // ownership is not transferred.
 func NewMLKEM768Key(seedBuf *secmem.SecureBuffer, opts ...Option) (*MLKEM768Key, error) {
+	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: new ML-KEM-768 key"); err != nil {
+		return nil, err
+	}
 	ek, err := mlkem768.publicKey(seedBuf)
 	if err != nil {
 		return nil, err
 	}
-	return &MLKEM768Key{seedBuf: seedBuf, ek: ek, buf: resolveOptions(opts).buf}, nil
+	return &MLKEM768Key{seedBuf: seedBuf, ek: ek, buf: o.buf}, nil
 }
 
 // EncapsulationKeyBytes returns a copy of the 1184-byte public ML-KEM-768
 // encapsulation key, which a peer uses to produce ciphertexts (see
-// [Encapsulate]). It is not secret. It was computed once at construction,
+// [Encapsulate768]). It is not secret. It was computed once at construction,
 // so — like [Ed25519Signer.Public] — it keeps working after Destroy and
 // while the seed is sealed, and touches no secret material. Returns an
 // error only on a nil or zero-value receiver.
@@ -131,7 +140,7 @@ func (k *MLKEM768Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, erro
 	return mlkem768.decapsulate(k.seedBuf, k.buf, ciphertext)
 }
 
-// Encapsulate is the sender-side mirror of [MLKEM768Key.Decapsulate]:
+// Encapsulate768 is the sender-side mirror of [MLKEM768Key.Decapsulate]:
 // given a peer's 1184-byte encapsulation key (from their
 // [MLKEM768Key.EncapsulationKeyBytes]), it produces a ciphertext to send to
 // that peer and the freshly generated shared secret, returned in a new
@@ -146,11 +155,11 @@ func (k *MLKEM768Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, erro
 // absorbs it stay on the stack in go1.26, which is wiped and which the
 // collector does not move meanwhile, as for the key types, and the residue
 // test finds none of m, the shared key or the randomness outside locked
-// memory on either kind of build, so Encapsulate is not refused on a legacy
+// memory on either kind of build, so Encapsulate768 is not refused on a legacy
 // build. It does not require (and has no access to) a decapsulation key,
 // which is why it is a free function rather than a method — and why it takes
 // opts itself: they may carry [BufferOptions] for the shared secret's buffer.
-func Encapsulate(encapsulationKey []byte, opts ...Option) (ciphertext []byte, sharedSecret *secmem.SecureBuffer, err error) {
+func Encapsulate768(encapsulationKey []byte, opts ...Option) (ciphertext []byte, sharedSecret *secmem.SecureBuffer, err error) {
 	ek, err := mlkem.NewEncapsulationKey768(encapsulationKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("secmemcrypto: encapsulate: %w", err)

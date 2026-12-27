@@ -35,8 +35,8 @@ mark the stability commitment.
   each ciphertext's recovered message in a heap slice nothing can wipe, so
   decapsulation runs on a copy of its code that keeps the message on the stack
   (`internal/mlkem`, pinned to the original and compared with it). That copy is
-  outside Go's FIPS 140-3 module; where a validated module must decapsulate, use
-  `crypto/mlkem` in a `GOFIPS140` build.
+  outside Go's FIPS 140-3 module, so it is refused in FIPS mode (below); where a
+  validated module must decapsulate, use `crypto/mlkem` in a `GOFIPS140` build.
 - **`secmem-lint`: knows `MLKEM1024Key`.** Calling `Decapsulate` or `Destroy`
   on a key from inside its own `WithSeed` closure is reported.
 - **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
@@ -46,6 +46,22 @@ mark the stability commitment.
 
 ### Changed
 
+- **`secmem-crypto`: `Encapsulate` is now `Encapsulate768`** (breaking), so that
+  neither parameter set is the unnamed default beside `Encapsulate1024`. Rename
+  the call; nothing else about it changed.
+- **`secmem-crypto`: what runs outside Go's FIPS 140-3 module is refused in FIPS
+  mode** (breaking for a program run with `GODEBUG=fips140=on` or `only`, or
+  built with `GOFIPS140`; nothing changes for any other). These return the new
+  `ErrFIPSMode`: every constructor and generator of `Ed25519Signer`,
+  `X25519Key`, `MLKEM768Key`, `MLKEM1024Key` and `MLDSASigner`;
+  `ParsePrivateKey` for an Ed25519 file and `ParsePrivateKeyWithPassphrase` for
+  any; `HMACInto`, `HKDFInto` and their SHA-256 forms; Argon2 and
+  `BcryptPBKDFInto`. They ran silently before, and Go cannot report code outside
+  the standard library. The new option `AllowOutsideFIPSModule` lifts the
+  refusal where validation is not needed.
+- **`secmem-crypto`: `Argon2Into`, `Argon2IntoContext`, `Argon2IDKeyInto` and
+  `Argon2DeriveInto` take `...Option`**, for that option. Existing calls compile
+  unchanged; a variable or interface holding the old function type does not.
 - **`secmem-crypto`: `MLKEM768Key` leaves nothing on the heap either, and is no
   longer refused.** It runs on the same copy of the standard library's code as
   `MLKEM1024Key`, so the message each decapsulation recovers, which gives that
@@ -53,9 +69,9 @@ mark the stability commitment.
   `GenerateMLKEM768Key` and `NewMLKEM768Key` never return `ErrHeapTransients`;
   `AllowHeapTransients` is accepted and does nothing. Keys, ciphertexts and
   seeds are unchanged. **Its decapsulation is now outside Go's FIPS 140-3
-  module, and nothing reports that at run time**, not even
-  `GODEBUG=fips140=only`: a program that needs a validated module to decapsulate
-  must move to `crypto/mlkem` in a `GOFIPS140` build. On Windows a decapsulation
+  module**, so it is refused in FIPS mode (above): a program that needs a
+  validated module to decapsulate must move to `crypto/mlkem` in a `GOFIPS140`
+  build. On Windows a decapsulation
   takes about 86 µs where it took 77, and makes under 2 KB of garbage where it
   made 9.
 - **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
@@ -72,8 +88,8 @@ mark the stability commitment.
 
 ### Fixed
 
-- **`secmem-crypto`: `Encapsulate` could leave its message in freed memory on a
-  legacy build.** The message gives the shared key. A garbage collection during
+- **`secmem-crypto`: `Encapsulate` (now `Encapsulate768`) could leave its
+  message in freed memory on a legacy build.** The message gives the shared key. A garbage collection during
   the call could move the goroutine to a smaller stack and free the old one with
   the message on it. Encapsulation now runs on a stack the collector does not
   move, as the ML-KEM keys and `MLDSASigner` do; on Windows it takes about 57 µs

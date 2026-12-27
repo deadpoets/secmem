@@ -53,7 +53,8 @@ import (
 // every byte, and construction fails if they differ, so a toolchain that
 // lays the key out differently is refused rather than signed with. Because
 // the expansion runs outside the standard library's FIPS 140-3 module, a key
-// built here is, to that module, an imported one.
+// built here is, to that module, an imported one, and in FIPS 140-3 mode the
+// constructors return [ErrFIPSMode] unless given [AllowOutsideFIPSModule].
 //
 // # What it leaves behind
 //
@@ -218,6 +219,9 @@ var errMLDSAParams = errors.New("secmemcrypto: ML-DSA: parameters must be mldsa.
 // takes. opts may carry [BufferOptions] for both of the key's buffers.
 func GenerateMLDSASigner(params mldsa.Parameters, opts ...Option) (*MLDSASigner, error) {
 	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: generate ML-DSA key"); err != nil {
+		return nil, err
+	}
 	if mldsaSet(params) == 0 {
 		return nil, errMLDSAParams
 	}
@@ -249,6 +253,9 @@ func GenerateMLDSASigner(params mldsa.Parameters, opts ...Option) (*MLDSASigner,
 // is not transferred.
 func NewMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, opts ...Option) (*MLDSASigner, error) {
 	o := resolveOptions(opts)
+	if err := o.checkFIPS("secmemcrypto: new ML-DSA key"); err != nil {
+		return nil, err
+	}
 	if mldsaSet(params) == 0 {
 		return nil, errMLDSAParams
 	}

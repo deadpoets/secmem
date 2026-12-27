@@ -36,10 +36,13 @@
 // AEAD: [OpenInto] and [SealFrom] keep the plaintext in locked memory, and
 // [WithAESGCM] lends AES-GCM whose key schedule is wiped when the callback
 // returns. Key agreement: [X25519Key], and ML-KEM (FIPS 203) via
-// [MLKEM768Key] and [MLKEM1024Key], with [Encapsulate] and [Encapsulate1024]
-// for the sender. None is ever refused.
-// Passphrases:
-// [GenerateDicewarePassphrase].
+// [MLKEM768Key] and [MLKEM1024Key], with [Encapsulate768] and [Encapsulate1024]
+// for the sender. None is refused for what it leaves on the heap.
+// Passphrases: [GenerateDicewarePassphrase].
+//
+// Much of this runs outside Go's FIPS 140-3 module. When that module's mode is
+// on, those entry points return [ErrFIPSMode], which lists them, unless given
+// [AllowOutsideFIPSModule].
 //
 // Every type states in its own documentation what it does not cover — the
 // heap transients the standard library makes that no wipe here can reach.
