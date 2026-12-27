@@ -356,17 +356,16 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 	}
 	// Copy under rLock so the snapshot is consistent; release before blocking I/O.
 	tmp := make([]byte, len(s.data))
+	// Deferred so the heap copy is wiped on every outcome — including a
+	// panicking io.Writer, which would otherwise unwind past an inline wipe.
+	defer secureWipeSlice(tmp)
 	copy(tmp, s.data)
 	cerr := s.close()
 	s.mu.rUnlock()
 	if cerr != nil {
-		secureWipeSlice(tmp)
 		return 0, cerr
 	}
 
-	// Deferred so the heap copy is wiped on every outcome — including a
-	// panicking io.Writer, which would otherwise unwind past an inline wipe.
-	defer secureWipeSlice(tmp)
 	n, err := w.Write(tmp)
 	return int64(n), err
 }
