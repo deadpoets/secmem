@@ -301,6 +301,14 @@ func (j *janitor) takeWiped(key uint64) (janitorRegion, bool) {
 // mprotectSecretMem.
 var restoreWriteAccess = mprotectSecretMem
 
+// releaseTestHook, when set, is given each region after its wipe and before
+// anything else that could clear it. That is the only place where reading
+// zeros proves the wipe ran: the madvise that follows already drops the
+// frames of an anonymous mapping, so by the time the quarantine replaces the
+// range there is nothing left to see. Nil in production. Atomic because the
+// cleanup of a buffer some other test dropped can run while a test sets it.
+var releaseTestHook atomic.Pointer[func(secRegion)]
+
 // errWipeSkipped marks the one emergency-path outcome in which the region was
 // NOT wiped: write access could not be restored, the wipe would have faulted,
 // and the region was left exactly as it was. The passes test for it and do not
@@ -395,6 +403,10 @@ func wipeAndFree(region janitorRegion, lockHeld, unmap bool) error {
 		// slice retained past its callback sees zeros rather than faulting on
 		// freed memory.
 		return canaryErr
+	}
+
+	if hook := releaseTestHook.Load(); hook != nil {
+		(*hook)(region.region)
 	}
 
 	// The region holds zeros, and the munmap frees its frames whether or not
