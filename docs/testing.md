@@ -2,7 +2,7 @@
 
 For each security claim secmem makes, this document names the test that checks it,
 or says why no test can and what stands in for one. A claim in the
-[platform matrix](README.md#the-platform-guarantee-matrix) or the godoc with no
+[platform matrix](../README.md#the-platform-guarantee-matrix) or the godoc with no
 entry here is a claim without a test.
 
 Contents:
@@ -116,7 +116,7 @@ is in the module the table is about.
   runtime's own `unexpected fault address` report naming that address plus
   its throw exit status; any other death is inconclusive, and two control
   cases (a plain exit, a nil-dereference panic) pin that. Test harness only;
-  no library path recovers faults. Details in [`WINDOWS.md`](WINDOWS.md).
+  no library path recovers faults. Details in [`windows.md`](windows.md).
 
 ## Core memory hardening
 
@@ -127,7 +127,7 @@ is in the module the table is about.
 | Excluded from core dumps, not inherited across fork, no THP collapse (Linux) | The kernel's `VmFlags` for the secret area must carry `dd` (`VM_DONTDUMP`), `dc` (`VM_DONTCOPY`) and `nh` (`VM_NOHUGEPAGE`), on both tiers. The rule for a missing flag: if `Capabilities` claims the protection, missing is a **failure**; if it does not, the test re-issues the advice to obtain the kernel's refusal and skips with that reason — and if the kernel then accepts it, the allocator's own call was dropped, which fails. Every skip is a named subtest the CI audit sees | `madvise_linux_test.go` |
 | No KSM deduplication of secret pages | `MADV_UNMERGEABLE` only clears `VM_MERGEABLE`, which a fresh mapping never has, so a plain process cannot show anything. A child opts the whole process into KSM with `PR_SET_MEMORY_MERGE` (Linux 6.4+), confirms with a control mapping that the kernel now marks new mappings `mg`, and requires the secret area to lack it. Needs `CAP_SYS_RESOURCE`: skips with `EPERM` unprivileged and runs in the root lane | `madvise_linux_test.go` (`TestMadvise_UnmergeableInForce`) |
 | `memfd_secret` pages are unreadable via `/proc/<pid>/mem` | Reads the buffer's address range through `/proc/self/mem`, requires the read to **fail**, with a control read of ordinary heap that must **succeed** | `memfd_isolation_linux_test.go` |
-| A **separate process** cannot extract a `SecureBuffer` — including root | A victim subprocess holds the secret only in a `memfd_secret` buffer and a twin control marker on the heap; its parent scans the victim's whole address space via both `/proc/<pid>/mem` **and** `process_vm_readv(2)` — the control marker is recovered every time, the secret never, and a direct read of the secret page must be refused outright. Unprivileged, it skips (never fails) when `memfd_secret` or ptrace is unavailable; as root (`euid 0`) every such condition is a **failure**, and the `process_vm_readv` control must succeed. CI runs it both ways (`test` and `test-root-linux`). The `gcore` core-dump variant remains a manual run recorded in [KERNELS.md](KERNELS.md) | `extraction_linux_test.go` |
+| A **separate process** cannot extract a `SecureBuffer` — including root | A victim subprocess holds the secret only in a `memfd_secret` buffer and a twin control marker on the heap; its parent scans the victim's whole address space via both `/proc/<pid>/mem` **and** `process_vm_readv(2)` — the control marker is recovered every time, the secret never, and a direct read of the secret page must be refused outright. Unprivileged, it skips (never fails) when `memfd_secret` or ptrace is unavailable; as root (`euid 0`) every such condition is a **failure**, and the `process_vm_readv` control must succeed. CI runs it both ways (`test` and `test-root-linux`). The `gcore` core-dump variant remains a manual run recorded in [kernels.md](kernels.md) | `extraction_linux_test.go` |
 | Releasing an arena slot zeroes it | The slot is written `0xFF`, released, acquired again and read back as zero. | `securearena_test.go` (`TestArena_ReleaseWipesSlot`) |
 | `Destroy` zeroes the memory, and so does the garbage collector's cleanup | A test hook copies the region after the wipe and before the pages are released. Every byte must be zero, for a buffer that is open, read-only, sealed or closed at rest, on both Linux tiers, and for an arena. Shown to fail with the wipe removed | `destroy_wipe_test.go` |
 | The heap copies in `WriteTo`, `ReadFrom` and `httpauth` are zeroed | The test keeps the slice it was handed and looks at it after the call: for `WriteTo` and `ReadFrom` on success, errors and panics; for `httpauth` on success and error. Shown to fail with each wipe removed | `access_temporaries_test.go`, `httpauth/scratch_test.go` |
@@ -226,7 +226,7 @@ is in the module the table is about.
 | Concurrent Sign is safe | 8×25 concurrent signs and Sign-vs-Destroy races under `-race` | `ed25519_test.go`, `ecdsa_test.go`, `rsa_test.go` |
 | Legacy `ssh-rsa` (SHA-1) is unreachable | Every signing path of an `AsSSH` RSA signer is asserted to offer/use only rsa-sha2 | `ssh_test.go` |
 | In FIPS 140-3 mode nothing runs outside Go's module unless asked to | Every exported function is on one of three lists, and one on none fails the suite. Each gated one is called with the mode forced on and off: it returns `ErrFIPSMode`, leaves the buffer it was given alive and unwritten, and works with `AllowOutsideFIPSModule`; the ones the standard library performs are shown not to be refused. The same checks run in child processes under a real `GODEBUG=fips140=on` and `fips140=only`, and the gate is pinned to `crypto/fips140.Enabled` by identity | `fips_test.go`, `fips_mldsa_test.go` |
-| What each entry point leaves in a live process's memory, per build mode | A separate process freezes one that has used the key and searches all of its memory: see [How the residue scan works](#how-the-residue-scan-works). The result per key type is in [PROTECTION.md](PROTECTION.md) | `secmem-crypto/residue_test.go`, `residue_linux_test.go`, `residue_windows_test.go`, `residue_scenarios_test.go` |
+| What each entry point leaves in a live process's memory, per build mode | A separate process freezes one that has used the key and searches all of its memory: see [How the residue scan works](#how-the-residue-scan-works). The result per key type is in [protection.md](protection.md) | `secmem-crypto/residue_test.go`, `residue_linux_test.go`, `residue_windows_test.go`, `residue_scenarios_test.go` |
 | RSA and ECDSA keys are refused where their heap copies are never erased | The shipped policy is pinned to `secmem.RuntimeSecretActive` by identity and by value, so a permissive default fails the suite. Under a refusing policy all four constructors return `ErrHeapTransients` before reading their input and without taking ownership of a buffer, the parsers refuse RSA and EC files through both entry points while Ed25519 files parse, `AllowHeapTransients` admits all of them, and the X25519 and ML-KEM constructors and `Encapsulate768`, which are not gated, succeed. Shown to fail against a permissive default and a parser that drops the option; run on a real `GOEXPERIMENT=runtimesecret` build as well as a legacy one | `policy_test.go`; the SSH agent example's `TestAdd_ECDSARefusedWithoutOptIn` |
 
 ### How the residue scan works
@@ -304,7 +304,7 @@ stand-in, and are not measured directly.
   One residue source is documented rather than closed by `Scrub`: the `ucontext`
   the kernel writes to the signal stack on a synchronous fault, a constraint of
   the OS. It is described in the [stack-residue
-  section](THREAT-MODEL.md#stack-residue-what-scrub-reaches-and-what-it-does-not)
+  section](threat-model.md#stack-residue-what-scrub-reaches-and-what-it-does-not)
   of the threat model.
 - **Constant-time comparison is structural, not timing-measured.**
   `ConstantTimeEqual` (buffer and `Secret`) delegates to
@@ -329,7 +329,7 @@ stand-in, and are not measured directly.
   are never erased (`policy_test.go` proves the refusal, not the erasure).
 - **That a locked page stays off the disk in hibernation is not tested, because it
   is not true.** See
-  [THREAT-MODEL.md](THREAT-MODEL.md#what-secmem-does-not-protect-against--on-any-platform).
+  [threat-model.md](threat-model.md#what-secmem-does-not-protect-against--on-any-platform).
   That Linux refuses to hibernate while `memfd_secret` memory exists is the
   kernel's documented behaviour and has not been tested here.
 - **secmem is not a FIPS 140-validated module.** The crypto known-answer tests

@@ -2,7 +2,7 @@ name: argon2-workspace tests ran
 description: >-
   A skipped test is invisible in a plain `go test` run, and the locked
   Argon2 workspace tests skip on lock refusal by convention (an environment
-  condition, per TESTING.md). On a hosted runner that can lock memory a skip
+  condition, per docs/testing.md). On a hosted runner that can lock memory a skip
   is therefore a finding, not noise: it means the runner's lock budget or the
   allocator changed and the workspace path silently stopped being tested.
   This step re-runs just those tests verbosely and fails on any SKIP, and on

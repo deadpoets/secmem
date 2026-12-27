@@ -1,12 +1,12 @@
 # Common pitfalls
 
 These mistakes compile, look fine, and defeat the protection.
-[`secmem-lint`](secmem-lint/) catches the common shapes of the first two. It does
+[`secmem-lint`](../secmem-lint/) catches the common shapes of the first two. It does
 not catch every shape, and its README lists the ones it does.
 
 Each entry is the mistake, why it defeats the protection, and the correct
 form. The code is for `v1.0.0-rc.5`; `v0.8` [differs in a few
-places](README.md#install).
+places](../README.md#install).
 
 ## 1. Letting the secret slice escape the borrow
 
@@ -76,7 +76,7 @@ buf.WithBytes(func(b []byte) {
 Why it matters: the redaction lives on the wrapper type, not on the bytes.
 The moment you borrow the raw bytes and hand *those* to a formatter, you have
 opted out. For defense in depth on everything else your program logs, route
-`slog` through [`redact.NewHandler`](redact/) so credential-shaped strings, and
+`slog` through [`redact.NewHandler`](../redact/) so credential-shaped strings, and
 any attribute whose *key* is credential-shaped (`password`, `token`, `api_key`,
 …) whatever its value looks like, are sanitized even when they reach the log
 by another path. It is a backstop: a value split from its key across two
@@ -143,7 +143,7 @@ if err := buf.SetByteAt(0, 0xFF); err != nil { return err }
 
 Why it matters: `ReadOnly` and `Seal` are protections you asked for; the
 mutating methods refuse rather than silently succeeding (and rather than
-faulting on the protected page — see DESIGN.md). Always check the returned
+faulting on the protected page — see design.md). Always check the returned
 error; a refused mutation that you treat as done is a logic bug.
 
 The refusal covers the *methods*. It cannot cover a write you make through the
@@ -184,7 +184,7 @@ if err := secmemcrypto.Argon2DeriveInto(pw, salt, key); err != nil { return err 
 Why it matters: a KDF's output is as sensitive as the key it produces.
 `secmem-crypto`'s `*Into` helpers write the derived material directly into a
 `SecureBuffer` so it is never a heap `[]byte` you have to clean up by hand.
-See [`examples/password-login`](examples/password-login/) for the full flow.
+See [`examples/password-login`](../examples/password-login/) for the full flow.
 
 The same goes for copying a secret out of its buffer:
 
@@ -395,7 +395,7 @@ anything that signs continuously it only hides the problem. Building with the
 experiment helps little there, because the copies exist until the next
 collection. If you pass the option, record it as a residual; see [the
 `secmem-crypto`
-README](secmem-crypto/README.md#rsasigner-and-ecdsasigner-on-a-legacy-build).
+README](../secmem-crypto/README.md#rsasigner-and-ecdsasigner-on-a-legacy-build).
 
 ## 12. Keeping a `cipher.AEAD` for the life of a session
 
@@ -429,4 +429,4 @@ about 2.4 µs to seal 1 KiB against 0.2 µs on a kept AEAD, measured by
 
 ---
 
-Run `go vet ./...` and [`secmem-lint`](secmem-lint/) in CI.
+Run `go vet ./...` and [`secmem-lint`](../secmem-lint/) in CI.

@@ -43,7 +43,7 @@ var ErrSealed = errors.New("secmem: secure buffer is sealed")
 // hands out — [SecureBuffer.WithBytes], [SecureBuffer.WithBytesErr],
 // [ArenaSlot.WithBytes] — because the accessor cannot know what fn will do with
 // it. That write faults. Treat a borrowed slice as read-only for as long as the
-// buffer or slab is; see PITFALLS.md.
+// buffer or slab is; see docs/pitfalls.md.
 var ErrReadOnly = errors.New("secmem: secure buffer is read-only — call ReadWrite before mutating")
 
 // ErrArenaFull is returned by [SecureArena.Acquire] when all slots are in use.

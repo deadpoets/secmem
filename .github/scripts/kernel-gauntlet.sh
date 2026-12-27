@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kernel-gauntlet.sh — the run a KERNELS.md row records, on the machine it
+# kernel-gauntlet.sh — the run a docs/kernels.md row records, on the machine it
 # describes.
 #
 #   bash .github/scripts/kernel-gauntlet.sh [out-dir]
@@ -29,7 +29,7 @@
 # wants. GAUNTLET_RELEASED=1 tests it against the core its go.mod names, the
 # way a consumer builds it; use that on a checkout of a released tag.
 #
-# It prints a stage table and a draft KERNELS.md row, and leaves every log in
+# It prints a stage table and a draft docs/kernels.md row, and leaves every log in
 # the output directory. It exits non-zero if any stage failed; a stage that was
 # NOT RUN makes the verdict INCOMPLETE but does not fail the exit. The row is a
 # draft: a human reads the logs before it goes in the file.
@@ -173,7 +173,7 @@ if [ $failed -gt 0 ]; then verdict="FAIL"; elif [ $notrun -gt 0 ]; then verdict=
   echo
   for i in "${!names[@]}"; do printf '%-28s %s\n' "${names[$i]}" "${results[$i]}"; done
   echo
-  echo "Draft KERNELS.md row (read the logs first):"
+  echo "Draft docs/kernels.md row (read the logs first):"
   echo "| $(date -u +%Y-%m-%d) | $(uname -r) | $(go env GOARCH) | <environment> | $secretmem | $verdict · $n/3 |"
 } > "$out/summary.txt"
 echo

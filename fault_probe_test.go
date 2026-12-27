@@ -7,7 +7,7 @@
 // Go runtime bug on windows/amd64 with AMX-capable CPUs: the OS exception frame
 // overruns the 4 KiB the runtime reserves below a goroutine stack and corrupts
 // the heap beneath it (golang/go#81238; see "Go runtime fault-recovery bug" in
-// WINDOWS.md). Nothing outside _test.go files arms SetPanicOnFault, so this is
+// docs/windows.md). Nothing outside _test.go files arms SetPanicOnFault, so this is
 // a test-harness hazard, not a library one.
 //
 // So each probe runs in a re-exec'd child that does nothing else: it announces

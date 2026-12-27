@@ -38,7 +38,7 @@ func firstNonZero(b []byte) int {
 //     must read back zero.
 //
 // Destroy's own wipe cannot be read back by construction (the munmap follows
-// it — TESTING.md, "Deliberately not proven"), which is why the arena's
+// it — docs/testing.md, "Deliberately not proven"), which is why the arena's
 // release path stands in for it, as in TestArena_ReleaseWipesSlot. An
 // allocation failure is an environment condition and skips, loudly — never
 // a silent return that would leave the target looking exercised.

@@ -50,7 +50,7 @@ type Capabilities struct {
 	// Linux amd64/arm64 only, kernel 5.14+ with CONFIG_SECRETMEM; before 6.5
 	// it also has to be switched on with the boot option secretmem.enable=y,
 	// and on arm64 the kernel needs rodata=full or equivalent (see
-	// KERNELS.md). It can fail per-allocation.
+	// docs/kernels.md). It can fail per-allocation.
 	MemfdSecret bool
 
 	// NoDump reports the allocation is excluded from crash dumps: on Linux,
@@ -268,7 +268,7 @@ func probeWith(alloc func(int) (secRegion, []byte, allocInfo, error)) Capabiliti
 // force, and for the [WithUnauthenticatedSeal] opt-out, roughly most severe
 // first. An empty slice means none is missing; it says nothing about the opt-in
 // ones ([WithClosedAtRest], [HardenProcess]) being absent, nor that the secret is safe from
-// everything (see THREAT-MODEL.md). Intended for startup logging:
+// everything (see docs/threat-model.md). Intended for startup logging:
 //
 //	for _, w := range secmem.Probe().Warnings() {
 //	    slog.Warn("secmem", "degradation", w)

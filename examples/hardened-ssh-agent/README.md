@@ -137,7 +137,7 @@ like a credential.
 
 ## Threat model
 
-Inherited from [secmem's threat model](../../THREAT-MODEL.md): this defends key
+Inherited from [secmem's threat model](../../docs/threat-model.md): this defends key
 *confidentiality at rest in memory* against swap, dumps, same-user memory
 readers, stray in-process reads, and post-exit remanence. It does **not** defend
 against code execution inside the agent process (which can call `Unseal` like
