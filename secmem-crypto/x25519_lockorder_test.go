@@ -2,6 +2,7 @@ package secmemcrypto
 
 import (
 	"bytes"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -153,13 +154,19 @@ func TestX25519Key_ConstantTimeEqual_AcquiresInLockOrder(t *testing.T) {
 		t.Skipf("Seal (needed to make the lower-ordinal acquire fail fast): %v", err)
 	}
 
-	returned := make(chan bool, 1)
-	go func() { returned <- hi.ConstantTimeEqual(lo) }() // receiver is the higher ordinal
+	returned := make(chan error, 1)
+	go func() { // receiver is the higher ordinal
+		equal, err := hi.ConstantTimeEqual(lo)
+		if equal {
+			err = errors.New("two different keys, one sealed, compared equal")
+		}
+		returned <- err
+	}()
 
 	select {
-	case equal := <-returned:
-		if equal {
-			t.Error("ConstantTimeEqual returned true for two different, one sealed, keys")
+	case err := <-returned:
+		if !errors.Is(err, secmem.ErrSealed) {
+			t.Errorf("ConstantTimeEqual with one key sealed: %v, want ErrSealed", err)
 		}
 	case <-time.After(5 * time.Second):
 		cleanup() // unwedge before failing, so the deferred Destroy cannot hang

@@ -50,8 +50,8 @@ func TestX25519Key_SealedBuffer(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Errorf("sealed WithScalar: error = %v, want ErrSealed", err)
 	}
-	if k.ConstantTimeEqual(k) {
-		t.Error("ConstantTimeEqual on a sealed key returned true, want false")
+	if eq, err := k.ConstantTimeEqual(k); eq || !errors.Is(err, secmem.ErrSealed) {
+		t.Errorf("ConstantTimeEqual on a sealed key = %v, %v, want false, ErrSealed", eq, err)
 	}
 
 	if err := buf.Unseal(); err != nil {
@@ -62,8 +62,8 @@ func TestX25519Key_SealedBuffer(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Errorf("PublicKey after Unseal failed: %v", err)
 	}
-	if !k.ConstantTimeEqual(k) {
-		t.Error("ConstantTimeEqual on a live key (self) returned false, want true")
+	if eq, err := k.ConstantTimeEqual(k); err != nil || !eq {
+		t.Errorf("ConstantTimeEqual on a live key (self) = %v, %v, want true, nil", eq, err)
 	}
 }
 

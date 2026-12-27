@@ -194,17 +194,21 @@ func (k *X25519Key) WithScalar(fn func(scalar []byte) error) error {
 }
 
 // ConstantTimeEqual reports, in constant time, whether k and other hold the same
-// scalar. Returns false if either key is nil, destroyed, or sealed.
-func (k *X25519Key) ConstantTimeEqual(other *X25519Key) bool {
+// scalar. If either key cannot be read it returns false and an error: one
+// wrapping [secmem.ErrDestroyed] for a nil or destroyed key, or
+// [secmem.ErrSealed] for a sealed one. Check the error first; without it, two
+// copies of one key would look like different keys whenever one is sealed.
+func (k *X25519Key) ConstantTimeEqual(other *X25519Key) (bool, error) {
 	if k == nil || other == nil || k.scalarBuf == nil || other.scalarBuf == nil {
-		return false
+		return false, fmt.Errorf("secmemcrypto: compare x25519 keys: %w", secmem.ErrDestroyed)
 	}
 	if k.scalarBuf == other.scalarBuf {
-		// Same backing buffer — equal by identity, which also avoids a
-		// re-entrant read lock. A destroyed or sealed buffer is not "equal",
-		// matching the distinct-key path below (where those states surface as
-		// ErrDestroyed/ErrSealed and yield false).
-		return !k.scalarBuf.IsDestroyed() && !k.scalarBuf.IsSealed()
+		// Same backing buffer: equal by identity, if it can be read. One
+		// borrow finds out; a second would be a re-entrant read lock.
+		if err := k.scalarBuf.WithBytesErr(checkX25519Scalar); err != nil {
+			return false, fmt.Errorf("secmemcrypto: compare x25519 keys: %w", err)
+		}
+		return true, nil
 	}
 	// Acquire the two read locks in a FIXED GLOBAL ORDER. Taking them in
 	// argument order is an ABBA deadlock: k.ConstantTimeEqual(other) and
@@ -226,11 +230,17 @@ func (k *X25519Key) ConstantTimeEqual(other *X25519Key) bool {
 	var equal bool
 	err := first.WithBytesErr(func(a []byte) error {
 		return second.WithBytesErr(func(b []byte) error {
+			if err := errors.Join(checkX25519Scalar(a), checkX25519Scalar(b)); err != nil {
+				return err
+			}
 			equal = subtle.ConstantTimeCompare(a, b) == 1
 			return nil
 		})
 	})
-	return err == nil && equal
+	if err != nil {
+		return false, fmt.Errorf("secmemcrypto: compare x25519 keys: %w", err)
+	}
+	return equal, nil
 }
 
 // Destroy wipes and releases the underlying scalar buffer. Destroy is
