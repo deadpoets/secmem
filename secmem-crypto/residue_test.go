@@ -37,6 +37,7 @@ package secmemcrypto
 import (
 	"bufio"
 	"bytes"
+	"crypto/mlkem"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -264,7 +265,7 @@ func TestKeyResidue_UnderCollections(t *testing.T) {
 				if v := coreReleaseVersion(); !sc.heldStack && v != "" && releaseBefore(v, scrubHoldsSince) {
 					t.Skipf("this module resolves core %s; Scrub keeps the collector from moving the stack from %s", v, scrubHoldsSince)
 				}
-				secret, aux, pats := sc.material(t)
+				secret, aux, pats := drawMaterial(t, sc)
 				v := startResidueVictim(t, exe, sc, secret, aux)
 				if deep {
 					v.do('p')
@@ -471,6 +472,63 @@ func startResidueVictim(t *testing.T, exe string, sc residueScenario, secret, au
 	}
 }
 
+// drawMaterial is sc.material, drawn again while a pattern of it has too few
+// distinct bytes to search for. Some encodings of a random key are like that by
+// chance, because their bytes are not uniform: a 16-byte window of ML-KEM's s
+// (12-bit coefficients in 16 bits) about once in 15 000, of ML-DSA's polynomials
+// once in 8 000, of base64 once in 9 000. A scenario has several windows, up to
+// some dozens for ML-DSA.
+func drawMaterial(t *testing.T, sc residueScenario) (secret, aux []byte, pats []residuePattern) {
+	t.Helper()
+	var err error
+	for range 20 {
+		secret, aux, pats = sc.material(t)
+		if _, err = residueWindows(pats); err == nil {
+			return secret, aux, pats
+		}
+	}
+	t.Fatalf("%s: no searchable secret in 20 draws: %v", sc.name, err)
+	return nil, nil, nil
+}
+
+// TestDrawMaterial starts from ML-KEM-768 keys whose secret vector begins or
+// ends with too few distinct bytes. They are ordinary keys, found by counting
+// seeds up from zero.
+func TestDrawMaterial(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seed uint64
+	}{{"weak head", 18502}, {"weak tail", 7497}} {
+		t.Run(tc.name, func(t *testing.T) {
+			draws := 0
+			sc := residueScenario{name: tc.name, material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+				draws++
+				seed := residueRandom(t, mlkem.SeedSize)
+				if draws == 1 {
+					clear(seed)
+					binary.LittleEndian.PutUint64(seed, tc.seed)
+				}
+				dk, err := mlkem.NewDecapsulationKey768(seed)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pats := []residuePattern{{"s", mlkemSecretVector(t, 3, dk)}}
+				if _, err := residueWindows(pats); draws == 1 && err == nil {
+					t.Fatal("the first key is searchable, so this test checks nothing")
+				}
+				return seed, nil, pats
+			}}
+			_, _, pats := drawMaterial(t, sc)
+			if _, err := residueWindows(pats); err != nil {
+				t.Errorf("drew a secret that cannot be searched for: %v", err)
+			}
+			if draws < 2 {
+				t.Errorf("%d draws; the first key had to be refused", draws)
+			}
+		})
+	}
+}
+
 func runResidueScenario(t *testing.T, exe string, sc residueScenario) {
 	if v := coreReleaseVersion(); sc.minCore != "" && v != "" && releaseBefore(v, sc.minCore) {
 		t.Skipf("this module resolves core %s; the scenario's class depends on behaviour first released in %s", v, sc.minCore)
@@ -480,7 +538,7 @@ func runResidueScenario(t *testing.T, exe string, sc residueScenario) {
 		class = residueControlSpill
 		t.Logf("%s: Scrub does not suppress asynchronous preemption on %s, so this scenario asserts the spill class: the copies are expected", sc.name, runtime.GOOS)
 	}
-	secret, aux, pats := sc.material(t)
+	secret, aux, pats := drawMaterial(t, sc)
 	v := startResidueVictim(t, exe, sc, secret, aux)
 	rs := secmem.RuntimeSecretActive()
 
