@@ -107,10 +107,11 @@
 //     method values. The read-only inspectors count too: the lock is
 //     writer-preferring, so a nested read deadlocks once a writer is queued.
 //     A secmem-crypto key borrows its own buffer to sign, agree, decapsulate
-//     or marshal, so Sign, SignMessage, SharedSecret, PublicKey, Decapsulate
-//     and the Marshal methods inside the key's own WithSeed / WithScalar /
-//     WithDER are flagged; Public, Equal and EncapsulationKeyBytes read the
-//     cached public half and are not. The methods are classified per type
+//     or marshal, so Sign, SignMessage, SharedSecret, Decapsulate, Seal,
+//     Unseal and the Marshal methods inside the key's own WithSeed /
+//     WithScalar / WithDER are flagged; Public, PublicKey, Equal and
+//     EncapsulationKeyBytes read the cached public half and are not. The
+//     buffer Secret.Buffer returns is the Secret. The methods are classified per type
 //     (methodLocks in reentrancy.go); through an interface the name decides.
 //   - inside an ArenaSlot borrow: Release on the same slot, and Destroy /
 //     ReadOnly / ReadWrite on the slot's arena when the slot came from

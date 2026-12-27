@@ -25,7 +25,7 @@ const (
 // "import/path.Type" and then by method name. The key is the type because a
 // name means different things on different types: Destroy on a key and on a
 // buffer both take the lock, but ConstantTimeEqual, Sign or PublicKey are
-// each one type's method, and Public is lock-free where PublicKey is not.
+// each only some types' methods.
 //
 // Both classes are listed, so that a method missing from the table is a
 // method nobody has looked at: the table test fails for any exported method
@@ -69,9 +69,13 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 	secmemPkg + ".Secret": {
 		// A Secret forwards to its buffer. ConstantTimeEqual borrows it even
 		// when both operands are the same Secret.
-		"WithBytes": takesLock, "ConstantTimeEqual": takesLock, "WriteTo": takesLock, "Destroy": takesLock,
+		"WithBytes": takesLock, "WithBytesErr": takesLock,
+		"ConstantTimeEqual": takesLock, "WriteTo": takesLock, "Destroy": takesLock,
 
-		"String": lockFree, "GoString": lockFree, "LogValue": lockFree,
+		// Buffer hands out the pointer and does nothing with it. What is
+		// called on the result is checked as a call on the Secret (secretOf).
+		"Buffer": lockFree,
+		"String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 		"MarshalText": lockFree, "MarshalJSON": lockFree,
 	},
 
@@ -81,7 +85,7 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 	// takes the same lock exclusively. What reads only the public half
 	// captured at construction is lock-free.
 	cryptoPkg + ".Ed25519Signer": {
-		"WithSeed": takesLock, "Destroy": takesLock,
+		"WithSeed": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
 		"Sign": takesLock, "SignMessage": takesLock,
 		"MarshalOpenSSHPrivateKey":                     takesLock,
 		"MarshalOpenSSHPrivateKeyWithPassphrase":       takesLock,
@@ -93,27 +97,31 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"Public": lockFree, "Equal": lockFree,
 	},
 	cryptoPkg + ".ECDSASigner": {
-		"WithScalar": takesLock, "Destroy": takesLock, "Sign": takesLock,
+		"WithScalar": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
+		"Sign": takesLock,
 
 		"Public": lockFree, "Equal": lockFree,
 	},
 	cryptoPkg + ".RSASigner": {
-		"WithDER": takesLock, "Destroy": takesLock, "Sign": takesLock,
+		"WithDER": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
+		"Sign": takesLock,
 
 		"Public": lockFree, "Equal": lockFree,
 	},
 	cryptoPkg + ".X25519Key": {
-		// PublicKey is recomputed from the scalar on every call, unlike the
-		// signers' cached Public. ConstantTimeEqual borrows both keys, and
-		// on the same key still takes the read lock to inspect it.
-		"WithScalar": takesLock, "Destroy": takesLock, "ConstantTimeEqual": takesLock,
-		"PublicKey": takesLock, "SharedSecret": takesLock,
+		// ConstantTimeEqual borrows both keys, and on the same key still
+		// takes the read lock to inspect it.
+		"WithScalar": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
+		"ConstantTimeEqual": takesLock, "SharedSecret": takesLock,
 		"MarshalPKCS8PrivateKey":                     takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
+
+		"PublicKey": lockFree,
 	},
 	cryptoPkg + ".MLKEM768Key": {
-		"WithSeed": takesLock, "Destroy": takesLock, "Decapsulate": takesLock,
+		"WithSeed": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
+		"Decapsulate":                                takesLock,
 		"MarshalPKCS8PrivateKey":                     takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
@@ -121,7 +129,8 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"EncapsulationKeyBytes": lockFree,
 	},
 	cryptoPkg + ".MLKEM1024Key": {
-		"WithSeed": takesLock, "Destroy": takesLock, "Decapsulate": takesLock,
+		"WithSeed": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
+		"Decapsulate":                                takesLock,
 		"MarshalPKCS8PrivateKey":                     takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,

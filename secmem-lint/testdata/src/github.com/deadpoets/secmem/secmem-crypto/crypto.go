@@ -53,10 +53,10 @@ func (s *ECDSASigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOp
 
 type X25519Key struct{}
 
-func (k *X25519Key) WithScalar(fn func(scalar []byte) error) error { return nil }
-func (k *X25519Key) Destroy() error                                { return nil }
-func (k *X25519Key) PublicKey() ([32]byte, error)                  { return [32]byte{}, nil }
-func (k *X25519Key) ConstantTimeEqual(other *X25519Key) bool       { return false }
+func (k *X25519Key) WithScalar(fn func(scalar []byte) error) error    { return nil }
+func (k *X25519Key) Destroy() error                                   { return nil }
+func (k *X25519Key) PublicKey() ([32]byte, error)                     { return [32]byte{}, nil }
+func (k *X25519Key) ConstantTimeEqual(other *X25519Key) (bool, error) { return false, nil }
 
 func (k *X25519Key) SharedSecret(peerPub [32]byte) (*secmem.SecureBuffer, error) {
 	return nil, nil
@@ -193,3 +193,17 @@ func (k *MLKEM1024Key) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []b
 func (k *X25519Key) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
 	return nil, nil
 }
+
+// Seal and Unseal, on every key type.
+func (s *Ed25519Signer) Seal() error   { return nil }
+func (s *Ed25519Signer) Unseal() error { return nil }
+func (s *ECDSASigner) Seal() error     { return nil }
+func (s *ECDSASigner) Unseal() error   { return nil }
+func (s *RSASigner) Seal() error       { return nil }
+func (s *RSASigner) Unseal() error     { return nil }
+func (k *X25519Key) Seal() error       { return nil }
+func (k *X25519Key) Unseal() error     { return nil }
+func (k *MLKEM768Key) Seal() error     { return nil }
+func (k *MLKEM768Key) Unseal() error   { return nil }
+func (k *MLKEM1024Key) Seal() error    { return nil }
+func (k *MLKEM1024Key) Unseal() error  { return nil }

@@ -357,3 +357,13 @@ func notASecret(o other) {
 	defer o.Destroy()
 	os.Exit(1) // ok: not a secmem type
 }
+
+// throughSecretBuffer: destroying a Secret's buffer destroys the Secret.
+func throughSecretBuffer(s secmem.Secret, n int) {
+	defer s.Destroy()
+	if n == 0 {
+		os.Exit(1) // want `without running the deferred s.Destroy\(\)`
+	}
+	_ = s.Buffer().Destroy()
+	os.Exit(1) // ok
+}

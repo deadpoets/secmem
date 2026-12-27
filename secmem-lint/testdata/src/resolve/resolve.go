@@ -218,3 +218,20 @@ func methodValueSometimesBorrow(buf *secmem.SecureBuffer, cond bool, plain func(
 	}
 	_ = f(func(b []byte) { sink = b })
 }
+
+// secretBorrows: Secret.WithBytesErr, and a borrow through Secret.Buffer, are
+// under the same rules as a borrow of a SecureBuffer.
+func secretBorrows(s secmem.Secret) {
+	var kept []byte
+	_ = s.WithBytesErr(func(b []byte) error {
+		_ = string(b) // want `secmem-lint: string\(\) copies borrowed secret bytes`
+		kept = b      // want `secmem-lint: borrowed secret bytes assigned to a variable outside the closure`
+		return nil
+	})
+	_ = s.Buffer().WithBytes(func(b []byte) {
+		kept = append(kept, b...) // want `secmem-lint: append\(\) copies borrowed secret bytes`
+	})
+	_, _ = s.Buffer().ExposeString() // want `ExposeString`
+	dst := make([]byte, 32)
+	_, _ = s.Buffer().CopyOut(dst, 0) // want `CopyOut copies the secret into dst`
+}

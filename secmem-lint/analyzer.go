@@ -12,6 +12,7 @@ import (
 	"golang.org/x/tools/go/analysis/passes/ctrlflow"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 const (
@@ -564,7 +565,7 @@ func (c *checker) receiverKey(expr ast.Expr, depth int) ([]types.Object, bool) {
 			return nil, false
 		}
 		if v, ok := obj.(*types.Var); ok && depth < maxAliasDepth {
-			if def, ok := c.defs.singleDef(v); ok && isReceiverShaped(def) {
+			if def, ok := c.defs.singleDef(v); ok && (isReceiverShaped(def) || c.secretOf(def) != nil) {
 				return c.receiverKey(def, depth+1)
 			}
 		}
@@ -572,6 +573,11 @@ func (c *checker) receiverKey(expr ast.Expr, depth int) ([]types.Object, bool) {
 
 	case *ast.ParenExpr:
 		return c.receiverKey(e.X, depth)
+
+	case *ast.CallExpr:
+		if secret := c.secretOf(e); secret != nil {
+			return c.receiverKey(secret, depth)
+		}
 
 	case *ast.StarExpr:
 		// (*p).WithBytes(...) names the same buffer as p.WithBytes(...).
@@ -596,6 +602,26 @@ func (c *checker) receiverKey(expr ast.Expr, depth int) ([]types.Object, bool) {
 		return append(key, field), true
 	}
 	return nil, false
+}
+
+// secretOf returns s when expr is s.Buffer() on a secmem.Secret, which returns
+// the buffer s is made of, and nil for anything else.
+func (c *checker) secretOf(expr ast.Expr) ast.Expr {
+	call, ok := unparen(expr).(*ast.CallExpr)
+	if !ok || !isSecretBuffer(c.pass, call) {
+		return nil
+	}
+	if sel, ok := unparen(call.Fun).(*ast.SelectorExpr); ok {
+		return sel.X
+	}
+	return nil
+}
+
+// isSecretBuffer reports whether call is Secret.Buffer.
+func isSecretBuffer(pass *analysis.Pass, call *ast.CallExpr) bool {
+	fn := typeutil.StaticCallee(pass.TypesInfo, call)
+	return fn != nil && fn.Name() == "Buffer" && fn.Signature().Recv() != nil &&
+		namedTypeKey(fn.Signature().Recv().Type()) == secmemPkg+".Secret"
 }
 
 // isReceiverShaped reports whether expr is a plain name / field / deref chain —

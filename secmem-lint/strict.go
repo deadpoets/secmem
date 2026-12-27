@@ -195,6 +195,7 @@ func isErrorType(t types.Type) bool {
 
 // isLibraryCall reports whether call resolves to a function declared in secmem or
 // secmem-crypto — so we know the returned resource is freshly owned by the caller.
+// Secret.Buffer is the exception: the Secret still owns what it returns.
 func isLibraryCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	var id *ast.Ident
 	switch fun := call.Fun.(type) {
@@ -206,7 +207,7 @@ func isLibraryCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 		return false
 	}
 	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
-	if !ok || fn.Pkg() == nil {
+	if !ok || fn.Pkg() == nil || isSecretBuffer(pass, call) {
 		return false
 	}
 	pkg := fn.Pkg().Path()
