@@ -50,51 +50,16 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
       - uses: ./.github/actions/setup-workspace
+      # The script walks packages and targets; `make fuzz` runs the same one.
       - name: fuzz each target in each package
-        working-directory: ${{ matrix.module }}
         env:
           FUZZTIME: ${{ github.event.inputs.fuzztime || '3m' }}
+          MODULE: ${{ matrix.module }}
         run: |
           set -uo pipefail
           failed=0
-          ran=0
-          # `go test -fuzz` accepts exactly one package, and `-list` over a
-          # multi-package pattern drops the package boundary, so walk packages.
-          if ! pkgs=$(go list ./...); then
-            echo "::error::go list ./... failed in ${{ matrix.module }}; nothing was fuzzed"
-            exit 1
-          fi
-          for pkg in $pkgs; do
-            # List, THEN filter, with a verdict for each. A package that no
-            # longer compiles fails the listing; a package with no FuzzXxx makes
-            # the filter match nothing. Both leave the target set empty, and an
-            # earlier `list | grep || true` folded them into one green outcome:
-            # a module that had stopped compiling fuzzed nothing and passed.
-            # Only the second is fine.
-            if ! list=$(go test -list '^Fuzz' "$pkg" 2>&1); then
-              echo "::error::listing fuzz targets in $pkg failed"
-              echo "$list"
-              failed=1
-              continue
-            fi
-            mapfile -t targets < <(grep '^Fuzz' <<<"$list" || true)
-            for t in "${targets[@]}"; do
-              ran=$((ran + 1))
-              echo "::group::fuzz $t in $pkg for $FUZZTIME"
-              if ! go test -run '^$' -fuzz "^${t}$" -fuzztime "$FUZZTIME" "$pkg"; then
-                echo "::error::fuzz target $t in $pkg failed"
-                failed=1
-              fi
-              echo "::endgroup::"
-            done
-          done
-          # Both fuzzed modules have targets, so zero targets is never an empty
-          # module: discovery broke, or every package stopped compiling. A
-          # nightly that fuzzed nothing must not be green.
-          if [ "$ran" -eq 0 ]; then
-            echo "::error::no fuzz target ran in ${{ matrix.module }}"
-            failed=1
-          fi
+          bash .github/scripts/fuzz.sh "$MODULE" || failed=1
+          cd "$MODULE" || exit 1
           # Stage every NEW file under testdata/fuzz. Committed seeds are
           # tracked, so the untracked set is exactly the inputs Go just wrote.
           stage="$RUNNER_TEMP/fuzz-failures"
