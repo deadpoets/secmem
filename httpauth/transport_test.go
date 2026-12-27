@@ -445,6 +445,33 @@ func TestEmptyToken_RefusedAsEmpty(t *testing.T) {
 	}
 }
 
+// A Secret's token gets here through Buffer. That of the zero Secret, a field
+// nobody filled in, is refused like a destroyed token.
+func TestSecretBuffer_AsToken(t *testing.T) {
+	t.Parallel()
+	srv, c := newServer(t)
+	sec, err := secmem.NewSecret([]byte("tok"))
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("NewSecret: %v", err)
+	}
+	defer func() { _ = sec.Destroy() }()
+	opts := []httpauth.Option{httpauth.WithBase(srv.Client().Transport), httpauth.WithAnyHost()}
+
+	if err := do(t, mustNew(t)(httpauth.NewBearer(sec.Buffer(), opts...)), srv.URL); err != nil {
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	if got := c.last().Get("Authorization"); got != "Bearer tok" {
+		t.Errorf("Authorization = %q, want %q", got, "Bearer tok")
+	}
+	if err := do(t, mustNew(t)(httpauth.NewBearer((secmem.Secret{}).Buffer(), opts...)), srv.URL); !errors.Is(err, secmem.ErrDestroyed) {
+		t.Errorf("zero Secret: err = %v, want ErrDestroyed", err)
+	}
+	if c.count() != 1 {
+		t.Errorf("the server got %d requests, want 1", c.count())
+	}
+}
+
 // TestZeroTransport_ErrNoToken: the zero value has no token and no host
 // decision. It must refuse, not forward every request unauthenticated.
 func TestZeroTransport_ErrNoToken(t *testing.T) {
