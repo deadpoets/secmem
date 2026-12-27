@@ -93,10 +93,12 @@ func (s *Ed25519Signer) MarshalOpenSSHPrivateKeyWithPassphrase(comment string, p
 const (
 	// OpenSSHKDFRounds is what [Ed25519Signer.MarshalOpenSSHPrivateKeyWithPassphrase]
 	// uses: ssh-keygen's default since OpenSSH 9.4 (16 before). The file names
-	// the count, so older and newer versions read each other's files.
+	// the count, so older and newer versions read each other's files, and a
+	// minor release may raise it.
 	OpenSSHKDFRounds = opensshRounds
 	// MaxOpenSSHKDFRounds is the largest cost this package will write, and
-	// the largest it will read.
+	// the largest it will read. It may change in a minor release: use the
+	// constant, not its value.
 	MaxOpenSSHKDFRounds = opensshMaxRounds
 )
 

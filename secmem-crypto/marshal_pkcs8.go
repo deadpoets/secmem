@@ -29,7 +29,7 @@ const (
 // PKCS8KDFIterations is the PBKDF2-HMAC-SHA-256 cost the
 // MarshalPKCS8PrivateKeyWithPassphrase methods write: OWASP's 2023 figure. It is
 // under [MaxPBKDF2Iterations], so [ParsePrivateKeyWithPassphrase] opens what
-// they write.
+// they write. The file names the count, so a minor release may raise it.
 const PKCS8KDFIterations = 600_000
 
 const pkcs8SaltLen = 16
