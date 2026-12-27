@@ -9,7 +9,7 @@ name: Fork Watch
 #
 # It reports; it does not gate. An upstream release is an event outside this
 # repository, so a required check for it would block unrelated work for a
-# reason no PR can fix — the same argument apicompat.sh is report-only for. The
+# reason no PR can fix. The
 # deterministic half (each fork's upstream_identity_test.go, forks_test.go)
 # stays inside ci.yml where it is required. When something here finds a change,
 # it opens or updates ONE tracking issue, so a missed week cannot bury the
