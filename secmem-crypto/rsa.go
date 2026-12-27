@@ -322,6 +322,27 @@ func (s *RSASigner) Equal(x crypto.PublicKey) bool {
 	return s.pub.Equal(x)
 }
 
+// Seal closes the key while it is idle, as [secmem.SecureBuffer.Seal] does a
+// buffer: until [RSASigner.Unseal], Sign and WithDER return an error wrapping
+// [secmem.ErrSealed]. Public and Equal keep working. It waits for an operation
+// in progress. Idempotent. See [Signer], "Sealing an idle key".
+func (s *RSASigner) Seal() error {
+	if s == nil {
+		return sealKey(nil)
+	}
+	return sealKey(s.derBuf)
+}
+
+// Unseal reverses [RSASigner.Seal]. On an error the key stays sealed; a key
+// whose contents changed while it was sealed fails with [secmem.ErrIntegrity].
+// Idempotent.
+func (s *RSASigner) Unseal() error {
+	if s == nil {
+		return unsealKey(nil)
+	}
+	return unsealKey(s.derBuf)
+}
+
 // Destroy wipes and releases the underlying DER buffer. Destroy is
 // idempotent and nil-receiver safe. Further calls to Sign or WithDER return
 // an error wrapping [secmem.ErrDestroyed]; Public and Equal remain safe to

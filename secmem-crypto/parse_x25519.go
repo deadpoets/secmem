@@ -71,16 +71,14 @@ func x25519FromPKCS8(f pkcs8Info, o options) (*X25519Key, error) {
 	if err != nil {
 		return nil, err
 	}
-	k := &X25519Key{scalarBuf: buf, buf: o.buf}
-	if f.pub != nil {
-		pub, err := k.PublicKey()
-		if err == nil && !bytes.Equal(f.pub, pub[:]) {
-			err = fmt.Errorf("%w: public key does not match private key", errMalformed)
-		}
-		if err != nil {
-			_ = k.Destroy()
-			return nil, err
-		}
+	k, err := newX25519Key(buf, o)
+	if err != nil {
+		_ = buf.Destroy()
+		return nil, err
+	}
+	if f.pub != nil && !bytes.Equal(f.pub, k.pub[:]) {
+		_ = k.Destroy()
+		return nil, fmt.Errorf("%w: public key does not match private key", errMalformed)
 	}
 	return k, nil
 }

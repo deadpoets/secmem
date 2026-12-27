@@ -188,6 +188,17 @@ var fipsInside = map[string]func(t *testing.T) error{
 			return WithAESGCM(b, func(cipher.AEAD) error { return nil })
 		})
 	},
+	// Seal and Unseal are methods, which the source walk does not ask about.
+	// They protect the key in memory and are no service of the key's, so they
+	// are not gated, and must work in every mode.
+	"Seal and Unseal": func(t *testing.T) error {
+		k, err := GenerateEd25519Signer(AllowOutsideFIPSModule())
+		if err != nil {
+			return err
+		}
+		defer k.Destroy()
+		return errors.Join(k.Seal(), k.Unseal(), signAndVerify(crypto.Hash(0))(k))
+	},
 	"GenerateDicewarePassphrase": func(*testing.T) error {
 		b, err := GenerateDicewarePassphrase(6)
 		if err != nil {

@@ -247,9 +247,16 @@ func TestX25519Key_NilAndDestroyed(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateX25519Key: %v", err)
 	}
+	before, err := live.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = live.Destroy()
-	if _, err := live.PublicKey(); err == nil {
-		t.Error("PublicKey after Destroy should error")
+	if after, err := live.PublicKey(); err != nil || after != before {
+		t.Errorf("PublicKey after Destroy = %x, %v, want %x: it is not secret", after, err, before)
+	}
+	if _, err := live.SharedSecret(before); !errors.Is(err, secmem.ErrDestroyed) {
+		t.Errorf("SharedSecret after Destroy: %v, want ErrDestroyed", err)
 	}
 	if err := live.Destroy(); err != nil {
 		skipIfLockRefused(t, err)
@@ -277,7 +284,6 @@ func TestX25519Key_TruncatedBuffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, use := range map[string]func() error{
-		"PublicKey": func() error { _, err := k.PublicKey(); return err },
 		"SharedSecret": func() error {
 			ss, err := k.SharedSecret([32]byte{9})
 			if err == nil {

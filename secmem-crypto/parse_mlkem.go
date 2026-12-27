@@ -19,13 +19,18 @@ import (
 
 // DecapsulationKey is what [MLKEM768Key] and [MLKEM1024Key] both satisfy, and
 // the static type [ParseDecapsulationKey] returns; type-switch on it when the
-// parameter set matters.
+// parameter set matters. [Signer] explains sealing an idle key.
 type DecapsulationKey interface {
 	// EncapsulationKeyBytes returns the public encapsulation key.
 	EncapsulationKeyBytes() ([]byte, error)
 	// Decapsulate recovers the shared key from a ciphertext, in a new
 	// buffer the caller must Destroy.
 	Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, error)
+	// Seal closes the key while it is idle. On an error the key may still be
+	// open. Idempotent.
+	Seal() error
+	// Unseal reverses Seal. On an error the key stays sealed. Idempotent.
+	Unseal() error
 	// Destroy wipes and releases the key material. Idempotent.
 	Destroy() error
 }

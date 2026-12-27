@@ -38,9 +38,8 @@ func TestX25519Key_SealedBuffer(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatalf("Seal: %v", err)
 	}
-	if _, err := k.PublicKey(); !errors.Is(err, secmem.ErrSealed) {
-		skipIfLockRefused(t, err)
-		t.Errorf("sealed PublicKey: error = %v, want ErrSealed", err)
+	if got, err := k.PublicKey(); err != nil || got != pub {
+		t.Errorf("sealed PublicKey = %x, %v, want the key captured before", got, err)
 	}
 	if _, err := k.SharedSecret(pub); !errors.Is(err, secmem.ErrSealed) {
 		skipIfLockRefused(t, err)

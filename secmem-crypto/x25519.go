@@ -30,9 +30,10 @@ var x25519Basepoint = [x25519.PointSize]byte{9}
 
 // X25519Key is an X25519 (Curve25519) Diffie-Hellman private key whose
 // 32-byte scalar lives in a [secmem.SecureBuffer] for its entire lifetime
-// and is used where it lies: PublicKey and SharedSecret run the RFC 7748
-// ladder directly over the borrowed scalar, inside [secmem.ScrubErr], and
-// SharedSecret writes the result straight into the SecureBuffer it returns.
+// and is used where it lies: the constructors, for the public key, and
+// SharedSecret run the RFC 7748 ladder directly over the borrowed scalar,
+// inside [secmem.ScrubErr], and SharedSecret writes the result straight into
+// the SecureBuffer it returns.
 //
 // The ladder is the standard library's own (crypto/ecdh's x25519ScalarMult,
 // copied verbatim into internal/x25519 and pinned to the toolchain's source
@@ -45,11 +46,12 @@ var x25519Basepoint = [x25519.PointSize]byte{9}
 // Scrub window wipes. The out-of-process residue test finds neither the
 // scalar nor the shared secret outside locked memory, on either build mode.
 //
-// What is left is the operation itself: while PublicKey or SharedSecret is
+// What is left is the operation itself: while a constructor or SharedSecret is
 // running, its stack holds key-dependent state, as any implementation's does.
 type X25519Key struct {
 	scalarBuf *secmem.SecureBuffer
-	buf       bufferOptions // for the buffers SharedSecret and the Marshal methods allocate
+	pub       [x25519.PointSize]byte // public, computed at construction
+	buf       bufferOptions          // for the buffers SharedSecret and the Marshal methods allocate
 }
 
 // GenerateX25519Key generates a fresh X25519 scalar directly into a new
@@ -76,7 +78,12 @@ func GenerateX25519Key(opts ...Option) (*X25519Key, error) {
 		_ = buf.Destroy()
 		return nil, fmt.Errorf("secmemcrypto: generate scalar: %w", err)
 	}
-	return &X25519Key{scalarBuf: buf, buf: o.buf}, nil
+	k, err := newX25519Key(buf, o)
+	if err != nil {
+		_ = buf.Destroy()
+		return nil, err
+	}
+	return k, nil
 }
 
 // NewX25519Key wraps an existing 32-byte X25519 scalar already held in a
@@ -103,20 +110,15 @@ func NewX25519Key(scalarBuf *secmem.SecureBuffer, opts ...Option) (*X25519Key, e
 	if n := scalarBuf.Len(); n != x25519.ScalarSize {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadScalarLength, n, x25519.ScalarSize)
 	}
-	return &X25519Key{scalarBuf: scalarBuf, buf: o.buf}, nil
+	return newX25519Key(scalarBuf, o)
 }
 
-// PublicKey returns the X25519 public key (scalar × basepoint). The public
-// key is not secret. It is recomputed from the scalar on each call, so —
-// unlike a cached [Ed25519Signer.Public] — it returns an error on a destroyed or
-// sealed key; capture it while the key is live if you need it later.
-func (k *X25519Key) PublicKey() ([32]byte, error) {
-	if k == nil || k.scalarBuf == nil {
-		return [32]byte{}, fmt.Errorf("secmemcrypto: public key: %w", secmem.ErrDestroyed)
-	}
-	var pub [32]byte
+// newX25519Key computes the public key (scalar × basepoint) and returns the
+// key. The caller has checked the options.
+func newX25519Key(scalarBuf *secmem.SecureBuffer, o options) (*X25519Key, error) {
+	var pub [x25519.PointSize]byte
 	err := secmem.ScrubErr(func() error {
-		return k.scalarBuf.WithBytesErr(func(scalar []byte) error {
+		return scalarBuf.WithBytesErr(func(scalar []byte) error {
 			if err := checkX25519Scalar(scalar); err != nil {
 				return err
 			}
@@ -125,9 +127,20 @@ func (k *X25519Key) PublicKey() ([32]byte, error) {
 		})
 	})
 	if err != nil {
-		return [32]byte{}, fmt.Errorf("secmemcrypto: public key: %w", err)
+		return nil, fmt.Errorf("secmemcrypto: new x25519 key: %w", err)
 	}
-	return pub, nil
+	return &X25519Key{scalarBuf: scalarBuf, pub: pub, buf: o.buf}, nil
+}
+
+// PublicKey returns the X25519 public key. It is not secret. It was computed
+// once at construction, so, like [Ed25519Signer.Public], it keeps working after
+// Destroy and while the key is sealed. It returns an error only on a nil or
+// zero-value receiver.
+func (k *X25519Key) PublicKey() ([32]byte, error) {
+	if k == nil || k.scalarBuf == nil {
+		return [32]byte{}, fmt.Errorf("secmemcrypto: public key: %w", secmem.ErrDestroyed)
+	}
+	return k.pub, nil
 }
 
 // checkX25519Scalar re-checks, inside a borrow, the length the constructor
@@ -241,6 +254,28 @@ func (k *X25519Key) ConstantTimeEqual(other *X25519Key) (bool, error) {
 		return false, fmt.Errorf("secmemcrypto: compare x25519 keys: %w", err)
 	}
 	return equal, nil
+}
+
+// Seal closes the key while it is idle, as [secmem.SecureBuffer.Seal] does a
+// buffer: until [X25519Key.Unseal], SharedSecret, WithScalar,
+// ConstantTimeEqual and the Marshal methods return an error wrapping
+// [secmem.ErrSealed]. PublicKey keeps working. It waits for an operation in
+// progress. Idempotent. See [Signer], "Sealing an idle key".
+func (k *X25519Key) Seal() error {
+	if k == nil {
+		return sealKey(nil)
+	}
+	return sealKey(k.scalarBuf)
+}
+
+// Unseal reverses [X25519Key.Seal]. On an error the key stays sealed; a key
+// whose contents changed while it was sealed fails with [secmem.ErrIntegrity].
+// Idempotent.
+func (k *X25519Key) Unseal() error {
+	if k == nil {
+		return unsealKey(nil)
+	}
+	return unsealKey(k.scalarBuf)
 }
 
 // Destroy wipes and releases the underlying scalar buffer. Destroy is

@@ -22,10 +22,7 @@ import (
 // field: it is not secret, and crypto.Signer.Public must not fail or block.
 //
 // Concurrent Sign calls are safe: the underlying buffer takes a read lock
-// per borrow. Sealing the underlying buffer (via a retained *SecureBuffer
-// reference) makes Sign return an error wrapping [secmem.ErrSealed] until
-// Unseal; sealing is a caller-side lifecycle tool, not something Ed25519Signer
-// does on its own.
+// per borrow. The signer never seals itself; see [Ed25519Signer.Seal].
 type Ed25519Signer struct {
 	seedBuf *secmem.SecureBuffer
 	pubKey  ed25519.PublicKey
@@ -195,6 +192,28 @@ func (s *Ed25519Signer) Equal(x crypto.PublicKey) bool {
 		return false
 	}
 	return s.pubKey.Equal(x)
+}
+
+// Seal closes the key while it is idle, as [secmem.SecureBuffer.Seal] does a
+// buffer: until [Ed25519Signer.Unseal], Sign, WithSeed and the Marshal methods
+// return an error wrapping [secmem.ErrSealed]. Public and Equal keep working.
+// It waits for an operation in progress. Idempotent. See [Signer], "Sealing an
+// idle key".
+func (s *Ed25519Signer) Seal() error {
+	if s == nil {
+		return sealKey(nil)
+	}
+	return sealKey(s.seedBuf)
+}
+
+// Unseal reverses [Ed25519Signer.Seal]. On an error the key stays sealed; a
+// key whose contents changed while it was sealed fails with
+// [secmem.ErrIntegrity]. Idempotent.
+func (s *Ed25519Signer) Unseal() error {
+	if s == nil {
+		return unsealKey(nil)
+	}
+	return unsealKey(s.seedBuf)
 }
 
 // Destroy wipes and releases the underlying seed buffer. Destroy is
