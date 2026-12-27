@@ -455,7 +455,7 @@ jobs:
         run: |
           go vet ./...
           go test -race ./...
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: examples
@@ -574,10 +574,10 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint" -shellcheck= -pyflakes=
 
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: secmem-crypto
@@ -588,14 +588,14 @@ jobs:
       # golangci-lint type-checks for the GOOS it is given without executing
       # anything; cgo is off so no foreign C toolchain is looked for.
       - name: golangci-lint (core, GOOS=windows)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         env:
           GOOS: windows
           CGO_ENABLED: "0"
         with:
           version: v2.14.0
       - name: golangci-lint (secmem-crypto, GOOS=windows)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         env:
           GOOS: windows
           CGO_ENABLED: "0"
@@ -603,14 +603,14 @@ jobs:
           version: v2.14.0
           working-directory: secmem-crypto
       - name: golangci-lint (core, GOOS=darwin)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         env:
           GOOS: darwin
           CGO_ENABLED: "0"
         with:
           version: v2.14.0
       - name: golangci-lint (secmem-crypto, GOOS=darwin)
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         env:
           GOOS: darwin
           CGO_ENABLED: "0"
@@ -630,7 +630,7 @@ jobs:
       - name: staticcheck (secmem-crypto)
         working-directory: secmem-crypto
         run: '"$RUNNER_TEMP/staticcheck" ./...'
-      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           working-directory: secmem-lint
