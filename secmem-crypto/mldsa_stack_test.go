@@ -10,6 +10,9 @@ import (
 	"bytes"
 	"crypto/mldsa"
 	"testing"
+	"unsafe"
+
+	keygen "github.com/deadpoets/secmem/secmem-crypto/internal/mldsa"
 )
 
 func mldsaProbeSigner(t *testing.T, params mldsa.Parameters) (*MLDSASigner, []byte) {
@@ -126,6 +129,44 @@ func TestMLDSASign_LeavesNoStackResidue(t *testing.T) {
 			}
 			if control == 0 {
 				t.Errorf("%s: with no wipe the sign left nothing: this scan is blind", params)
+			}
+		})
+	}
+}
+
+// TestMLDSACheckExpanded_LeavesNoStackResidue is the same scan over the
+// comparison ParsePrivateKey makes when a file holds the seed and the expanded
+// key: it takes each secret polynomial out of the key onto the stack.
+func TestMLDSACheckExpanded_LeavesNoStackResidue(t *testing.T) {
+	for _, name := range []string{"mldsa44-both", "mldsa65-both", "mldsa87-both"} {
+		t.Run(name, func(t *testing.T) {
+			data, _ := mldsaFixture(t, name)
+			_, expanded := mldsaBothOf(t, name)
+			s, err := ParsePrivateKey(data)
+			if err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatal(err)
+			}
+			defer s.Destroy()
+			check := func(f func(region []byte) error) (int, string) {
+				snap, _ := stackProbe(t, func() {
+					if err := s.(*MLDSASigner).keyBuf.WithBytesErr(f); err != nil {
+						t.Error(err)
+					}
+				})
+				return deepResidue(snap), residueWhere(snap)
+			}
+			control, _ := check(func(region []byte) error {
+				if !(*keygen.PrivateKey)(unsafe.Pointer(unsafe.SliceData(region))).MatchesExpanded(expanded) {
+					t.Error("the fixture does not match")
+				}
+				return nil
+			})
+			if control == 0 {
+				t.Error("with no wipe the comparison left nothing: this scan is blind")
+			}
+			if left, where := check(func(region []byte) error { return checkExpandedHere(region, expanded) }); left > 0 {
+				t.Errorf("%d bytes left on the dead stack (%d with no wipe) at %s", left, control, where)
 			}
 		})
 	}

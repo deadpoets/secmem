@@ -195,8 +195,8 @@ func TestHeapTransientsPolicy_LegacyRefusesConstructors(t *testing.T) {
 }
 
 // TestHeapTransientsPolicy_LegacyParsers: the parsers apply the same gate by
-// key type. An Ed25519 file parses without the option, because Ed25519 signs
-// in place; an EC or RSA file is refused without it and parses with it. Both
+// key type. An Ed25519 or ML-DSA file parses without the option, because both
+// sign in place; an EC or RSA file is refused without it and parses with it. Both
 // entry points, every key type the parser reads.
 func TestHeapTransientsPolicy_LegacyParsers(t *testing.T) {
 	withPolicy(t, false, func() {
@@ -206,7 +206,7 @@ func TestHeapTransientsPolicy_LegacyParsers(t *testing.T) {
 				skipIfLockRefused(t, err)
 				t.Fatalf("%s: marshal: %v", k.name, err)
 			}
-			gated := k.name != "ed25519"
+			gated := k.name != "ed25519" && !strings.HasPrefix(k.name, "ml-dsa")
 
 			s, err := ParsePrivateKey(pkcs8)
 			skipIfLockRefused(t, err)
@@ -214,7 +214,7 @@ func TestHeapTransientsPolicy_LegacyParsers(t *testing.T) {
 			case gated && !errors.Is(err, ErrHeapTransients):
 				t.Errorf("ParsePrivateKey(%s) without the option: %v, want ErrHeapTransients", k.name, err)
 			case !gated && err != nil:
-				t.Errorf("ParsePrivateKey(%s) without the option: %v, want success (Ed25519 is never gated)", k.name, err)
+				t.Errorf("ParsePrivateKey(%s) without the option: %v, want success (it signs in place)", k.name, err)
 			}
 			if s != nil {
 				_ = s.Destroy()

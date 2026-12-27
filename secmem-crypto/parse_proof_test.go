@@ -40,41 +40,48 @@ func TestParsePrivateKey_ParserAllocatesNoSecret(t *testing.T) {
 	for _, k := range parseTestKeys(t) {
 		for _, enc := range encodings(t, k) {
 			t.Run(k.name+"/"+enc.name, func(t *testing.T) {
-				// One warm-up parse so lazily initialised state (curve
-				// tables, the secmem registry, profiler buckets) is not
-				// attributed to the measured runs.
-				s, err := ParsePrivateKey(enc.data, AllowHeapTransients())
-				if err != nil {
-					skipIfLockRefused(t, err)
-					t.Fatal(err)
-				}
-				s.Destroy()
-
-				runtime.GC()
-				runtime.GC()
-				before := memProfileByStack()
-				for range 3 {
-					s, err := ParsePrivateKey(enc.data, AllowHeapTransients())
-					if err != nil {
-						skipIfLockRefused(t, err)
-						t.Fatal(err)
-					}
-					s.Destroy()
-				}
-				runtime.GC()
-				runtime.GC()
-				after := memProfileByStack()
-
-				for stack, rec := range after {
-					delta := rec.AllocObjects - before[stack].AllocObjects
-					if delta <= 0 {
-						continue
-					}
-					if site := parserOwnedAllocation(rec, delta); site != "" {
-						t.Errorf("parser allocated on the heap: %s", site)
-					}
-				}
+				proveParserAllocatesNoSecret(t, enc.data)
 			})
+		}
+	}
+}
+
+// proveParserAllocatesNoSecret is that proof for one file. The caller has set
+// runtime.MemProfileRate to 1.
+func proveParserAllocatesNoSecret(t *testing.T, data []byte) {
+	t.Helper()
+	// One warm-up parse so lazily initialised state (curve
+	// tables, the secmem registry, profiler buckets) is not
+	// attributed to the measured runs.
+	s, err := ParsePrivateKey(data, AllowHeapTransients())
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatal(err)
+	}
+	s.Destroy()
+
+	runtime.GC()
+	runtime.GC()
+	before := memProfileByStack()
+	for range 3 {
+		s, err := ParsePrivateKey(data, AllowHeapTransients())
+		if err != nil {
+			skipIfLockRefused(t, err)
+			t.Fatal(err)
+		}
+		s.Destroy()
+	}
+	runtime.GC()
+	runtime.GC()
+	after := memProfileByStack()
+
+	for stack, rec := range after {
+		delta := rec.AllocObjects - before[stack].AllocObjects
+		if delta <= 0 {
+			continue
+		}
+		if site := parserOwnedAllocation(rec, delta); site != "" {
+			t.Errorf("parser allocated on the heap: %s", site)
 		}
 	}
 }
@@ -107,8 +114,19 @@ func memProfileByStack() map[[32]uintptr]runtime.MemProfileRecord {
 // allocates through sync (a lock's condition variable) and the profiler
 // names sync as the site.
 func parserOwnedAllocation(rec runtime.MemProfileRecord, objects int64) string {
+	// checkExpanded runs its comparison on another goroutine, and the closure
+	// it hands over is on the heap: a function pointer, the signer and a slice
+	// header, all addresses. Anything larger from there is a finding.
+	frames := runtime.CallersFrames(rec.Stack())
+	f, more := frames.Next()
+	for more && strings.HasPrefix(f.Function, "runtime.") {
+		f, more = frames.Next()
+	}
+	if strings.HasSuffix(f.Function, "(*MLDSASigner).checkExpanded") && rec.AllocBytes <= 48*rec.AllocObjects {
+		return ""
+	}
 	return ownedAllocation(rec, objects,
-		map[string]bool{"parse.go": true, "parse_openssh.go": true},
+		map[string]bool{"parse.go": true, "parse_mldsa.go": true, "parse_openssh.go": true},
 		[]string{
 			"github.com/deadpoets/secmem.",    // SecureBuffer bookkeeping; the contents are off-heap
 			"golang.org/x/crypto/cryptobyte.", // OBJECT IDENTIFIER slices: algorithm and curve names
