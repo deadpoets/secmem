@@ -114,8 +114,8 @@ Two of them you can avoid:
 
 - **`os.Exit` and `log.Fatal`:** return an error to `main` instead, or call
   `secmem.WipeAllSecrets()` first. This includes a `log.Fatal(err)` a few lines
-  below `defer key.Destroy()`. `secmem-lint` reports it (rule L2, in no release
-  yet).
+  below `defer key.Destroy()`. `secmem-lint` reports it (rule L2, new in
+  v0.8.0).
 - **Closing the terminal**, which sends SIGHUP. A command-line program should ask
   for it: `secmem.InstallTerminationWipe(syscall.SIGINT, syscall.SIGTERM,
   syscall.SIGHUP)`. It is not a default, because services often reload on SIGHUP,
@@ -200,8 +200,8 @@ err := key.WithBytesErr(func(b []byte) error { return use(b) })
 ```
 
 If an API needs its own slice, add `defer secmem.SecureWipe(dst)` right after
-`make`. `secmem-lint` reports a `CopyOut` with no wipe (rule E5, in no release
-yet).
+`make`. `secmem-lint` reports a `CopyOut` with no wipe (rule E5, new in
+v0.8.0).
 
 ## 7. Comparing secrets with `==` or `bytes.Equal`
 
