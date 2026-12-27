@@ -40,7 +40,9 @@ var ErrNotEncrypted = errors.New("secmemcrypto: private key is not passphrase-pr
 // exports a key from a PKCS#12 write). The caller owns the result and must
 // call Destroy. Key types, the public-key cross-check, the error and
 // ownership rules, and the [ErrHeapTransients] refusal of RSA and EC keys
-// without [AllowHeapTransients] are [ParsePrivateKey]'s.
+// without [AllowHeapTransients] are [ParsePrivateKey]'s. In FIPS 140-3 mode
+// every file is refused with [ErrFIPSMode], since the passphrase is stretched
+// here, unless opts include [AllowOutsideFIPSModule].
 //
 // For a PKCS#8 file the protection is PBES2 with PBKDF2 — under HMAC-SHA1
 // (the format's default, which a file names by omitting the field),
@@ -64,30 +66,30 @@ var ErrNotEncrypted = errors.New("secmemcrypto: private key is not passphrase-pr
 // as below, with two exceptions that are fixed strings and carry nothing
 // read from the file: a plaintext that parses as an RSA or EC key the gate
 // refuses is reported as [ErrHeapTransients], and one that parses as a key
-// type with no signer here as [ErrUnsupportedKey]. Someone who can modify
-// the file and read the error can tell those two shapes from every other
-// failure, and nothing more. What also stays observable is success, and for an Ed25519 file
-// without a public key (openssl writes v1) damage confined to the seed
-// leaves a file that opens as a different key, exactly as it would through
-// openssl.
+// of a type, size or form with no signer here as [ErrUnsupportedKey]. Someone
+// who can modify the file and read the error can tell those two shapes from
+// every other failure, and nothing more. What also stays observable is
+// success, and for an Ed25519 file without a public key (openssl writes v1)
+// damage confined to the seed leaves a file that opens as a different key,
+// exactly as it would through openssl.
 //
-// For an OpenSSH file the protection is KDF bcrypt, up to 2048 rounds (x/crypto's cap:
-// cost is linear in rounds and the count comes from the file), under the
-// ciphers ssh-keygen writes that this package runs: AES-128/192/256 in CTR
-// or CBC mode, and chacha20-poly1305@openssh.com, whose authenticator
-// follows the private block and whose 64-byte key material is two ChaCha20
-// keys, only the first of which a key file uses. OpenSSH derives exactly
-// key||IV from the KDF, so the key length is part of the format, not a
-// local choice. Of these, x/crypto/ssh reads only aes256-ctr (ssh-keygen's
-// default) and aes256-cbc. The other ciphers ssh-keygen -Z accepts — the
-// AES-GCM pair and 3des-cbc — as well as legacy PEM Proc-Type / DEK-Info
-// encryption return an error wrapping [ErrUnsupportedKey]; the legacy form
-// additionally wraps [ErrRetiredAlgorithm], because that one is refused on
-// purpose and will not arrive in a later release. A
-// key that is not protected at all returns [ErrNotEncrypted]; a header that
-// names a cipher without a KDF, or a KDF without a cipher, is malformed
-// rather than either; an empty passphrase is an error before anything is
-// read.
+// For an OpenSSH file the protection is KDF bcrypt, up to 2048 rounds
+// (x/crypto's cap: cost is linear in rounds and the count comes from the
+// file), under the ciphers ssh-keygen writes that this package runs:
+// AES-128/192/256 in CTR or CBC mode, and chacha20-poly1305@openssh.com,
+// whose authenticator follows the private block and whose 64-byte key
+// material is two ChaCha20 keys, only the first of which a key file uses.
+// OpenSSH derives exactly key||IV from the KDF, so the key length is part of
+// the format, not a local choice. Of these, x/crypto/ssh reads only
+// aes256-ctr (ssh-keygen's default) and aes256-cbc. The other ciphers
+// ssh-keygen -Z accepts — the AES-GCM pair and 3des-cbc — as well as legacy
+// PEM Proc-Type / DEK-Info encryption return an error wrapping
+// [ErrUnsupportedKey]; the legacy form additionally wraps
+// [ErrRetiredAlgorithm], because that one is refused on purpose and will not
+// arrive in a later release. A key that is not protected at all returns
+// [ErrNotEncrypted]; a header that names a cipher without a KDF, or a KDF
+// without a cipher, is malformed rather than either; an empty passphrase is
+// an error before anything is read.
 //
 // Everything that can be decided without the passphrase is decided before
 // the KDF runs: the container's structure and header, the KDF parameters,
@@ -118,16 +120,16 @@ var ErrNotEncrypted = errors.New("secmemcrypto: private key is not passphrase-pr
 //
 // What touches the heap: everything ParsePrivateKey's doc lists, plus, for
 // the AES modes, the key schedule crypto/aes allocates — wiped through the
-// type's unexported fields before return, and if that wipe cannot locate
-// the schedule on the running toolchain the call fails rather than leave it
+// type's unexported fields before return, and if that wipe cannot locate the
+// schedule on the running toolchain the call fails rather than leave it
 // behind. The chacha20-poly1305 core is written out in this package and
 // allocates nothing. The KDF's working state (for bcrypt the Blowfish
-// schedule and both SHA-512 outputs, about 4 KiB; for PBKDF2 the padded
-// keys, the running blocks and the hash inputs, under 1 KiB; for scrypt
-// the array V and everything else it mixes, as much as the file's
-// parameters say), the derived key and IV, and the cipher's scratch live in
-// one SecureBuffer for the call. data and passphrase are the caller's:
-// neither is wiped nor retained.
+// schedule and both SHA-512 outputs, about 4 KiB; for PBKDF2 the padded keys,
+// the running blocks and the hash inputs, under 1 KiB for the salts writers
+// use; for scrypt the array V and everything else it mixes, as much as the
+// file's parameters say), the derived key and IV, and the cipher's scratch
+// live in one SecureBuffer for the call. data and passphrase are the
+// caller's: neither is wiped nor retained.
 func ParsePrivateKeyWithPassphrase(data, passphrase []byte, opts ...Option) (Signer, error) {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: parse private key"); err != nil {
@@ -366,14 +368,15 @@ func parseOpenSSHEncrypted(blob *secmem.SecureBuffer, passphrase []byte, o optio
 
 // admitOpenSSHKeyType decides, from the container's cleartext public-key
 // block, whether the key inside is one this call will return: its type must
-// be one the private-block parser handles, and an RSA or EC key must pass
-// the heap-transients gate for this build and these options — the same
-// gate the signer constructors apply, with the same message, so a caller
-// sees one error for one condition whichever entry point it used. An RSA key
-// must also meet the size floor. All are refused here, before the KDF, so a refused file costs no bcrypt
-// derivation and no byte of its key is decrypted. The private block's own
-// type field is compared with this one after decryption, so a file whose
-// halves disagree is refused there as every other post-decryption failure.
+// be one the private-block parser handles, and an RSA or EC key must pass the
+// heap-transients gate for this build and these options — the same gate the
+// signer constructors apply, with the same message, so a caller sees one
+// error for one condition whichever entry point it used. An RSA key must also
+// meet the size floor. All are refused here, before the KDF, so a refused
+// file costs no bcrypt derivation and no byte of its key is decrypted. The
+// private block's own type field is compared with this one after decryption,
+// so a file whose halves disagree is refused there as every other
+// post-decryption failure.
 func admitOpenSSHKeyType(pubBlob []byte, o options) error {
 	pub := sshReader{pubBlob}
 	keyType, ok := pub.str()

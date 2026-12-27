@@ -13,11 +13,9 @@ package secmem
 var zeroFrameSize uint64 = 32768
 
 // wipeScratchFrameFull allocates a 32 KiB local frame and zeros it with STP of
-// the zero register, then DMB ISHST. Scrub/ScrubErr call it on entry (to
-// reserve headroom and force any stack growth before secrets exist) and again
-// once fn's frames are dead (to burn the band fn's call tree used; see
-// scrub_legacy.go). Must NOT be inlined — inlining
-// would merge the frame into the caller's and defeat both jobs.
+// the zero register, then DMB ISHST. A window calls it before fn, to clean the
+// band of older residue, and again once fn's frames are dead, to erase what they
+// left (scrub_legacy.go).
 //
 //go:noescape
 //go:noinline

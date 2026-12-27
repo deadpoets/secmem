@@ -114,8 +114,7 @@ func TestHMACInto_WrongOutputSize(t *testing.T) {
 	}
 }
 
-// TestHMACInto_NilChecks mirrors this file's existing nil-handling coverage
-// for the other *Into functions.
+// TestHMACInto_NilChecks is kdf_test.go's nil-handling coverage for HMACInto.
 func TestHMACInto_NilChecks(t *testing.T) {
 	t.Parallel()
 	out, err := secmem.NewEmptyBuffer(sha256.Size)

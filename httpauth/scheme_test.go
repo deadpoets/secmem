@@ -166,8 +166,8 @@ func TestInsecure_UnlistedHostForwardedRegardlessOfScheme(t *testing.T) {
 	}
 }
 
-// TestRedirect_HTTPSToHTTPIsRefused is the downgrade the scheme-blind filter
-// let through: the first host answers over TLS and redirects to a cleartext
+// TestRedirect_HTTPSToHTTPIsRefused is the downgrade a scheme-blind filter
+// would let through: the first host answers over TLS and redirects to a cleartext
 // URL on a host the filter also admits. The credential must not follow.
 func TestRedirect_HTTPSToHTTPIsRefused(t *testing.T) {
 	t.Parallel()

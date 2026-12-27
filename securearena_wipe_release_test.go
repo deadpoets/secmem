@@ -11,13 +11,12 @@ import (
 // running afterwards (a panic-recovery handler is a documented call site).
 //
 // WipeAllSecrets zeroes the whole slab in place — canary strips included — and
-// leaves it mapped. The janitor clears its own canary layout for exactly that
-// reason (moveToWipedIf), but Release re-verified the slot's strip itself and so
-// saw zeros where the pattern should be: it reported ErrCanaryViolation, a
-// documented memory-safety bug report, for an overflow that never happened,
-// on every slot released after the wipe. Release is teardown, not reuse: it
-// must still wipe the slot (a slice retained from before the wipe can still
-// write to the mapped slab), still return it to the pool, and report nothing.
+// leaves it mapped. The janitor clears its own canary layout for that reason
+// (moveToWipedIf), and Release must not check the slot's strip either: it would
+// see zeros where the pattern should be and report ErrCanaryViolation for an
+// overflow that never happened. Release is teardown, not reuse: it must still
+// wipe the slot (a slice retained from before the wipe can still write to the
+// mapped slab), still return it to the pool, and report nothing.
 func TestArena_ReleaseAfterWipeAllSecretsIsClean(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

@@ -13,8 +13,8 @@ import (
 // SecureBuffer — Lifecycle benchmarks
 // ---------------------------------------------------------------------------
 
-// BenchmarkNewBuffer measures allocation + mlock + copy cost.
-// Each iteration allocates and immediately destroys to stay within mlock limits.
+// BenchmarkNewBuffer measures allocation + mlock + copy + destroy. Each
+// iteration destroys what it allocated, to stay within mlock limits.
 func BenchmarkNewBuffer(b *testing.B) {
 	sizes := []int{32, 256, 4096, 65536}
 	for _, sz := range sizes {
@@ -40,7 +40,7 @@ func BenchmarkNewBuffer(b *testing.B) {
 	}
 }
 
-// BenchmarkNewEmptyBuffer measures zero-filled allocation cost (no copy).
+// BenchmarkNewEmptyBuffer measures the same cycle without the copy.
 func BenchmarkNewEmptyBuffer(b *testing.B) {
 	sizes := []int{32, 256, 4096, 65536}
 	for _, sz := range sizes {
@@ -116,7 +116,7 @@ func BenchmarkWithBytesErr_Sized(b *testing.B) {
 	b.ReportAllocs()
 }
 
-// BenchmarkRead measures bulk read with copy.
+// BenchmarkCopyOut measures bulk read with copy.
 func BenchmarkCopyOut(b *testing.B) {
 	sizes := []int{32, 256, 4096}
 	for _, sz := range sizes {
@@ -133,7 +133,7 @@ func BenchmarkCopyOut(b *testing.B) {
 	}
 }
 
-// BenchmarkWrite measures bulk write with copy.
+// BenchmarkCopyIn measures bulk write with copy.
 func BenchmarkCopyIn(b *testing.B) {
 	sizes := []int{32, 256, 4096}
 	for _, sz := range sizes {

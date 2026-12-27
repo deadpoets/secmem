@@ -12,12 +12,12 @@ import (
 )
 
 // TestInstallTerminationWipe_Cooperative proves the installer does NOT clobber a
-// coexisting handler and does NOT force the process to exit. It uses SIGUSR1
-// (whose default disposition is terminate) with the test's own handler also
-// registered: on the signal the installer must wipe, the test's handler must
-// still receive it (additive Notify — no clobber), and the process must survive
-// (the test keeps running) because the test's own registration keeps the signal
-// caught rather than falling through to the default terminate.
+// coexisting handler and does NOT force the process to exit when the re-raise
+// succeeds. It uses SIGUSR1 with the test's own handler also registered: on the
+// signal the installer must wipe, the test's handler must still receive it
+// (additive Notify — no clobber), and the process must survive (the test keeps
+// running). SIGUSR1 cannot show that a re-raised signal terminates the process:
+// the Go runtime ignores it when no channel wants it.
 func TestInstallTerminationWipe_Cooperative(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

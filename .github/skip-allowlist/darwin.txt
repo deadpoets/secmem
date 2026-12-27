@@ -1,5 +1,6 @@
 # Expected skips on macos-latest (darwin/arm64). Derived from the t.Skip sites
-# in the source, not measured on a runner: the first red run corrects it.
+# in the source, except where an entry says it was measured: a red run corrects
+# it.
 
 # The success path is verified out-of-process (TestHelpersIsolated is Linux
 # only); this test is the ErrUnsupported pin for platforms without a

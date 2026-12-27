@@ -1,6 +1,6 @@
-// Package regprobe is a test-only helper: it copies the vector register file
-// to memory, and memory into the vector register file, so a test can plant a
-// known pattern in the registers and see what a scrub left behind. See
+// Package regprobe is a test-only helper: it copies the vector and
+// general-purpose registers to memory, and memory into them, so a test can
+// plant a known pattern in the registers and see what a scrub left behind. See
 // probe_amd64.go for why it is a package of its own.
 package regprobe
 

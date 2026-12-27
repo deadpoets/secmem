@@ -13,9 +13,9 @@ import (
 // TestQuarantine_FailedReplaceLeavesTheRangeAlone pins the error path of the
 // Linux quarantine. A failed MAP_FIXED is not atomic: the kernel removes the
 // old range before it builds the new mapping, so the failure can leave a hole,
-// and another thread's mmap can fill it before the error returns. The
-// quarantine used to fall back to unmapping the region's range, which then
-// destroyed that other mapping (the shape #136 fixed on the allocation path).
+// and another thread's mmap can fill it before the error returns. Falling back
+// to unmapping the region's range would then destroy that other mapping (the
+// allocation path has the same hazard: alloc_error_unmap_linux_test.go).
 //
 // The replace is made to fail the way the kernel can — the region unmapped
 // and a page planted at its base, standing in for the other thread — and the

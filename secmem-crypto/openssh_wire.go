@@ -62,7 +62,7 @@ const (
 
 // keyLen is the cipher's key length in bytes. OpenSSH derives exactly
 // keyLen+ivLen bytes from the KDF, so this decides what bcrypt_pbkdf is asked
-// for; the IV is one AES block for every mode here.
+// for; ivLen has the other part.
 func (c opensshCipher) keyLen() int {
 	switch c {
 	case cipherAES128CTR, cipherAES128CBC:
@@ -233,9 +233,9 @@ var newScratchBuffer = func(b bufferOptions, size int) (*secmem.SecureBuffer, er
 // returned — the wipe runs inside the borrow, before the lock is released.
 // The buffer is created inside the call, so its LockOrder ordinal is above
 // every buffer the caller already holds, and borrowing it last is the
-// module's ascending-order rule by construction: that is why both KDF paths
-// — opensshCrypt inside a container borrow, BcryptPBKDFInto inside a borrow
-// of out — take it without borrowOrdered.
+// module's ascending-order rule by construction: that is why the KDF paths
+// — opensshCrypt and withPBES2Cipher inside a container borrow,
+// BcryptPBKDFInto inside a borrow of out — take it without borrowOrdered.
 func withScratch(b bufferOptions, size int, fn func(mem []byte) error) error {
 	scratch, err := newScratchBuffer(b, size)
 	if err != nil {

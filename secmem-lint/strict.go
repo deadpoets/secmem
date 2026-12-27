@@ -19,7 +19,7 @@ import (
 //
 // L2 (exit.go) and E5 (copyout.go) are on by default; strict mode widens both.
 //
-// Besides N1 and L1 below, strict mode also reports the cases the default
+// Besides N1 and L1 below (the codes are in README.md's tables), strict mode also reports the cases the default
 // checks stay silent on because they cannot decide them: a borrowing closure
 // the analyzer cannot resolve to a body, a closure passed through a variable
 // that is only sometimes a borrowing method value, and a SecureArena.Destroy /
@@ -101,8 +101,9 @@ func isStringType(t types.Type) bool {
 // L1: a locally constructed secmem resource that is never Destroyed or handed off.
 // ---------------------------------------------------------------------------
 
-// The construction may be spelled as an assignment (buf, err := secmem.NewBuffer(…))
-// or as a declaration (var buf, err = secmem.NewBuffer(…)); both are walked.
+// checkMissingDestroy walks every construction, spelled as an assignment
+// (buf, err := secmem.NewBuffer(…)) or as a declaration (var buf, err =
+// secmem.NewBuffer(…)).
 func checkMissingDestroy(pass *analysis.Pass, insp *inspector.Inspector, sup *suppressor) {
 	nodes := []ast.Node{(*ast.AssignStmt)(nil), (*ast.ValueSpec)(nil)}
 	insp.WithStack(nodes, func(n ast.Node, push bool, stack []ast.Node) bool {

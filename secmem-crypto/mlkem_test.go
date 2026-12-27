@@ -9,11 +9,10 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// TestMLKEM768_RoundTrip is the functional correctness test: a peer
-// encapsulates against the public key, and Decapsulate must recover the
-// identical shared key. (ML-KEM's NIST KATs are ACVP-format and enormous;
-// the encapsulate/decapsulate agreement is the property that matters and is
-// what the wrapper is responsible for.)
+// TestMLKEM768_RoundTrip: a peer encapsulates against the public key, and
+// Decapsulate must recover the identical shared key. That alone would not
+// show the modified copy in internal/mlkem is still ML-KEM;
+// TestMLKEM_MatchesStandardLibrary does.
 func TestMLKEM768_RoundTrip(t *testing.T) {
 	t.Parallel()
 	k, err := GenerateMLKEM768Key()

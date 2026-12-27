@@ -23,10 +23,9 @@ const (
 
 // TestEnsureMemlockLimit_KeepsAHardMinimum covers an application (or its
 // launcher) that made the working-set minimum hard before asking for a larger
-// lock budget. EnsureMemlockLimit read the flags and then wrote both limits
-// back soft, so the minimum grew while its enforcement was dropped: the rule
-// is that an existing budget is never lowered, and that has to include how
-// firmly it is held.
+// lock budget. Writing both limits back soft would grow the minimum and drop
+// its enforcement: the rule is that an existing budget is never lowered, and
+// that has to include how firmly it is held.
 //
 // The working set is process-global, so the body runs in a re-executed child.
 func TestEnsureMemlockLimit_KeepsAHardMinimum(t *testing.T) {

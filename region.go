@@ -18,21 +18,21 @@ package secmem
 //
 // Contract — the fields are NOT interchangeable:
 //
-//   - outer is the entire reserved range, including both guard pages. It is
-//     passed to exactly one operation: freeSecretMem (munmap / VirtualFree of
-//     the WHOLE reservation). Guard pages are PROT_NONE address space with no
-//     backing frames: never wiped, never locked, never mprotected.
-//   - inner is the page-rounded secret area in the middle. Every in-place
-//     operation — secureWipeSlice, mlock, mprotect (seal/readonly), madvise —
-//     takes inner and only inner. Touching outer with any of these faults on
-//     the guards.
+//   - outer is the entire reserved range, including both guard pages. It is for
+//     operations on the WHOLE reservation: freeSecretMem (munmap / VirtualFree),
+//     quarantineSecretMem, and MADV_DONTFORK on a memfd_secret mapping. Guard
+//     pages are PROT_NONE address space with no backing frames: never wiped,
+//     never locked, never made accessible.
+//   - inner is the page-rounded secret area in the middle. Wiping, mlock,
+//     mprotect (seal/readonly) and every other madvise take inner and only
+//     inner: wiping outer faults on the guards, and mprotecting it opens them.
 //
 // On the insecure heap fallback (stub platforms) there are no guards and
 // outer and inner alias the same slice; the contract above still holds.
 //
 // The zero value (both fields nil) means "no allocation".
 type secRegion struct {
-	// outer is the full reservation including guard pages. Unmap target ONLY.
+	// outer is the full reservation including guard pages: the unmap target.
 	outer []byte
 
 	// inner is the page-rounded secret area. Wipe/lock/protect target ONLY.

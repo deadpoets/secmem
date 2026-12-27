@@ -131,9 +131,9 @@ func TestHandler_Enabled(t *testing.T) {
 
 // TestHandler_WithAttrsBeforeGroupStaysOutsideIt pins the slog.Handler contract
 // on attribute placement. Attributes added before WithGroup belong OUTSIDE that
-// group; the wrapper used to hold them and re-add them to every record, so the
-// inner handler emitted them at whatever nesting it had reached by then and they
-// landed INSIDE the group.
+// group. A wrapper that held them and re-added them to every record would have
+// the inner handler emit them at whatever nesting it had reached, INSIDE the
+// group.
 func TestHandler_WithAttrsBeforeGroupStaysOutsideIt(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer

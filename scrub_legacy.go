@@ -7,36 +7,35 @@
 
 package secmem
 
-// Scrub runs fn and then best-effort scrubs the stack region fn used.
+// Scrub runs fn and then makes a best effort to erase what fn left on the stack
+// and in registers. It does not touch the heap: whatever fn allocates there
+// stays until the memory is reused.
 //
 // On linux/amd64 and linux/arm64 built with GOEXPERIMENT=runtimesecret, Scrub
-// is backed by runtime/secret and erases the registers, stack, and heap of fn's
-// entire call tree with runtime cooperation. Every other build uses this
-// fallback; it cannot match that, and scrubs only fn's stack frame, with
-// assembly — REP STOSB + SFENCE on amd64, a store loop on arm64. On every
-// other architecture the frame scrub is a no-op (see
+// is instead backed by runtime/secret, which erases the registers and stack of
+// fn's entire call tree, and its heap allocations once they are unreachable,
+// with runtime cooperation. Every other build uses this fallback. It zeroes the
+// 32 KiB of stack below the frame that called fn, and the registers, on amd64
+// and arm64. On every other architecture it only runs fn (see
 // [Capabilities.FrameScrub]).
 //
-// # Why the wipe runs twice
+// # Why the stack is grown first
 //
-// The frame wipe zeroes a 32 KiB band by allocating it as its own
-// (non-inlined) stack frame. Goroutines start on a small stack (2 KiB on
-// Linux and macOS, 8 KiB on Windows; adaptive since Go 1.19), so on a
-// shallow call that allocation triggers a stack copy (morestack): a single
-// wipe after fn would then run on the RELOCATED stack, zeroing the fresh copy
-// while fn's real residue sits on the old segment the runtime just freed —
-// untouched. Calling the wipe once on entry forces any growth to happen BEFORE
-// fn writes a secret and pre-cleans the band; the second call is then
-// guaranteed to run in place.
+// The frame wipe zeroes a 32 KiB band by allocating it as its own (non-inlined)
+// stack frame. Goroutines start on a small stack, so on a shallow call that
+// allocation alone would make the runtime move the stack: a wipe after fn would
+// then run on the RELOCATED stack, zeroing the fresh copy while fn's real
+// residue sits on the old segment the runtime just freed. So the window first
+// makes room for the wipe, which forces any growth to happen BEFORE fn writes a
+// secret, and the wipe after fn runs in place. A wipe before fn also cleans the
+// band of older residue.
 //
-// The entry wipe orders that growth, it does not make it free. morestack copies
-// the WHOLE stack, so the abandoned segment holds a copy of the caller's stack
-// as it was on entry — and an earlier version of this comment claimed nothing
-// sensitive was on it. That holds only if the caller had nothing sensitive
-// there, which is not the situation this package exists for: a key in a local,
-// or residue from an earlier operation, is copied to the new segment and left
-// behind on the old one, which returns to the stack pool unwiped. Scrub cannot
-// reach it, because the runtime owns the abandoned segment and does not name it.
+// This orders the growth, it does not make it free. The runtime copies the
+// WHOLE stack, so the abandoned segment holds a copy of the caller's stack as
+// it was on entry: a key in a local of the caller, or residue from an earlier
+// operation, stays behind on it and returns to the stack pool unwiped. Scrub
+// cannot reach it, because the runtime owns the abandoned segment and does not
+// name it.
 //
 // # The collector
 //
@@ -55,43 +54,48 @@ package secmem
 // V0–V31 — and every general-purpose register a callee may clobber. Vectorised
 // crypto keeps its working state in the first, scalar code and short copies in
 // the second, and nothing in the Go runtime ever clears either: left there,
-// they are saved onto a goroutine stack by the next asynchronous preemption on
-// the thread, after the window has stopped blocking it. The Go ABI keeps no
-// live value in either across a call, so the clears destroy nothing, and they
-// really reach what fn left; that is proven, not assumed, by register-dump
-// tests in the repository, which the project requires of any register scrub.
+// the next asynchronous preemption on the thread, after the window has stopped
+// blocking it, could copy them to a goroutine stack or a runtime buffer. The Go
+// ABI keeps no live value in either across a call, so the clears destroy
+// nothing. Register-dump tests in the repository show that they reach what fn
+// left.
 // Reported as [Capabilities.VectorRegisterClear] and
 // [Capabilities.GPRegisterClear].
 //
 // # Best-effort limits (stated honestly)
 //
-// Even with headroom reserved, this scrubs only the 32 KiB band below fn's
-// return point, and only stack memory. It does NOT cover:
+// Even with headroom reserved, this scrubs only the registers and the 32 KiB
+// band below fn's return point. It does NOT cover:
+//   - anything fn allocated on the heap, and any result it returned;
 //   - a call tree deeper than 32 KiB (the tail survives);
 //   - a stack relocation triggered inside fn if fn exceeds the reserved band;
 //   - a window opened deep inside another one's fn, which may grow the stack
 //     and leave the outer window's secrets on the old one. One up to about
 //     14 KiB down does not, unless the outer window's caller was itself more
 //     than a quarter of the way down its stack;
-//   - the stack segment abandoned by the entry wipe's own growth, which carries
-//     a copy of whatever the CALLER already had on its stack (see above);
-//   - registers on any architecture other than amd64 and arm64, where there is
-//     no clear (above).
+//   - the stack segment abandoned by the entry growth, which carries a copy of
+//     whatever the CALLER already had on its stack (see above);
+//   - goroutines fn starts;
+//   - the registers a signal handler's kernel frame saved while fn ran, or, off
+//     Linux, that an asynchronous preemption saved to runtime buffers;
+//   - anything at all on architectures other than amd64 and arm64.
 //
-// None of these are fixable in pure Go without runtime support — the
-// runtime/secret path handles them, which is why it is the primary path. Keep
-// fn shallow and keep secrets in a SecureBuffer so there is little residue to
-// miss.
+// runtime/secret, which has the runtime's cooperation, does better on the
+// first three and on spawned goroutines (since Go 1.27), where it is available.
+// Keep fn shallow and keep secrets in a SecureBuffer so there is little residue
+// to miss.
 //
 // # Asynchronous preemption
 //
-// On Linux the window additionally blocks SIGURG for its duration, which stops
-// runtime.asyncPreempt spilling the whole register file onto the stack at an
-// arbitrary instruction — the one residue source a frame wipe cannot predict.
-// It does not stall the garbage collector, which can still stop the goroutine
-// at its next cooperative preemption point; an fn that loops for a long time
-// without a function call would hold such a stop up. Elsewhere it is
-// unsupported and reported as such by [Capabilities.AsyncPreemptSuppressed].
+// On Linux the window additionally blocks SIGURG (and SIGPROF, so a CPU profile
+// has no samples from inside it), which stops runtime.asyncPreempt saving the
+// registers at an arbitrary instruction: the general-purpose ones to the
+// stack, the vector ones to buffers the runtime owns, which no wipe here
+// reaches. The garbage collector can still stop the goroutine at its next
+// cooperative preemption point; an fn that loops for a long time without a
+// function call holds such a stop up, and the rest of the program with it.
+// Elsewhere it is unsupported and reported as such by
+// [Capabilities.AsyncPreemptSuppressed].
 //
 // The window pins the goroutine to its OS thread with runtime.LockOSThread on
 // every platform: on Linux because the signal mask is a property of the thread,
@@ -107,36 +111,25 @@ package secmem
 //
 // # Panics and Goexit
 //
-// A panic in fn propagates, and the scrub still happens — but not from a
-// deferred call, which is how an earlier version did it and why it did not
-// work. A deferred call that runs because fn panicked is run by
-// runtime.gopanic from gopanic's OWN frame, which sits below the frames that
-// were live at the panic: fn's call tree is not unwound until something
-// recovers. A deferred 32 KiB wipe therefore landed under the residue instead
-// of on it, and every byte of a live frame survived, measured identical to a
-// no-Scrub control by the repository's tests. Scrub now runs fn through a
-// helper that recovers the panic and returns its value; by the time the
-// helper has returned the panicking frames are dead stack below Scrub, the
-// clear and the wipe run there directly, and the value is re-raised — so the
-// panic appears to originate from Scrub, with fn's frames gone. This is the
-// shape runtime/secret.Do uses. The panic value itself is not scrubbed; it
-// escapes fn like any other result.
+// A panic in fn propagates, and the scrub still happens. Scrub recovers the
+// panic, so that fn's frames are dead stack below it, clears and wipes, and
+// then raises the value again: the panic appears to originate from Scrub, with
+// fn's frames gone from the traceback. The panic value itself is not scrubbed;
+// it escapes fn like any other result.
 //
 // runtime.Goexit inside fn is not a panic and cannot be recovered. The
-// goroutine unwinds through Scrub without returning to it, so the post-return
-// clear and wipe never run; only a deferred backstop does, and it runs from
-// Goexit's frame, below fn's still-live frames — it reaches the band fn's
-// finished callees left and not fn itself. runtime/secret documents the same
-// limitation. Do not Goexit from inside a window. Scrub(nil) is a no-op.
+// goroutine unwinds through Scrub without returning to it, and all that runs is
+// a deferred backstop, below fn's still-live frames: it clears the registers and
+// the band fn's finished callees left, not fn's own frames. Do not Goexit from
+// inside a window.
+//
+// Scrub(nil) is a no-op.
 func Scrub(fn func()) {
 	if fn == nil {
 		return
 	}
-	// Close the asynchronous register-dump window first: runtime.asyncPreempt
-	// spills the ENTIRE register file to this goroutine's stack at an arbitrary
-	// instruction, which no frame wipe can anticipate. Linux only; elsewhere
-	// this reports unsupported and the window runs with the frame scrub alone.
-	// Ordered before the reserve so no preemption can land between them.
+	// Close the asynchronous register-dump window first. Linux only; elsewhere
+	// this just pins the thread.
 	var window preemptWindow
 	suppressAsyncPreempt(&window)
 	defer window.restore()
@@ -193,12 +186,13 @@ func scrubHere(fn func(), fnErr func() error) (p any, panicked bool, err error) 
 	}
 
 	// fn's frames are dead now — after a panic too, because scrubCall
-	// recovered it and returned. The registers are cleared first, on the
-	// thread that ran fn and before anything else runs there (proven to reach
-	// fn's residue by scrub_vecclear_test.go and scrub_gpclear_test.go — the
-	// rule for any register scrub here); then the band those frames occupied
-	// is burned in place, which the entry reserve guarantees (see "Why the
-	// wipe runs twice").
+	// recovered it and returned. (A wipe deferred here instead would run from
+	// runtime.gopanic's own frame, BELOW the frames that panicked, and miss
+	// them.) The registers are cleared first, on the thread that ran fn and
+	// before anything else runs there (scrub_vecclear_test.go and
+	// scrub_gpclear_test.go show that this reaches fn's residue); then the band
+	// those frames occupied is wiped in place, which reserveStack guarantees
+	// (see "Why the stack is grown first").
 	clearRegisters()
 	wipeScratchFrameFull()
 	return p, panicked, err
@@ -212,10 +206,9 @@ func scrubHere(fn func(), fnErr func() error) (p any, panicked bool, err error) 
 //
 // panicked is tracked separately from the recovered value because the value
 // does not settle it: under GODEBUG=panicnil=1 a panic(nil) recovers as nil,
-// and a window that read nil as "fn returned" absorbed the panic and handed
-// its caller a normal return. (runtime.Goexit also reaches the deferred call
-// without fn having returned, but then scrubCall never returns either, so what
-// it sets is not read.)
+// and reading that as "fn returned" would swallow the panic. (runtime.Goexit
+// also reaches the deferred call without fn having returned, but then scrubCall
+// never returns either, so what it sets is not read.)
 func scrubCall(fn func()) (p any, panicked bool) {
 	returned := false
 	defer func() {

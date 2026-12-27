@@ -1,24 +1,21 @@
 //go:build !linux
 
-// Async-preemption suppression is Linux-only. This file is the honest stub for
-// everywhere else — honest, and no longer empty: the window still pins the
-// goroutine to its OS thread, because the vector-register clear that ends every
-// window (vecclear_amd64.go, vecclear_arm64.go) must run on the thread that
-// holds the residue, and an unpinned goroutine can be rescheduled onto another
-// thread between fn's return and the clear.
+// Async-preemption suppression is Linux-only. Everywhere else the window only
+// pins the goroutine to its OS thread, because the register clear that ends
+// every window (vecclear_amd64.go, vecclear_arm64.go) must run on the thread
+// that holds the residue, and an unpinned goroutine can be rescheduled onto
+// another thread between fn's return and the clear.
 //
 // Windows cannot support the suppression at all: its preemption does not
 // deliver a signal, it calls SuspendThread and rewrites the thread context with
 // SetThreadContext (runtime/os_windows.go preemptM). There is no userspace mask
 // for that. So on Windows a preemption landing inside the window still copies
-// the register file into runtime buffers before the clear runs; the clear
-// removes what is in the registers themselves, not that copy.
+// the registers to the stack and into runtime buffers before the clear runs;
+// the clear removes what is in the registers themselves, not those copies.
 //
-// Darwin could in principle — it has pthread_sigmask — but golang.org/x/sys/unix
-// exposes no binding for it, and reaching past that to a raw syscall on a
-// platform with no coverage in this project's verification matrix would be
-// asserting a security property nobody has executed. It stays unsupported, and
-// Capabilities says so, which is the whole point of Capabilities.
+// Darwin has pthread_sigmask, but golang.org/x/sys/unix exposes no binding for
+// it, and macOS does not support calling the system call directly. It stays
+// unsupported, and Capabilities says so.
 
 package secmem
 
@@ -35,9 +32,9 @@ type preemptWindow struct {
 }
 
 // suppressAsyncPreempt pins the goroutine to its OS thread and reports false:
-// nothing is suppressed on this platform. Scrub still runs, still pre-grows the
-// stack, still burns its frame, and still clears the vector registers — on the
-// thread fn ran on, which is what the pin is for.
+// nothing is suppressed on this platform. Scrub still wipes its stack band and
+// clears the registers where there is assembly for it — on the thread fn ran
+// on, which is what the pin is for.
 //
 // The pin makes the documented contract real here too: a fn that unbalances
 // runtime.LockOSThread unpins the goroutine mid-window, and the clear may then

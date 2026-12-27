@@ -2,10 +2,11 @@
 # the extra analyzers (golangci-lint, staticcheck, govulncheck) are optional
 # and only required by the `lint` and `vuln` targets.
 #
-# Three Go modules live in this repo (core at the root, secmem-crypto/, and the
-# secmem-lint analyzer). Go's ./... never crosses module boundaries — even under
-# a go.work — so every module-scoped target loops over MODULES to match what CI
-# enforces. `dogfood` builds the analyzer and runs it over the two library modules.
+# Three published Go modules live in this repo (core at the root,
+# secmem-crypto/, and the secmem-lint analyzer). Go's ./... never crosses
+# module boundaries — even under a go.work — so every module-scoped target
+# loops over MODULES to match what CI enforces. `dogfood` builds the analyzer
+# and runs it over the two library modules.
 
 GO           ?= go
 MODULES      ?= . secmem-crypto secmem-lint
@@ -34,7 +35,7 @@ lint:
 	@for m in $(MODULES); do (cd $$m && golangci-lint run && staticcheck ./...) || exit 1; done
 
 # dogfood builds the secmem-lint analyzer and runs it (via go vet -vettool) over
-# the two library modules — the same check CI's secmem-lint job enforces.
+# the two library modules. CI's secmem-lint job does the same.
 .PHONY: dogfood
 dogfood:
 	@tool=$$(mktemp); trap 'rm -f "$$tool"' EXIT; \

@@ -71,7 +71,8 @@ func ExampleParsePrivateKey() {
 // ExampleParsePrivateKeyWithPassphrase writes a passphrase-protected key
 // file and reads it back: the format ssh-keygen produces for every key type
 // when a passphrase is given. The passphrase and the file both come from
-// SecureBuffers; nothing secret goes through the heap on either side.
+// SecureBuffers. The one secret on the heap, on either side, is the AES key
+// schedule, wiped before each call returns.
 func ExampleParsePrivateKeyWithPassphrase() {
 	signer, err := secmemcrypto.GenerateEd25519Signer()
 	if err != nil {

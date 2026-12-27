@@ -219,7 +219,8 @@ var errMLDSAParams = errors.New("secmemcrypto: ML-DSA: parameters must be mldsa.
 //
 // To persist the generated key, use [MLDSASigner.MarshalPKCS8PrivateKey] or
 // [MLDSASigner.WithSeed]; the seed is ML-DSA's standard private key encoding,
-// the one [mldsa.NewPrivateKey] takes. opts may carry [BufferOptions] for both of the key's buffers.
+// the one [mldsa.NewPrivateKey] takes. opts may carry [BufferOptions] for
+// both of the key's buffers.
 func GenerateMLDSASigner(params mldsa.Parameters, opts ...Option) (*MLDSASigner, error) {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: generate ML-DSA key"); err != nil {

@@ -18,10 +18,10 @@
 // mode. What it refuses as merely unimplemented (ErrUnsupportedKey): the
 // AES-GCM schemes, and a PBKDF2 salt given as otherSource. What it refuses
 // for good (ErrUnsupportedKey wrapping ErrRetiredAlgorithm): PBES1 and the
-// PKCS#12 PBEs — the single-DES, 3DES and RC2 constructions over MD5 or
-// SHA-1 that openssl pkcs8 wrote by default before 1.1.0 — and PBES2 over
-// DES, 3DES or RC2. The remedy for all of those is one openssl command,
-// which the error names.
+// PKCS#12 PBEs — DES, 3DES, RC2 and RC4 under a KDF over MD2, MD5 or SHA-1,
+// one of which, pbeWithMD5AndDES-CBC, is what openssl pkcs8 wrote by default
+// before 1.1.0 — and PBES2 over DES, 3DES or RC2. The remedy for all of those
+// is one openssl command, which the error names.
 
 package secmemcrypto
 
@@ -42,7 +42,8 @@ import (
 )
 
 // MaxPBKDF2Iterations is the largest PBKDF2 iteration count
-// [ParsePrivateKeyWithPassphrase] will run for a PKCS#8 PBES2 file. A file
+// [ParsePrivateKeyWithPassphrase], [ParseDecapsulationKeyWithPassphrase] and
+// [ParseX25519KeyWithPassphrase] will run for a PKCS#8 PBES2 file. A file
 // naming more is refused with [ErrUnsupportedKey] before any derivation:
 // the file names the cost, and without a cap an attacker-supplied count
 // would tie the caller up rather than fail — the same reasoning as the
@@ -58,8 +59,8 @@ import (
 // release: use the constants, not their values.
 const MaxPBKDF2Iterations = 2_000_000
 
-// MaxScryptMemory is the most working memory, in bytes, that
-// [ParsePrivateKeyWithPassphrase] will lock to run scrypt for a PKCS#8
+// MaxScryptMemory is the most working memory, in bytes, that the three
+// functions [MaxPBKDF2Iterations] names will lock to run scrypt for a PKCS#8
 // PBES2 file. The file names scrypt's N, r and p, and they are a demand for
 // memory before they are a cost in time: the derivation holds
 // 128·r·(N + 2·p + 2) bytes — the array V of N blocks, the two blocks it
@@ -77,8 +78,8 @@ const MaxPBKDF2Iterations = 2_000_000
 // is what x/crypto/scrypt's documentation recommends and OpenSSL refuses.
 const MaxScryptMemory = 64 << 20
 
-// MaxScryptWork is the largest scrypt cost N·r·p
-// [ParsePrivateKeyWithPassphrase] will run for a PKCS#8 PBES2 file; a file
+// MaxScryptWork is the largest scrypt cost N·r·p that the three functions
+// [MaxPBKDF2Iterations] names will run for a PKCS#8 PBES2 file; a file
 // naming more is refused with [ErrUnsupportedKey] before any derivation.
 // [MaxScryptMemory] alone does not bound the time: p multiplies the work
 // and adds only 256·r bytes each, so parameters inside the memory cap can
@@ -111,7 +112,7 @@ var (
 	oidPBKDF2 = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 5, 12}
 	oidScrypt = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11591, 4, 11}
 
-	// The PRFs of RFC 8018 §B.1.1: hmacWithSHA1 .. hmacWithSHA512-256,
+	// The PRFs of RFC 8018 §B.1: hmacWithSHA1 .. hmacWithSHA512-256,
 	// all under the digestAlgorithm arc 1.2.840.113549.2.
 	oidHMACArc = asn1.ObjectIdentifier{1, 2, 840, 113549, 2}
 
@@ -142,8 +143,8 @@ var (
 
 // errPBES2Decrypt is the error for everything that goes wrong after the
 // ciphertext is decrypted, bar the fixed refusals below it and in
-// parse_mlkem.go and parse_x25519.go: a bad PKCS#7 pad, a plaintext that is not a
-// PrivateKeyInfo, a scalar out of range, an RSA key the standard library
+// parse_mlkem.go and parse_x25519.go: a bad PKCS#7 pad, a plaintext that is
+// not a PrivateKeyInfo, a scalar out of range, an RSA key the standard library
 // finds inconsistent, halves that disagree. AES-CBC carries no
 // authenticator, so a wrong passphrase and a modified file produce the same
 // kind of noise, and naming which check failed would tell whoever modified
@@ -465,7 +466,7 @@ func readASN1Count(s *cryptobyte.String) (n int, over, ok bool) {
 
 // prfByOID maps a PBKDF2 PRF identifier to the in-place hash that computes
 // it: hmacWithSHA1 (7) .. hmacWithSHA512-256 (13) under the digestAlgorithm
-// arc, RFC 8018 §B.1.1.
+// arc, RFC 8018 §B.1.
 func prfByOID(oid asn1.ObjectIdentifier) inPlaceHash {
 	if len(oid) != len(oidHMACArc)+1 || !oid[:len(oidHMACArc)].Equal(oidHMACArc) {
 		return hashNone
@@ -492,11 +493,12 @@ func prfByOID(oid asn1.ObjectIdentifier) inPlaceHash {
 // oidIsRetiredPBE reports whether oid names one of the password-based
 // encryption schemes refused for good: PBES1's six (pbeWithMD2AndDES-CBC,
 // pbeWithMD2AndRC2-CBC, pbeWithMD5AndDES-CBC, pbeWithMD5AndRC2-CBC,
-// pbeWithSHA1AndDES-CBC, pbeWithSHA1AndRC2-CBC: 1.2.840.113549.1.5.{1,4,3,6,10,11})
-// and the PKCS#12 six (SHA-1 with 128- or 40-bit RC4, 3- or 2-key 3DES,
-// 128- or 40-bit RC2: 1.2.840.113549.1.12.1.{1..6}). Every one of them
-// derives its key with a single pass of MD2, MD5 or SHA-1 and encrypts with
-// a cipher this module does not run, so there is nothing here to keep.
+// pbeWithSHA1AndDES-CBC, pbeWithSHA1AndRC2-CBC:
+// 1.2.840.113549.1.5.{1,4,3,6,10,11}) and the PKCS#12 six (SHA-1 with 128- or
+// 40-bit RC4, 3- or 2-key 3DES, 128- or 40-bit RC2:
+// 1.2.840.113549.1.12.1.{1..6}). Every one of them derives its key by
+// iterating MD2, MD5 or SHA-1 and encrypts with a cipher this module does not
+// run, so there is nothing here to keep.
 func oidIsRetiredPBE(oid asn1.ObjectIdentifier) bool {
 	switch {
 	case len(oid) == len(oidPBES1Arc)+1 && oid[:len(oidPBES1Arc)].Equal(oidPBES1Arc):
@@ -594,7 +596,7 @@ func pkcs7Unpad(p []byte) (int, bool) {
 // built and before the standard library sees a byte of the key, which is
 // what the gate is for. That refusal, and an algorithm this package has no
 // signer for, keep their identity (errors.Is still matches) but are returned
-// as the two fixed strings below, never as parsePKCS8's own error: that one
+// as the two fixed strings above, never as parsePKCS8's own error: that one
 // names the OID it read, and here the OID comes out of the ciphertext.
 // AES-CBC is unauthenticated, so whoever can modify the file rewrites
 // plaintext block 0 through the IV and re-orders the rest, and can make the

@@ -7,7 +7,8 @@
 //
 // While a buffer is sealed its pages are PAGE_NOACCESS, which already blocks
 // in-process reads — but full process dumps (procdump, Task Manager, WER full
-// dumps) read through the kernel and ignore page protection. Encrypting the sealed contents with a KERNEL-HELD per-boot key
+// dumps) read through the kernel and ignore page protection. Encrypting the
+// sealed contents with a KERNEL-HELD per-boot key
 // (CRYPTPROTECTMEMORY_SAME_PROCESS) means any userspace memory dump of a
 // dormant sealed buffer contains ciphertext, and the key is not in the dump.
 //

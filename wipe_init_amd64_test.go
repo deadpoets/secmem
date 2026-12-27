@@ -8,8 +8,10 @@ import (
 )
 
 // fakeCPUID models a processor whose maximum basic leaf is maxLeaf, following
-// the SDM rule for out-of-range input: a query for a leaf above maxLeaf is
-// answered with the data of leaf maxLeaf, not with zeros. leaves holds the
+// the Intel rule for out-of-range input (SDM): a query for a leaf above maxLeaf
+// is answered with the data of leaf maxLeaf, not with zeros. AMD processors
+// return zeros, which would hide a missing guard, so the model uses the Intel
+// rule for every case. leaves holds the
 // EAX/EBX/ECX/EDX values of each implemented leaf (leaf 0's EAX is always
 // maxLeaf); asked records every leaf queried so a test can assert leaf 7 was
 // never requested from a processor that does not implement it.
@@ -35,9 +37,9 @@ func (f *fakeCPUID) query(eax, _ uint32) (a, b, c, d uint32) {
 // processor that does not implement leaf 7, detection must report CLFLUSHOPT
 // absent WITHOUT querying leaf 7, whatever the highest implemented leaf's EBX
 // happens to hold in bit 23. Every case plants a 1 in that bit, so an
-// unguarded query — which the SDM says is answered with that leaf's data —
-// misreads it as the feature flag and selects the CLFLUSHOPT wipe path on a
-// processor that has no such instruction.
+// unguarded query, answered with that leaf's data, misreads it as the feature
+// flag and selects the CLFLUSHOPT wipe path on a processor that has no such
+// instruction.
 func TestDetectCLFLUSHOPT_MaxLeafBelow7_ReportsAbsent(t *testing.T) {
 	t.Parallel()
 

@@ -85,13 +85,12 @@ func TestWipeAllSecrets_UnborrowedBuffersWipeWhileOneIsBorrowed(t *testing.T) {
 // pass of the emergency wipe.
 //
 // The sibling test above covers a buffer that is free during the first pass.
-// This one covers the case that actually regressed: a buffer that is borrowed
-// only MOMENTARILY. tryWipeInPlace reports "not done" for a lock held at the
-// instant it looks, so such a buffer is demoted into the deferred set next to a
-// genuinely stuck one. While the second pass blocked on those in slice order —
-// map-iteration order, i.e. random — an innocent buffer landing behind the long
-// borrow was held hostage, which is the very thing the two-pass split exists to
-// prevent.
+// This one covers a buffer that is borrowed only MOMENTARILY. tryWipeInPlace
+// reports "not done" for a lock held at the instant it looks, so such a buffer
+// is demoted into the deferred set next to a genuinely stuck one. A second pass
+// that waited for those one after another, in map-iteration order, would hold
+// an innocent buffer behind the long borrow whenever it came later — the very
+// thing the two-pass split exists to prevent.
 //
 // The interleaving is forced rather than raced, and the detector is
 // deterministic rather than probabilistic:
@@ -99,12 +98,10 @@ func TestWipeAllSecrets_UnborrowedBuffersWipeWhileOneIsBorrowed(t *testing.T) {
 //   - Both buffers are borrowed BEFORE WipeAllSecrets is called, so the first
 //     pass cannot take either and both are guaranteed to land in the deferred
 //     set. No sleep and no timing assumption.
-//   - The fixed wipe waits on every deferred region independently, so each has a
+//   - The wipe waits on every deferred region independently, so each has a
 //     writer queued on its OWN lock. A sequential second pass can only ever have
 //     one queued at a time. Requiring a queued writer on BOTH locks therefore
-//     fails against the unfixed code regardless of which key map iteration put
-//     first — the ordering that made the original flake intermittent cannot
-//     rescue it here.
+//     fails for a sequential pass whichever key map iteration puts first.
 //   - The stuck borrow is never released while the assertion runs, so the idle
 //     buffer can only reach zero if the wipe waited on it independently.
 func TestWipeAllSecrets_TransientBorrowDoesNotStrandOtherSecrets(t *testing.T) {
@@ -359,11 +356,11 @@ func waitForWritersWaiting(t *testing.T, l *bufferRWLock, want int) {
 
 // TestWipeAllSecrets_MarksOwnerDead pins the deadness contract. The emergency
 // path wipes in place and deliberately leaves the region MAPPED so a retained
-// slice does not fault — but that same decision used to leave the buffer fully
-// usable: a process still running (a panic-recovery handler is a documented
-// call site) could put a FRESH secret into a region the wipe had already
-// reported as handled, or borrow the zeros and compute with them as a key.
-// Every borrow and every mutation must refuse.
+// slice does not fault. The buffer must not stay usable with it: a process that
+// is still running (a panic-recovery handler is a documented call site) could
+// otherwise put a FRESH secret into a region the wipe has already reported as
+// handled, or borrow the zeros and compute with them as a key. Every borrow and
+// every mutation must refuse.
 func TestWipeAllSecrets_MarksOwnerDead(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -437,11 +434,10 @@ func TestWipeAllSecrets_ArenaRefusesAcquire(t *testing.T) {
 	}
 }
 
-// TestWipeAllSecrets_PreWipeSlotHandleIsRefused closes what used to be the one
-// path deadness left open. ArenaSlot.WithBytes hands out a single slice for
-// reading and writing, so while borrows on a wiped slab were allowed, a handle
-// acquired BEFORE the wipe could still write a fresh secret into it and read
-// its zeros back as key material. The borrow is now refused outright.
+// TestWipeAllSecrets_PreWipeSlotHandleIsRefused is the same rule for a slot
+// handle acquired BEFORE the wipe. ArenaSlot.WithBytes hands out one slice for
+// reading and writing, so a borrow on a wiped slab could write a fresh secret
+// into it or read its zeros as key material. It must be refused.
 func TestWipeAllSecrets_PreWipeSlotHandleIsRefused(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -482,10 +478,9 @@ func TestWipeAllSecrets_PreWipeSlotHandleIsRefused(t *testing.T) {
 
 // TestWipeAllSecrets_ClearsSealCipherFlag pins the seal-cipher bookkeeping. The
 // flag is shared with the owning SecureBuffer and means "these bytes are
-// ciphertext". The wipe replaces them with zeros, so leaving
-// it set would make Destroy's pre-decrypt step run over
-// wiped memory. (Unseal is now refused outright, but Destroy still consults the
-// flag, so clearing it remains load-bearing.)
+// ciphertext". The wipe replaces them with zeros, so leaving it set would make
+// Destroy's pre-decrypt step run over wiped memory. (Unseal is refused on a
+// wiped buffer, but Destroy still consults the flag.)
 func TestWipeAllSecrets_ClearsSealCipherFlag(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -524,19 +519,17 @@ func errOf(fn func() error) error { return fn() }
 //
 // wipeInPlace resolves a key, drops the janitor lock to wait on that region's
 // lock, then resolves the key AGAIN. Those two resolutions are not guaranteed
-// to name the same buffer. The janitor key used to be the mapping's base
-// address, which is unique for a mapping's lifetime but not across lifetimes:
-// free a region and the OS may hand the same base to the next allocation, which
-// then registers under the identical key. A wipe blocked on the dead buffer's
-// lock would wake, re-resolve the key to the NEW buffer, and zero it with
-// lockHeld=true — i.e. with no lock on it at all — racing its accessors and its
-// Seal (which flips the pages to PAGE_NOACCESS mid-write).
+// to name the same buffer if a key can be reused. A wipe blocked on a dead
+// buffer's lock would then wake, re-resolve the key to the NEW buffer, and zero
+// it with lockHeld=true — i.e. with no lock on it at all — racing its accessors
+// and its Seal (which flips the pages to no-access mid-write).
 //
-// Keys are now minted from a counter, so that aliasing is unreachable in
-// production. This test therefore forces the aliased state directly, under the
-// janitor lock, rather than trying to race the allocator into reusing an
-// address: the point is that the wipe must be safe even when handed a key that
-// resolves to a region it never locked, without relying on the key scheme.
+// Keys are minted from a counter, so that aliasing is unreachable in
+// production. (A mapping's base address would not do as a key: the OS may hand
+// a freed address to the next allocation.) This test therefore forces the
+// aliased state directly, under the janitor lock: the wipe must be safe even
+// when handed a key that resolves to a region it never locked, without relying
+// on the key scheme.
 func TestWipeInPlace_RefusesAliasedRegistration(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -575,8 +568,7 @@ func TestWipeInPlace_RefusesAliasedRegistration(t *testing.T) {
 	waitForWritersWaiting(t, victim.mu, 1) // wipeInPlace has peeked and is blocked
 
 	// Force the aliasing: the victim's key now resolves to the BYSTANDER's
-	// registration, exactly as a base-address key would after the victim was
-	// freed and its address re-handed to the bystander.
+	// registration, as a reused key would.
 	emergencyJanitor.mu.Lock()
 	victimReg := emergencyJanitor.regions[vKey]
 	bystanderReg := emergencyJanitor.regions[bKey]

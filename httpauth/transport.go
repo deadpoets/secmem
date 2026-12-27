@@ -54,8 +54,8 @@
 // The value is built inside a [secmem.ScrubErr] window, so on a
 // GOEXPERIMENT=runtimesecret build (linux/amd64, linux/arm64) the runtime
 // erases the allocation once it is unreachable; on every other build the
-// window only scrubs the stack frame, and the string is an ordinary heap
-// object. Every scratch slice the value was assembled from is wiped with
+// window only scrubs the stack and registers, and the string is an ordinary
+// heap object. Every scratch slice the value was assembled from is wiped with
 // [secmem.SecureWipe] before the window closes. The value is set on a clone
 // of the request and nowhere else: the caller's request never carries it,
 // and the response's Request field is pointed back at the caller's request,
@@ -499,8 +499,9 @@ func ForceHTTP1(base *http.Transport) *http.Transport {
 }
 
 // RoundTrip implements [http.RoundTripper]. It clones req, sets the credential
-// header on the clone when the host filter admits it, and forwards the clone
-// to the base transport. The clone is not touched again once the base has it
+// header on the clone when the host filter admits it, replacing any value the
+// request already had for that header, and forwards the clone to the base
+// transport. The clone is not touched again once the base has it
 // — a RoundTripper may still be reading the request after it returns, until
 // the response body is closed — so instead of deleting the header from it,
 // RoundTrip sets the response's Request field to req, which never carried

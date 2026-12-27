@@ -35,7 +35,7 @@ func differentBufferOK(key, out *secmem.SecureBuffer) {
 	})
 }
 
-// sameBufferLockingInspectors covers the members added after the review: the
+// sameBufferLockingInspectors covers more members of the lock set: the
 // exclusive-lock mutator and the rLock inspectors. SetByteAt self-deadlocks
 // outright; the inspectors deadlock as soon as a writer queues between the two
 // read acquires, because the lock is writer-preferring.
@@ -52,8 +52,8 @@ func sameBufferLockingInspectors(buf *secmem.SecureBuffer) {
 }
 
 // vault holds its buffer in a struct field, which is how any program larger
-// than an example holds it. The check used to require a plain identifier on
-// both ends, so every one of these was silently clean.
+// than an example holds it. A check that required a plain identifier on both
+// ends would miss every one of these.
 type vault struct {
 	buf   *secmem.SecureBuffer
 	inner struct{ buf *secmem.SecureBuffer }

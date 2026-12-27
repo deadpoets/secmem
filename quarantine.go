@@ -27,8 +27,8 @@ import (
 
 // QuarantineLimits bounds the destroy-time quarantine.
 type QuarantineLimits struct {
-	// Regions is the most destroyed regions held at once. Zero disables the
-	// quarantine: Destroy unmaps immediately, as it did before it existed.
+	// Regions is the most destroyed regions held at once. Zero (or a negative
+	// value) disables the quarantine: Destroy unmaps immediately.
 	Regions int
 
 	// Bytes is the most address space the held regions may reserve together,
@@ -94,10 +94,10 @@ func quarantineInForce() bool {
 
 // retireSecretMem ends the life of a region whose contents have been wiped:
 // it is turned into a no-access reservation and queued, or, where that is not
-// possible or not wanted, unmapped as freeSecretMem always did.
+// possible or not wanted, unmapped by freeSecretMem.
 //
-// The caller holds the region's exclusive lock and no other. The quarantine
-// lock nests inside nothing else, so there is no ordering to get wrong.
+// The caller holds the region's exclusive lock. The quarantine lock is a leaf:
+// nothing is acquired while it is held, so there is no ordering to get wrong.
 func retireSecretMem(region secRegion) error {
 	if !quarantineSupported || len(region.outer) == 0 {
 		return freeSecretMem(region)

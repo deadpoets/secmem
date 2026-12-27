@@ -73,9 +73,9 @@ func TestNewSecret_EmptyInput(t *testing.T) {
 	}
 }
 
-// TestSecret_NeverLeaksThroughFormatting drives every fmt path a Secret can
-// take — direct, pointer, struct field, %v/%s/%+v/%#v — and asserts the
-// plaintext never appears and the sentinel always does.
+// TestSecret_NeverLeaksThroughFormatting drives the common fmt paths — direct,
+// pointer and struct field, with %v, %s, %+v and %#v — and asserts for each that
+// the plaintext does not appear and the sentinel does.
 func TestSecret_NeverLeaksThroughFormatting(t *testing.T) {
 	t.Parallel()
 	s := mustSecret(t)
@@ -461,17 +461,16 @@ func TestSecret_RedactionIgnoresState(t *testing.T) {
 //
 // The deadlock itself is not what is asserted here. Reproducing it needs both
 // goroutines paused BETWEEN their two acquires, and there is no hook to pause
-// them; a stress version of this test passed just as happily against the
-// unfixed code, which makes it worthless. The order is directly observable
-// instead, and it is the actual fix.
+// them; a stress test passes with the wrong order too. The order is directly
+// observable instead.
 //
 // Construction: hold an exclusive lock on the LOWER-keyed buffer, then call
 // ConstantTimeEqual with the HIGHER-keyed one as the receiver — so argument
 // order and key order disagree.
 //
-//   - ordered (fixed): the lower-keyed buffer is taken first, blocks
+//   - key order (right): the lower-keyed buffer is taken first, blocks
 //     immediately, and the higher-keyed buffer is never read-locked at all.
-//   - argument order (unfixed): the receiver is read-locked first and STAYS
+//   - argument order (wrong): the receiver is read-locked first and STAYS
 //     locked while the call blocks on the other one.
 //
 // So a reader appearing on the higher-keyed buffer is exactly the bug.
@@ -514,7 +513,7 @@ func TestSecret_ConstantTimeEqual_AcquiresInKeyOrder(t *testing.T) {
 	}()
 	<-started
 
-	// Poll: the unfixed order takes the receiver's read lock within
+	// Poll: argument order takes the receiver's read lock within
 	// microseconds and holds it for the whole blocked call, so a clean window
 	// here means the lower-keyed buffer really was taken first.
 	deadline := time.Now().Add(2 * time.Second)

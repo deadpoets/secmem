@@ -6,10 +6,10 @@ import (
 )
 
 // TestArenaSlot_StaleReleaseDoesNotWipeNextTenant: two Releases of one handle
-// used to both pass the lock-free liveness check, and the loser, parked on
-// the region lock behind a queued writer, wiped the slot when it resumed —
-// by then re-acquired and holding the next owner's secret. Release's wipe is
-// now preceded by a claim on the handle, taken under the region lock.
+// can both pass the lock-free liveness check. The loser may then be parked on
+// the region lock behind a queued writer and resume when the slot has been
+// re-acquired and holds the next owner's secret. It must not wipe it, which is
+// why Release claims the handle under the region lock before it wipes.
 //
 // The interleaving is forced, not raced for: a parked borrow plus a queued
 // writer push the first Release onto the reader slow path, where

@@ -16,17 +16,17 @@ import (
 // unbalancedUnlockChildEnv marks the subprocess that performs the misuse.
 const unbalancedUnlockChildEnv = "SECMEM_TEST_UNBALANCED_UNLOCK_CHILD"
 
-// TestScrub_UnbalancedUnlockOSThreadFailsLoudly is the regression test for a
-// window whose fn unbalances runtime.LockOSThread.
+// TestScrub_UnbalancedUnlockOSThreadFailsLoudly runs a window whose fn
+// unbalances runtime.LockOSThread.
 //
 // The window pins the goroutine to its OS thread and blocks SIGURG/SIGPROF on
 // THAT thread. An UnlockOSThread inside fn that fn did not itself pair with a
 // LockOSThread decrements the same counter the window incremented: the goroutine
 // is unpinned mid-window and can be rescheduled onto another thread before
-// restore runs. Unfixed, restore then wrote the saved mask onto whatever thread
-// it landed on and left the entry thread with SIGURG and SIGPROF blocked for the
-// rest of the process — silently, because UnlockOSThread on a zero count is a
-// documented no-op. Fixed, restore notices it is on the wrong thread, leaves the
+// restore runs. Writing the saved mask onto whatever thread it landed on would
+// leave the entry thread with SIGURG and SIGPROF blocked for the rest of the
+// process — silently, because UnlockOSThread on a zero count is a documented
+// no-op. Instead restore notices it is on the wrong thread, leaves the
 // stranger's mask alone, and panics with a message naming the cause.
 //
 // The leak itself is NOT repairable — there is no syscall that sets another
@@ -113,13 +113,13 @@ func unbalancedUnlockChild(t *testing.T) {
 
 		// The premise: the entry thread is still alive (the helper is parked on
 		// it) and still has the window's signals blocked. Nothing can undo that
-		// from another thread; the fix is the loud failure, not a repair.
+		// from another thread; the panic reports the damage, it does not repair it.
 		if m := sigBlkMaskAt(t, fmt.Sprintf("/proc/self/task/%d/status", r.entryTID)); m&sigBit(unix.SIGURG) == 0 || m&sigBit(unix.SIGPROF) == 0 {
 			t.Errorf("entry thread tid %d does NOT have SIGURG/SIGPROF blocked (SigBlk=%016x): "+
 				"the leak this test exists for did not happen — re-examine the scenario before trusting a pass", r.entryTID, m)
 		}
 
-		// The fix: restore must refuse, loudly, rather than write the saved mask
+		// restore must refuse, loudly, rather than write the saved mask
 		// onto a thread it was never taken from and return as if nothing happened.
 		if r.panicked == nil {
 			t.Errorf("Scrub returned normally after fn unbalanced LockOSThread and the goroutine migrated: "+

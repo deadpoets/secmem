@@ -7,12 +7,11 @@ import (
 	upstream "golang.org/x/crypto/argon2"
 )
 
-// Acceptance criterion 5: the wipe's cost relative to Argon2's own. The
-// pairs below run the fork (allocate, derive, wipe: what the public wrapper
-// does per call) against upstream at the RFC 9106 second recommended
-// profile secmem-crypto defaults to, at the second consumer's deployment
-// parameters (t=2), and at a small profile where fixed costs would show if
-// there were any.
+// The wipe's cost relative to Argon2's own. The pairs below run the fork
+// (allocate, derive, wipe: what the public wrapper does per call) against
+// upstream at the RFC 9106 second recommended profile secmem-crypto defaults
+// to, at the same with t=2, and at a small profile where fixed costs would
+// show if there were any.
 //
 // Measured 2026-09-07 on an Intel Core Ultra 7 265KF, Go 1.26.5, windows/
 // amd64 (legacy Scrub path), -benchtime=5x -count=3: t3/64 MiB/p4 fork

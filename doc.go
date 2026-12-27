@@ -20,14 +20,30 @@
 // with no lockable off-heap memory fails loudly rather than degrading to
 // unprotected heap storage.
 //
-// secmem has NOT had an independent third-party security audit. Every guarantee
-// documented here is self-verified by the test suite that runs in CI, and
-// self-verification is not an audit — TESTING.md records what is measured and,
-// separately, the properties that are deliberately not proven. See SECURITY.md.
+// secmem has NOT had an independent third-party security audit. What evidence
+// there is comes from this project's own test suite, which is not an audit and
+// does not cover everything stated here: TESTING.md records what is tested and
+// measured and, separately, what is not proven. See SECURITY.md.
 //
-// Use Probe at startup to see exactly which
-// protections are in force for your build, and inspect a buffer's own
-// Capabilities to see how that allocation was actually backed.
+// Use Probe at startup to see which protections this build and system provide,
+// and inspect a buffer's own Capabilities to see how that allocation was
+// actually backed.
+//
+// # Choosing a type
+//
+//   - SecureBuffer holds one secret in its own mapping, with guard pages,
+//     sealing and per-buffer page protection. Start here.
+//   - SecureArena holds many small secrets of one size in a single mapping, for
+//     programs that would otherwise allocate a buffer per operation. Its slots
+//     are not isolated from each other and cannot be sealed.
+//   - Secret wraps a SecureBuffer so that printing or marshalling it yields a
+//     placeholder instead of its contents.
+//
+// The httpauth subpackage sends a credential held in a SecureBuffer as an HTTP
+// header, and the redact subpackage filters secrets out of log/slog output.
+// Two separate modules complete the set: secmem-crypto (cryptographic
+// operations on keys held in a SecureBuffer) and secmem-lint (a static
+// analyzer for misuse of this API).
 //
 // # Protection model
 //
@@ -58,30 +74,30 @@
 //     opt-in process-wide dumpable=0), the pages are kept out of core dumps.
 //     This is best-effort and its failure is reported, not fatal.
 //
-//   - Guaranteed wipe. On destroy the pages are overwritten by a routine the
+//   - Wipe on destroy. Destroy overwrites the pages with a routine the
 //     compiler cannot elide: architecture assembly with a cache-line flush on
 //     amd64 and arm64, a barriered store loop everywhere else
-//     (Capabilities.FlushedWipe tells the two apart).
+//     (Capabilities.FlushedWipe tells the two apart). A process that is
+//     killed, crashes, or exits without calling Destroy wipes nothing.
 //
 //   - Scrub windows. A SecureBuffer governs where a secret lives, not the copies
-//     a computation makes of it on the stack. Scrub burns the stack band its
-//     callback's call tree used, via architecture assembly (amd64, arm64), and
-//     on Linux additionally blocks Go's preemption signal for the duration so
-//     runtime.asyncPreempt cannot spill the entire register file onto that stack
-//     partway through. On amd64 and arm64 it also zeroes the vector register
-//     file on the working thread as soon as the callback returns, which is
-//     where vectorised crypto leaves its state and which nothing else clears.
-//     Under GOEXPERIMENT=runtimesecret on linux/amd64 and
-//     linux/arm64, runtime/secret supersedes the frame wipe and erases the
-//     registers, stack, and heap of the whole call tree. The residue no tier
-//     reaches — and which parts of it are constraints of the Go runtime or the
-//     OS rather than gaps — is enumerated in THREAT-MODEL.md.
+//     a computation makes of it on the stack. On amd64 and arm64, Scrub zeroes
+//     a fixed-size band of the stack its callback ran on, and the
+//     general-purpose and vector registers of the thread it ran on. On Linux
+//     it also blocks Go's preemption signal for the duration, so the runtime
+//     cannot save the registers part-way through (to the stack, and to
+//     buffers of its own that no scrub reaches). Under
+//     GOEXPERIMENT=runtimesecret on linux/amd64 and linux/arm64,
+//     runtime/secret takes over: it erases the registers and stack the call
+//     tree used, and its heap allocations once the garbage collector finds
+//     them unreachable. What no tier reaches is enumerated in THREAT-MODEL.md.
 //
 //   - Overflow trap. Each mapping is bracketed by inaccessible guard pages and
-//     its slack is canary-filled, so an adjacent over- or under-flow traps or is
-//     caught on destroy. This is a memory-safety bug-catcher, not a
-//     confidentiality control: it does nothing against a privileged reader of
-//     process memory.
+//     its slack is canary-filled. An access that reaches a guard page faults at
+//     once; a write that stays within the slack is reported when the buffer is
+//     destroyed; a read within the slack is not detected. This is a
+//     memory-safety bug-catcher, not a confidentiality control: it does nothing
+//     against a privileged reader of process memory.
 //
 //   - Encrypted, authenticated sealing. Seal encrypts the buffer, so what
 //     reads a dormant secret without going through its mapping gets
@@ -89,9 +105,10 @@
 //     and Unseal verifies it first, so a bit that changed while the
 //     buffer was dormant — a Rowhammer flip, a DRAM soft error — is refused
 //     with ErrIntegrity instead of being used as the secret. The key derives
-//     from a 16 KiB prekey locked once per process; WithUnauthenticatedSeal
-//     opts a buffer out of both, visibly. THREAT-MODEL.md has the section on
-//     Rowhammer and RAMBleed.
+//     from a 16 KiB prekey locked once per process. That prekey is in the same
+//     process, so an image of all of its memory holds what decrypts the
+//     buffer. WithUnauthenticatedSeal opts a buffer out of both, visibly.
+//     THREAT-MODEL.md has the section on Rowhammer and RAMBleed.
 //
 //   - Emergency wipe (opt-in). Live buffers are registered so a single
 //     WipeAllSecrets call zeroes every one at once. secmem installs no signal
@@ -139,13 +156,15 @@
 // took the change as a security fix) charges only the secret's own pages. So
 // the number of concurrent small buffers is RLIMIT_MEMLOCK divided by the page
 // size on the mmap+mlock tier, and on memfd_secret either the same or about a
-// third of it. Read the
-// limit rather than assuming one: `ulimit -l` reports it in KiB, and it varies
-// by two orders of magnitude across ordinary systems. Stock Ubuntu 26.04/amd64
-// and Armbian/arm64 installs have the systemd default of 8 MiB: 2048 one-page
-// buffers on mmap+mlock, about 680 on memfd_secret where the guards are
-// charged. The historical 64 KiB
-// kernel default is not what current systemd-based distributions set.
+// third of it. The first Seal in a process locks one further mapping, the
+// 16 KiB prekey, out of the same budget.
+//
+// Read the limit rather than assuming one: `ulimit -l` reports it in KiB, and
+// it varies by two orders of magnitude across ordinary systems. Stock Ubuntu
+// 26.04/amd64 and Armbian/arm64 installs have the systemd default of 8 MiB:
+// 2048 one-page buffers on mmap+mlock, about 680 on memfd_secret where the
+// guards are charged. The historical 64 KiB kernel default is not what current
+// systemd-based distributions set.
 //
 // The per-fault kernels also count memfd_secret pages per user, across every
 // process of the uid, and do not exempt CAP_IPC_LOCK. A buffer that no longer
@@ -161,8 +180,8 @@
 //	someuser soft memlock 262144
 //	someuser hard memlock 262144
 //
-// or programmatically with EnsureMemlockLimit at startup. Raising the soft limit up
-// to the hard limit needs no privilege; raising the hard limit needs
+// or programmatically with EnsureMemlockLimit at startup. Raising the soft limit
+// up to the hard limit needs no privilege; raising the hard limit needs
 // CAP_SYS_RESOURCE. Over-budget allocations return an error — they never panic.
 //
 // Windows has no RLIMIT_MEMLOCK; VirtualLock is bounded by the process
@@ -175,6 +194,8 @@
 //
 // Secret bytes are outside the Go heap, so the garbage collector never scans,
 // moves, or copies them. As a last resort, a buffer whose Destroy was forgotten
-// is wiped when it becomes unreachable, and a warning is logged to flag the
-// oversight; correct code always defers Destroy rather than relying on this.
+// is wiped some time after it becomes unreachable, when a garbage collection
+// finds it, and a warning is logged to flag the oversight. If the process exits
+// first it is never wiped, so correct code always defers Destroy rather than
+// relying on this.
 package secmem

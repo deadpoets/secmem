@@ -237,8 +237,8 @@ func TestParsePrivateKeyWithPassphrase_SSHKeygenFixtures(t *testing.T) {
 		}
 	})
 	// The same rule for the AES modes, which authenticate nothing: any byte
-	// after the block is a malformed file, judged before the KDF. This used
-	// to be accepted, as x/crypto/ssh still accepts it; OpenSSH refuses it.
+	// after the block is a malformed file, judged before the KDF.
+	// OpenSSH refuses it too; x/crypto/ssh accepts it.
 	t.Run("ed25519-a1/bytes after the block", func(t *testing.T) {
 		_, raw, _ := fixture(t, "ed25519-a1")
 		for name, data := range map[string][]byte{
@@ -388,11 +388,11 @@ func TestParsePrivateKeyWithPassphrase_Rejects(t *testing.T) {
 }
 
 // TestParsePrivateKeyWithPassphrase_SaltBound: the KDF's salt bound is the
-// file's error. A salt over bcryptpbkdf.MaxSaltLen used to surface as a
-// bare bcrypt_pbkdf error matching no sentinel of this package; now it is
-// malformed, refused before the KDF. A salt exactly at the bound goes
-// through to the KDF, whose output then fails the block as a wrong
-// passphrase would — proving the bound sits where the KDF's does.
+// file's error. A salt over bcryptpbkdf.MaxSaltLen is malformed, refused
+// before the KDF, rather than a bare bcrypt_pbkdf error matching no sentinel
+// of this package. A salt exactly at the bound goes through to the KDF, whose
+// output then fails the block as a wrong passphrase would — proving the bound
+// sits where the KDF's does.
 func TestParsePrivateKeyWithPassphrase_SaltBound(t *testing.T) {
 	// A public-key block the pre-KDF type check admits, so the at-bound
 	// case is decided by the KDF and the block, not by the header.

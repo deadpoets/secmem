@@ -27,9 +27,9 @@ var (
 
 // installSealCipher gives Seal a platform layer over its keystream, the one
 // whose removal a test can make fail. On Windows that is the real
-// CryptProtectMemory; elsewhere sealEncrypt is a no-op, so a reversible XOR over the whole secret area (data
-// and canary slack, the same extent the real cipher covers) stands in. The
-// state machine under test is the shipped one either way.
+// CryptProtectMemory; elsewhere sealEncrypt is a no-op, so a reversible XOR over
+// the whole secret area (data and canary slack, the same extent the real cipher
+// covers) stands in. The state machine under test is the shipped one either way.
 func installSealCipher(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -184,7 +184,7 @@ func TestSeal_RefusesToEncryptCiphertext(t *testing.T) {
 	t.Cleanup(func() { sealEncrypt = origEncrypt })
 
 	// The contents are plaintext; only the bookkeeping says otherwise. That is
-	// the state the failed rollback used to leave behind.
+	// the state a mishandled rollback would leave behind.
 	buf.sealCipher.Store(true)
 	if err := buf.Seal(); err == nil {
 		t.Error("Seal over contents flagged as ciphertext returned nil, want an error")

@@ -17,8 +17,8 @@ import "golang.org/x/sys/cpu"
 // Neither the Go ABI nor the scheduler ever clears them, so after fn returns
 // the last values it computed sit in the register file of whichever thread ran
 // it, readable by the next code that thread runs and copied wholesale by the
-// next asynchronous preemption or synchronous fault. The frame wipe cannot
-// reach them, because they are not on the stack.
+// next asynchronous preemption or signal. The frame wipe cannot reach them,
+// because they are not on the stack.
 //
 // # Why it is safe
 //

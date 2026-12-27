@@ -20,9 +20,8 @@
 //   - //nolint:govet at the call site
 //   - path-scoped govet exclusion in .golangci.yml
 //
-// GOOS=windows go vet still fires; this is an accepted known gap. See:
-//
-//	https://github.com/golang/go/issues/19720
+// A plain `go vet` on GOOS=windows still reports it; run it with
+// -unsafeptr=false.
 
 package secmem
 
@@ -94,8 +93,8 @@ func werUnexclude(inner []byte) {
 // Returns region (outer = the full reservation, the ONLY VirtualFree target;
 // inner = the committed middle, the wipe/lock/protect target), data =
 // inner[:size:size] (capacity-clamped so it cannot be re-sliced into the
-// canary slack), and the protection record: off-heap, mlocked, guard pages —
-// Windows has no core-dump or fork-inheritance controls.
+// canary slack), and the protection record: off-heap, mlocked, guard pages, and
+// noDump if WER accepted the exclusion. Windows has no fork.
 func allocSecretMem(size int) (region secRegion, data []byte, info allocInfo, err error) {
 	if size <= 0 {
 		return secRegion{}, nil, allocInfo{}, fmt.Errorf("allocSecretMem: invalid size %d", size)
@@ -185,17 +184,15 @@ func mprotectSecretMem(region secRegion, prot int) error {
 
 	var protect uint32
 	switch prot {
-	case 0: // PROT_NONE — the sealed state. Previously mismapped to
-		// PAGE_READWRITE, which left "sealed" buffers readable and writable;
-		// PAGE_NOACCESS is what seal means.
+	case 0: // PROT_NONE — sealed, or closed at rest
 		protect = windows.PAGE_NOACCESS
 	case 1: // PROT_READ
 		protect = windows.PAGE_READONLY
 	case 3: // PROT_READ|PROT_WRITE
 		protect = windows.PAGE_READWRITE
 	default:
-		// Refused rather than mapped to something: the only safe guess is
-		// no guess, and the permissive one this used to make failed open.
+		// Refused rather than mapped to something: a wrong guess could leave
+		// the page more accessible than the caller believes.
 		return fmt.Errorf("mprotectSecretMem: unsupported protection %d", prot)
 	}
 
@@ -203,7 +200,7 @@ func mprotectSecretMem(region secRegion, prot int) error {
 	return windows.VirtualProtect(addr, uintptr(len(region.inner)), protect, &oldProtect)
 }
 
-// relockSecretMem locks the committed middle again after a seal cycle.
+// relockSecretMem locks the committed middle again after it was no-access.
 // PAGE_NOACCESS takes a page out of the working set and Windows drops its
 // VirtualLock with it (STATUS_WAS_UNLOCKED); restoring PAGE_READWRITE does
 // not bring the lock back. VirtualLock on pages that are still locked

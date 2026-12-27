@@ -7,7 +7,7 @@ package secmem
 // depends on how a wired range is deleted (see freeSecretMem in
 // mlock_darwin.go) and the replace has not been run on that platform; a
 // destroy path nobody has executed is not shipped. On the heap-fallback
-// platforms there is no reservation to keep. Destroy unmaps as before.
+// platforms there is no reservation to keep. Destroy unmaps at once.
 const quarantineSupported = false
 
 const quarantineFailureKeepsRange = true // unused: nothing is ever quarantined

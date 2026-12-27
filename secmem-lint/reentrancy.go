@@ -39,8 +39,7 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"ReadOnly": takesLock, "ReadWrite": takesLock, "Destroy": takesLock,
 
 		// SetByteAt takes the EXCLUSIVE lock, so calling it inside a borrow
-		// is an unconditional self-deadlock — the most certain member of
-		// this set.
+		// is an unconditional self-deadlock, like the other mutators.
 		"SetByteAt": takesLock,
 
 		// The rLock inspectors. A nested read acquire looks harmless, but

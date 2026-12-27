@@ -20,8 +20,9 @@
 # AFTER the go.mod PR merges. Tag a moment early and you publish a version that
 # claims a dependency it does not have. The Go module proxy and the checksum
 # database are both append-only, so that version is permanent: it cannot be
-# re-pointed, only superseded. secmem-crypto/v0.3.0 is exactly that mistake,
-# left published because retracting it is not a thing that exists.
+# re-pointed or withdrawn, only superseded. secmem-crypto/v0.3.0 is exactly that
+# mistake. A later go.mod retracts it, which warns people off the version but
+# leaves it published.
 #
 # A checklist cannot prevent this, because the failure looks identical to
 # success at the keyboard. A precondition check can, because the proxy will

@@ -11,8 +11,9 @@
 //   - line size > 64: each line is flushed more than once. Wasteful, correct.
 //   - line size == 64: exact.
 //   - line size < 64: the loop STEPS OVER whole lines. A 32-byte-line core
-//     would leave every second line unflushed, so secret bytes could survive
-//     in cache after a wipe the library reported as complete.
+//     would leave every second line unflushed. Those lines hold zeros in the
+//     cache, but the old secret bytes stay in main memory until the lines are
+//     written back.
 //
 // Nothing in the wipe detects that; it would be silent. This test asks the
 // kernel for the real geometry and fails if the assumption is violated, so the

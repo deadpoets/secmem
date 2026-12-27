@@ -10,13 +10,13 @@ import (
 // identity: the key is 64 bits wide all the way through, and a collision is
 // refused rather than absorbed.
 //
-// The key was minted as uintptr(counter). On a 32-bit target that truncation
-// wraps after 2^32 registrations, and the next register silently overwrote a
-// live entry: from then on the older buffer's Destroy resolved its key to the
-// NEWER buffer's mapping and wiped and unmapped it, with no lock held on it,
-// while the older mapping leaked. The counter is uint64 now and cannot wrap
-// in practice, but register also checks: a minted key that is already in
-// either set is an error, and the live registration is left untouched.
+// A key truncated to uintptr would wrap after 2^32 registrations on a 32-bit
+// target. If register then overwrote the live entry, the older buffer's Destroy
+// would resolve its key to the NEWER buffer's mapping and wipe and unmap it,
+// with no lock held on it, while the older mapping leaked. The uint64 counter
+// cannot wrap in practice, but register also checks: a minted key that is
+// already in either set is an error, and the live registration is left
+// untouched.
 //
 // The collision is injected by winding the counter back to just before a
 // live buffer's key, so the next mint reproduces it. The counter is global,

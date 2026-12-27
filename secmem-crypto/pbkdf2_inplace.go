@@ -43,7 +43,7 @@ func pbkdf2RegionSize(h inPlaceHash, saltLen int) int {
 // front, as RFC 2104 requires. There is no pre-absorbed key state to carry
 // between iterations, as crypto/hmac keeps — that state is exactly the heap
 // object this file avoids — so each hash absorbs its pad block again; the
-// cost at the largest count the parser accepts is about a second.
+// cost at the largest count the parser accepts is one to two seconds.
 func pbkdf2Compute(h inPlaceHash, dst, region, password, salt []byte, iter int) {
 	pbkdf2Run(h, dst, region, password, salt, iter)
 	secmem.SecureWipe(region)

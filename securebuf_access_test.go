@@ -75,7 +75,7 @@ func TestWithBytesErr_PropagatesError(t *testing.T) {
 	}
 }
 
-// TestCopyInOut_RoundTrip verifies Read and Write.
+// TestCopyInOut_RoundTrip verifies CopyIn and CopyOut.
 func TestCopyInOut_RoundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -410,8 +410,8 @@ func TestNilCallback_ReturnsError(t *testing.T) {
 	}
 }
 
-// TestCopyOut_CopyIn_BoundsCheck verifies that Read and Write return errors for
-// out-of-range offsets rather than panicking.
+// TestCopyOut_CopyIn_BoundsCheck verifies that CopyOut and CopyIn return errors
+// for out-of-range offsets rather than panicking.
 func TestCopyOut_CopyIn_BoundsCheck(t *testing.T) {
 	t.Parallel()
 
@@ -452,7 +452,7 @@ func TestCopyOut_CopyIn_BoundsCheck(t *testing.T) {
 		})
 	}
 
-	// A zero-length dst/src at offset 0 should always succeed.
+	// A nil dst at offset 0 copies nothing and succeeds.
 	if n, err := buf.CopyOut(nil, 0); err != nil || n != 0 {
 		skipIfLockRefused(t, err)
 		t.Errorf("Read(nil, 0): got n=%d, err=%v; want 0, nil", n, err)

@@ -6,8 +6,8 @@
 // address-space bracket to protect. Capabilities report all of this.
 //
 // Constructors on these platforms fail with ErrNoSecureMemory unless the
-// caller opts in with WithInsecureFallback() — this file is reachable only
-// through that explicit opt-in (see gateInsecure in options.go).
+// caller opts in with WithInsecureFallback() (see gateInsecure in options.go).
+// Probe also allocates here, to report what the platform provides.
 
 package secmem
 
@@ -69,7 +69,5 @@ func mprotectSecretMem(_ secRegion, _ int) error {
 	return nil
 }
 
-// relockSecretMem is a no-op here: only Windows drops a page lock when the
-// protection becomes no-access (see mlock_windows.go). mprotect(PROT_NONE)
-// leaves mlock in force.
+// relockSecretMem is a no-op here: nothing is locked in the first place.
 func relockSecretMem(_ secRegion) error { return nil }

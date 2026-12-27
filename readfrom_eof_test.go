@@ -8,8 +8,7 @@ import (
 )
 
 // TestReadFrom_EmptyReaderIsNotAnError pins the io.ReaderFrom contract: EOF
-// ends the read and is not reported. A source with one byte was a successful
-// partial fill while a source with none returned io.EOF.
+// ends the read and is not reported, also when the source is empty.
 func TestReadFrom_EmptyReaderIsNotAnError(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

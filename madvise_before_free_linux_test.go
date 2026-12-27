@@ -2,10 +2,10 @@
 
 // Proof tests for the frame-release step of Destroy. madviseBeforeFree runs
 // while the secret area is still mlocked, where plain MADV_DONTNEED is refused
-// with EINVAL, so a test that merely called it and moved on would keep passing
-// after the step silently died — which is how it stayed dead until a review
-// caught it. These assert the kernel's own record instead: the advice must be
-// accepted, and /proc/self/smaps must show the resident frames gone.
+// with EINVAL, so a test that merely called it would keep passing after the
+// step silently stopped working. These assert the kernel's own record instead:
+// the advice must be accepted, and /proc/self/smaps must show the resident
+// frames gone.
 
 package secmem
 

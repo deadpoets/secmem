@@ -1,11 +1,12 @@
 name: Fork Watch
 
 # This module carries copies of third-party code: x/crypto's argon2, blake2b,
-# bcrypt_pbkdf and blowfish, the standard library's X25519 ladder, ML-DSA key
-# expansion and ML-KEM decapsulation, and the EFF wordlist. forks.json records where each came from; secmem-crypto/forks_test.go
-# keeps that record honest against this tree, in ordinary CI, offline. What
-# neither can see is the thing that actually needs watching: UPSTREAM moving
-# after we copied it. That is what this workflow is for.
+# bcrypt_pbkdf, blowfish and scrypt, the standard library's X25519 ladder,
+# ML-DSA key expansion and ML-KEM decapsulation, and the EFF wordlist.
+# forks.json records where each came from; secmem-crypto/forks_test.go keeps
+# that record honest against this tree, in ordinary CI, offline. What neither
+# can see is the thing that actually needs watching: UPSTREAM moving after we
+# copied it. That is what this workflow is for.
 #
 # It reports; it does not gate. An upstream release is an event outside this
 # repository, so a required check for it would block unrelated work for a

@@ -13,7 +13,7 @@
 // doing load-bearing work, not decoration:
 //
 //	keys off-heap, mlocked, guard-paged   secmem.SecureBuffer     keyring.go
-//	kernel-invisible where possible       memfd_secret (probed)   secmem alloc
+//	off the kernel's direct map (Linux)   memfd_secret (probed)   secmem alloc
 //	sealed PROT_NONE while idle           Seal/Unseal             keyring.go Sign
 //	lock passphrase never stored          Argon2id → SecureBuffer keyring.go Lock
 //	constant-time unlock comparison       ConstantTimeEqual       keyring.go Unlock
@@ -81,15 +81,15 @@ var messageTimeout = 30 * time.Second
 // maxConns is the number of client connections served at once. The
 // (maxConns+1)th connection is not refused: it stays in the kernel's listen
 // backlog — completed, but with nothing read from it — until a served
-// connection ends, and is then served in turn. That holds up to the size
-// of the listen backlog (net.core.somaxconn, 4096 by default on Linux 5.4
-// and later, 128 before); connections beyond it fail at the kernel with
-// EAGAIN, a limit no user-space cap can move. Waiting rather than refusing keeps a legitimate
-// burst (a parallel deploy opening dozens of sessions) working instead of
-// failing at random, and with messageTimeout above an idle slot is
-// reclaimed within that interval, so waiting behind idle connections is
-// bounded. Waiting behind maxConns *active* connections is not; see the
-// README's threat model.
+// connection ends, and is then served in turn. That holds up to the size of
+// the listen backlog (net.core.somaxconn, 4096 by default on Linux 5.4 and
+// later, 128 before). Beyond it a client's connect waits in the kernel, or
+// fails with EAGAIN if its socket is non-blocking, as Go's are. Waiting
+// rather than refusing keeps a legitimate burst (a parallel deploy opening
+// dozens of sessions) working instead of failing at random, and with
+// messageTimeout above an idle slot is reclaimed within that interval, so
+// waiting behind idle connections is bounded. Waiting behind maxConns
+// *active* connections is not; see the README's threat model.
 //
 // Taking a slot before accept, rather than after, is what bounds the
 // process: a connection that is never accepted costs it no goroutine and
@@ -138,8 +138,9 @@ func run(socketPath string, allowHeapTransients bool, logger *slog.Logger) error
 		logger.Info("process hardened", "level", level)
 	}
 
-	// Raise RLIMIT_MEMLOCK so key allocations never silently lose mlock.
-	// 8 MiB covers hundreds of keys plus lock state.
+	// Raise RLIMIT_MEMLOCK. Without the budget a key cannot be locked, and
+	// its allocation fails rather than go ahead unlocked. 8 MiB covers
+	// hundreds of keys plus lock state.
 	if achieved, err := secmem.EnsureMemlockLimit(8 << 20); err != nil {
 		logger.Warn("memlock limit not raised", "achieved_bytes", achieved, "err", err)
 	}
@@ -331,8 +332,9 @@ func serveConn(conn net.Conn, keyring *Keyring, logger *slog.Logger) {
 
 		// THE wipe: msg may contain a private key (ADD_IDENTITY) or a
 		// lock passphrase (LOCK/UNLOCK). Every parser returned aliases
-		// into msg, so this one call destroys all transient copies.
-		// After it, key material exists only inside sealed SecureBuffers.
+		// into msg, so this one call destroys the only copy this program
+		// made outside a SecureBuffer. It does not reach what an ECDSA
+		// signature leaves on the heap under -allow-heap-transients.
 		secmem.SecureWipe(msg)
 
 		// The write deadline starts now, after dispatch, so a reply that

@@ -11,12 +11,11 @@ import (
 // a handle's generation: under the region lock, immediately before the slice
 // is produced — not before the lock is taken.
 //
-// The check used to run first, lock-free, and the lock was taken afterwards.
-// A borrower that passed the check and then waited for the lock (a queued
-// writer — ReadOnly, ReadWrite, the emergency wipe — parks every new reader)
-// resumed with a slice into a slot that, meanwhile, had been Released, wiped,
-// re-Acquired and written by a new owner. It read, or overwrote, the next
-// tenant's secret, and reported no error.
+// With the check before the lock, a borrower could pass it and then wait for
+// the lock (a queued writer — ReadOnly, ReadWrite, the emergency wipe — parks
+// every new reader). It would resume with a slice into a slot that had
+// meanwhile been Released, wiped, re-Acquired and written by a new owner, and
+// read or overwrite the next tenant's secret with no error.
 //
 // The interleaving is forced with rLockSlowTestHook, which holds the borrower
 // still at the one point that matters: enrolled as a reader, not yet past the

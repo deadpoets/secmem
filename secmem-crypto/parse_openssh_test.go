@@ -100,12 +100,11 @@ func armourRaw(raw []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: opensshPEMType, Bytes: raw})
 }
 
-// TestParseOpenSSH_HeaderConsistency: a header that names a cipher without
-// a KDF, or a KDF without a cipher, is malformed to both entry points.
-// Before this rule ParsePrivateKey called such a file passphrase-protected
-// and ParsePrivateKeyWithPassphrase called it unprotected, each sending the
-// caller to the other; OpenSSH refuses it as an invalid format. The two
-// consistent headers keep their classifications.
+// TestParseOpenSSH_HeaderConsistency: a header that names a cipher without a
+// KDF, or a KDF without a cipher, is malformed to both entry points. Without
+// this rule ParsePrivateKey would call such a file passphrase-protected and
+// ParsePrivateKeyWithPassphrase call it unprotected, each sending the caller
+// to the other. The two consistent headers keep their classifications.
 func TestParseOpenSSH_HeaderConsistency(t *testing.T) {
 	kdfOpts := testKDFOpts(opensshSaltLen, 1)
 	for _, tc := range []struct {
@@ -155,13 +154,12 @@ func TestParseOpenSSH_HeaderConsistency(t *testing.T) {
 }
 
 // TestParseOpenSSH_FormatStrictness pins the container rules PROTOCOL.key
-// implies and OpenSSH's sshkey.c enforces, which the parser used to let
-// through: (a) the pad is shorter than the cipher block, (b) an unencrypted
-// private block is a multiple of the "none" cipher's 8-byte block, (c)
-// nothing follows the container's last field, (d) a "none" KDF carries no
-// options. For each, the well-formed neighbour of the refused input is
-// parsed too, so the refusal is shown to be the rule and not the
-// construction.
+// implies and OpenSSH's sshkey.c enforces: (a) the pad is shorter than the
+// cipher block, (b) an unencrypted private block is a multiple of the "none"
+// cipher's 8-byte block, (c) nothing follows the container's last field, (d)
+// a "none" KDF carries no options. For each, the well-formed neighbour of the
+// refused input is parsed too, so the refusal is shown to be the rule and not
+// the construction.
 //
 // golang.org/x/crypto/ssh is compared where it agrees: it refuses (d) and
 // the parsers must keep agreeing there. It accepts (a), (b) and (c) — its
@@ -508,9 +506,8 @@ func TestPKCS1DER_MatchesX509(t *testing.T) {
 
 // TestDERWriter_Lengths checks the length encoder at its boundaries and the
 // INTEGER encoder's sign-byte and zero rules against known DER. The length
-// cases run past 2^24, where the encoder used to write the count of a
-// three-octet field and the low three octets of a four-octet value — a
-// length modulo 2^24 — and up to a five-octet value, and every case is
+// cases run past 2^24, where an encoder that stops at three octets would
+// write the length modulo 2^24, up to a five-octet value, and every case is
 // decoded back by the DER rule.
 func TestDERWriter_Lengths(t *testing.T) {
 	// The two largest cases do not fit a 32-bit int; the table is int64 so

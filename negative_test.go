@@ -9,12 +9,11 @@ import (
 	"testing"
 )
 
-// The negative suite proves the library's failure-mode promises, which are as
-// load-bearing as its features: constructors return errors and NEVER panic
-// on a bad allocation, every method is safe on a nil receiver and after
-// Destroy/Seal, and no adversarial input can make a redacting method leak.
-// A security library that panics on a bad allocation or leaks on a bad
-// input is worse than none.
+// The negative suite checks the library's failure modes: constructors return
+// errors and do not panic on a bad size, methods are safe on a nil receiver
+// and after Destroy, and adversarial contents do not get past a redacting
+// method. The sweeps below cover the methods they list, not every method;
+// sealed buffers are covered in securebuf_seal_test.go.
 
 // mustNotPanic runs fn and turns a panic into a test failure with a label,
 // so one bad case does not abort the whole table.
@@ -271,9 +270,9 @@ func TestSecret_RedactionNeverLeaks_Table(t *testing.T) {
 	}
 }
 
-// FuzzNewBuffer_RoundTrip proves that for ANY non-empty input, NewBuffer
-// copies it faithfully, wipes the source, and never panics — and Destroy is
-// always clean (no false canary violation).
+// FuzzNewBuffer_RoundTrip checks, for every non-empty input it is given, that
+// NewBuffer copies it faithfully, wipes the source and does not panic, and that
+// Destroy is clean (no false canary violation).
 func FuzzNewBuffer_RoundTrip(f *testing.F) {
 	f.Add([]byte("seed"))
 	f.Add([]byte{0})

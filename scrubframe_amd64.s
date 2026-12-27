@@ -3,28 +3,24 @@
 // Scrub-frame assembly for AMD64.
 //
 //   wipeScratchFrameFull()  — zeros a 32 KiB local frame using REP STOSB + SFENCE.
-//     Allocates a fixed-size local stack frame and zeros it. Because it is
-//     //go:noinline, the frame is separate from the caller's; zeroing it covers
-//     register spills and local variable storage for the current execution
-//     context. Safe because it only writes within its own allocated frame —
-//     never past it.
+//     An assembly function is never inlined, so its frame lies directly below
+//     the caller's, over the band that earlier callees of that caller used.
+//     Safe because it only writes within its own frame — never past it.
 //
-// Intentionally omits CLFLUSH/CLFLUSHOPT: those are for evicting mmap'd
-// secret pages from L1/L2/L3 cache (see secureWipe in wipe_amd64.s). For Go
-// stack memory that does not outlive the process, REP STOSB + SFENCE is correct.
-//
-// Intel SDM references:
-//   REP STOSB — Vol. 2B §4-527  Hardware-accelerated fill (ERMSB on recent CPUs).
-//   SFENCE    — Vol. 2B §4-617  Serializes store operations.
+// Intentionally omits CLFLUSH/CLFLUSHOPT, which secureWipe uses to push the
+// zeros of a secret page out to memory (wipe_amd64.s). Here the old contents may
+// stay in DRAM until the cache writes the zeros back; no core can read them.
 
 #include "textflag.h"
 
 // func wipeScratchFrameFull()
 //
-// Allocates 32768 bytes of local frame, zeros it with REP STOSB + SFENCE.
-// Scrub/ScrubErr call it on entry and again, directly, once fn's frames are
-// dead, for a wide-coverage scrub around a secret-touching call tree on the
-// legacy path. See scrub_legacy.go for why twice and why not deferred.
+// Allocates 32768 bytes of local frame, zeros it with REP STOSB + SFENCE. A
+// window calls it before fn and again, directly, once fn's frames are dead.
+// See scrubHere in scrub_legacy.go for why not deferred.
+//
+// Not NOSPLIT: a frame this size exceeds the linker's nosplit budget. The
+// stack has been grown for it by reserveStack before fn runs.
 TEXT ·wipeScratchFrameFull(SB), $32768-0
 	MOVQ	$32768, CX
 	MOVQ	SP, DI

@@ -10,8 +10,8 @@ import (
 
 // TestWerExclusion_MissingExportReportsNotExcluded stands in for a kernel32
 // that does not export the WER exclusion calls (Wine, a trimmed image). A
-// LazyProc panics when called for an export it cannot resolve, so every
-// allocation panicked there, after the region was already committed and
+// LazyProc panics when called for an export it cannot resolve, which would make
+// every allocation panic there, after the region is already committed and
 // locked. Absence has to be the reported outcome instead: not excluded.
 func TestWerExclusion_MissingExportReportsNotExcluded(t *testing.T) {
 	origReg, origUnreg := procWerRegisterExcludedMemoryBlock, procWerUnregisterExcludedMemoryBlock

@@ -20,14 +20,10 @@
 // "leaf" allocation — it scans the slice header but does NOT trace into the
 // backing array.  This eliminates per-slot GC scanning entirely.
 //
-// The index is also the ONLY per-slot heap allocation, at 16 bytes per slot.
-// It used to be three — a 64-byte padded slotMeta, an 8-byte free-stack entry,
-// and a 16-byte materialized canary zone, 88 bytes total, or nearly twice the
-// locked bytes of a 32-byte slot. A type whose whole purpose is to make
-// per-secret overhead small should not cost more in swappable GC-visible heap
-// than the locked secret it holds. The free list moved into slotMeta.next, the
-// canary zones became a descriptor (canaryLayout), and the cache-line padding
-// went — see slotMeta for why it protected nothing.
+// The index is also the ONLY per-slot heap allocation, at 16 bytes per slot:
+// the free list is threaded through slotMeta.next, and the canary zones are a
+// descriptor (canaryLayout) rather than a list. Keep it that way — see "Memory
+// budget" on NewArena for what depends on it.
 //
 // # When to Use SecureArena vs SecureBuffer
 //
@@ -38,65 +34,34 @@
 //
 // # No isolation between slots
 //
-// The slots of an arena are neighbours in one mapping, and nothing but the
-// handle's generation check stands between them. That check guards the API:
-// a released or recycled [ArenaSlot] is refused. It does not guard memory. A
-// slice wrongly kept from a slot's callback stays a valid pointer into the
-// slab for as long as the arena lives: after the slot is released it reads
-// the zeros the release wrote, and once the slot is acquired again it reads
-// and writes the NEXT tenant's secret, with no fault and no error. Neither
-// the destroy-time quarantine nor [WithClosedAtRest] applies to a slot: both
-// work on whole mappings, and the slab stays mapped and open while any slot
-// is in use. Released slots are reused first-in, first-out, which puts every
-// other free slot between a release and the reuse of that slot; that delays
-// the aliasing and does not prevent it. Where a secret must be isolated from
-// such a bug in the code that handles another, give it its own SecureBuffer.
+// See the SecureArena type for what one slot can do to another.
 //
 // # Concurrency Model
 //
-//   - mu (bufferRWLock): rLock held during any WithBytes/WithBytesErr callback
-//     on any slot.  Exclusive lock held only by Destroy.  Ensures no callback
-//     races with munmap.
-//   - alloc (sync.Mutex): serializes slot lifecycle — the free list, the live
-//     counter, and every WRITE to a slot's generation.  Taken by Acquire,
-//     Release and LiveCount only.  The borrow path and IsLive do NOT take it:
-//     liveness is one atomic load of the parity-encoded generation, which is
-//     what lets borrows of distinct slots scale instead of serializing. The
-//     borrow path takes that load under mu.rLock, right before the slice is
-//     produced — never before the lock, where a wait for a queued writer
-//     would separate the check from the use.
-//     Never held across a callback.
+//   - mu (bufferRWLock): rLock held by every WithBytes/WithBytesErr callback on
+//     any slot, and by Release while it wipes its slot. The exclusive lock is
+//     held by Destroy, ReadOnly, ReadWrite and the janitor's wipe paths, so no
+//     callback races with a munmap, a protection change or a wipe.
+//   - alloc (sync.Mutex): guards the free list and the live counter. Taken by
+//     Acquire, Release and LiveCount only, never held across a callback.
+//   - slotMeta.generation: written by Acquire under alloc, and by Release with
+//     a compare-and-swap under mu.rLock. The borrow path and IsLive only load
+//     it, which is what lets borrows of distinct slots scale instead of
+//     serializing. The borrow path does so under mu.rLock, right before the
+//     slice is produced — never before the lock, where a wait for a queued
+//     writer would separate the check from the use.
 //
-// Each ArenaSlot should be owned by a single goroutine at a time.  Concurrent
+// Each ArenaSlot should be owned by a single goroutine at a time. Concurrent
 // access to the same slot is not prevented by internal locking — callers are
 // responsible for external synchronization if needed.
 //
-// # Concurrent borrow cost, measured
+// # Concurrent borrow cost
 //
-// A borrow is now lock-free until the region lock: one atomic load of the
-// slot's parity-encoded generation (the liveness check), then bufferRWLock's
-// atomic-Add read path (see buflock.go). The first version of this path took
-// TWO mutexes — the arena's alloc for the liveness check and the lock's own for
-// its reader count — and measurement showed goroutines borrowing DISTINCT slots
-// serializing on them: per-op cost grew ~6x from one core to sixteen, with
-// aggregate throughput falling as cores were added. Both mutexes are gone from
-// the path and the curve now steps once (shared-cache-line transfer on the
-// reader count, roughly 4x the uncontended cost on the measured box) and stays
-// flat from 2 through 16 cores. Numbers, machine, and history in TESTING.md;
-// take your own before acting on them.
-//
-// What remains shared per borrow is one cache line's worth of atomics — the
-// physics of any centralized reader count. If a workload needs true linear
-// scaling, shard: separate arenas share no lock, no counter, and no metadata
-// lines, and each shard keeps every guarantee. Acquire/Release (slot lifecycle)
-// still serialize on the alloc mutex by design — churn is the pattern the
-// "allocate once, borrow often" guidance already steers away from.
-//
-// # Neighbor-Slot Isolation
-//
-// Because multiple slots share a page, sub-page mprotect is not possible.
-// ReadOnly / ReadWrite operate on the full slab — use judiciously.  Slot
-// indices are bounds-checked on every access to prevent cross-slot writes.
+// What borrows of distinct slots share is the reader count in mu, one contended
+// cache line. Measured, a borrow costs roughly 4x as much once a second core
+// joins in and then stays flat to 16 cores (TESTING.md has the numbers and the
+// machine). A workload that needs more can shard: separate arenas share
+// nothing. Acquire and Release serialize on the alloc mutex by design.
 
 package secmem
 
@@ -119,23 +84,13 @@ import (
 //
 // # Why there is no cache-line padding
 //
-// This struct used to be padded to 64 bytes to give each slot its own cache
-// line, against false sharing "between concurrent slot operations". What
-// concurrency there is does not produce the write-write ping-pong that padding
-// exists to stop: every WRITE to a slot's metadata happens under arena.alloc
-// (Acquire and Release), serialized process-wide, so no two cores ever write
-// adjacent entries at once. The borrow path READS generation atomically without
-// the lock — that is what makes borrowing scale — and concurrent reads of a
-// shared line cost nothing. The residual effect is that a lifecycle write to
-// one slot invalidates the line for readers of its three neighbours (four
-// 16-byte entries per 64-byte line): one extra cache miss per neighbour
-// acquire/release, bounded by the alloc serialization. Padding would erase that
-// at 4x the memory — 48 bytes per slot of swappable, GC-visible heap, more than
-// a 32-byte secret itself — which is the wrong trade for a type whose purpose
-// is small per-secret overhead. If a measured workload ever proves otherwise,
-// padding comes back with the measurement attached. Note also that the
-// intrusive free list below is the canonical shape for a lock-free Treiber
-// stack, whose contention is on the head rather than on these entries.
+// A borrow only READS generation, and concurrent reads of a shared cache line
+// cost nothing. What false sharing remains comes from the lifecycle: an Acquire
+// or Release of one slot invalidates the line for its three neighbours (four
+// 16-byte entries per 64-byte line), one extra cache miss each. Padding to a
+// full line would erase that at 48 more bytes of Go heap per slot, more than a
+// 32-byte secret itself, which is the wrong trade for a type whose purpose is
+// small per-secret overhead.
 type slotMeta struct {
 	// generation is the slot's state word and the ABA guard in one: it counts
 	// acquisitions AND encodes liveness in its low bit. Even = free, odd =
@@ -152,12 +107,10 @@ type slotMeta struct {
 	//
 	// atomic.Uint64 rather than a plain uint64 for two reasons. The borrow path
 	// and IsLive read it outside arena.alloc, Acquire writes it under alloc and
-	// Release retires it by compare-and-swap under the region read lock,
-	// which without atomics is a data race. And on 32-bit
-	// platforms (the executed GOARCH=386 leg) a 64-bit atomic requires 8-byte
-	// alignment that a plain uint64 field at the mercy of slice-element layout
-	// cannot guarantee — atomic.Uint64 carries the align64 marker that makes
-	// the compiler enforce it.
+	// Release retires it by compare-and-swap under the region read lock, which
+	// without atomics is a data race. And on 32-bit platforms a 64-bit atomic
+	// requires 8-byte alignment, which atomic.Uint64 guarantees and a plain
+	// uint64 field does not.
 	//
 	// 64 bits, not 32, because the guard has to outlive the counter. Every
 	// acquire/release cycle of a slot increments its counter twice, and an
@@ -172,23 +125,40 @@ type slotMeta struct {
 	// generation); Acquire sets it to -1 on the way out so a live slot never
 	// carries a stale link. Only ever accessed under arena.alloc.
 	//
-	// int32 because holding the link inside slotMeta is what let the separate
-	// free []int stack be deleted, and its width is why NewArena rejects
-	// count > math.MaxInt32 explicitly rather than overflowing quietly.
-	// The struct is 12 bytes of fields in a 16-byte layout — the 4 trailing pad
-	// bytes are the floor set by generation's 8-byte alignment, still at the
-	// 16-byte pin and still under the 17 locked bytes of the smallest slot.
+	// Its width is why NewArena rejects count > math.MaxInt32 explicitly rather
+	// than overflowing quietly. The struct is 12 bytes of fields in a 16-byte
+	// layout, below the 17 locked bytes of the smallest slot — see "Memory
+	// budget" on NewArena for why that matters.
 	next int32
 }
 
-// SecureArena is a single mmap'd slab providing N fixed-size secret slots.
+// SecureArena is a single locked, off-heap slab providing N fixed-size secret
+// slots, for many small, same-size, short-lived secrets: a [SecureBuffer] each
+// would cost a page and a system call or more each. For long-lived or
+// high-value keys prefer a SecureBuffer, which has its own guard pages and page
+// protection and can be sealed; an arena has no Seal.
 //
-// Create with [NewArena].  Acquire slots with [SecureArena.Acquire].  Release
-// individual slots with [ArenaSlot.Release].  Wipe and free the entire slab
-// with [SecureArena.Destroy].
+// Create with [NewArena]. Acquire slots with [SecureArena.Acquire]. Release
+// individual slots with [ArenaSlot.Release]. Wipe and free the entire slab with
+// [SecureArena.Destroy]. All methods are safe for concurrent use. After
+// Destroy, Acquire returns [ErrDestroyed]. An arena that becomes unreachable
+// without Destroy is wiped and freed at some later garbage collection.
 //
-// Destroy is idempotent and goroutine-safe.  After Destroy, all subsequent
-// Acquire calls return [ErrDestroyed].
+// # No isolation between slots
+//
+// The slots of an arena are neighbours in one mapping, and nothing but the
+// handle's generation check stands between them. That check guards the API:
+// a released or recycled [ArenaSlot] is refused. It does not guard memory. A
+// slice wrongly kept from a slot's callback stays a valid pointer into the
+// slab for as long as the arena lives: after the slot is released it reads
+// the zeros the release wrote, and once the slot is acquired again it reads
+// and writes the NEXT tenant's secret, with no fault and no error. Neither
+// the destroy-time quarantine nor [WithClosedAtRest] applies to a slot: both
+// work on whole mappings, and the slab stays mapped and open until Destroy.
+// Released slots are reused first-in, first-out, which puts every
+// other free slot between a release and the reuse of that slot; that delays
+// the aliasing and does not prevent it. Where a secret must be isolated from
+// such a bug in the code that handles another, give it its own SecureBuffer.
 //
 // # Copies are aliases
 //
@@ -207,14 +177,13 @@ type SecureArena struct {
 // the SecureArena and by every [ArenaSlot] acquired from it, and the object
 // the AddCleanup fallback is attached to.
 type arenaState struct {
-	// mu: rLock is held by all WithBytes/WithBytesErr callbacks; exclusive lock
-	// is held only by Destroy.  Uses bufferRWLock (not sync.RWMutex) so all
-	// blocking states are durably blocked under testing/synctest.
+	// mu is held shared by borrows and by Release's wipe, and exclusively by
+	// Destroy, ReadOnly, ReadWrite and the janitor. See "Concurrency Model" at
+	// the top of the file.
 	mu *bufferRWLock
 
-	// alloc serializes slot lifecycle: the free list, the live counter, and
-	// every write to a slot's generation. Never held across a callback or
-	// across mu.lock.
+	// alloc guards the free list and the live counter. Never held across a
+	// callback or while waiting for mu.
 	alloc sync.Mutex
 
 	// region is the guarded slab: inner (wipe/lock/protect target, canary
@@ -240,26 +209,20 @@ type arenaState struct {
 	// Acquire pops the head, Release appends at the tail, and both are O(1)
 	// rather than a scan over slots. Guarded by alloc.
 	//
-	// Invariant: a slot is reachable from freeHead at most once, and exactly
-	// when its generation is EVEN (see slotMeta.generation). Release enforces
-	// it by re-checking the generation under alloc before pushing, so a double
-	// Release of the same handle cannot hand the same slot to two live owners.
-	//
-	// That re-check is load-bearing in a way it was not when the free list was
-	// a slice: pushing an index twice onto a slice produced a duplicate entry,
-	// which is bad; pushing a node twice onto a linked list produces a CYCLE,
-	// after which Acquire hands out the same slot forever and never reports
-	// ErrArenaFull. Same guard, strictly higher stakes — do not weaken it.
+	// Invariant: a slot is reachable from freeHead at most once, and only while
+	// its generation is EVEN (see slotMeta.generation; between a Release's claim
+	// and its append the slot is even and not yet on the list). Release enforces
+	// it by claiming the handle with a compare-and-swap that exactly one caller
+	// can win, so each acquisition is appended once. Do not weaken that: a node
+	// appended twice makes the list a CYCLE, after which Acquire hands out the
+	// same slot forever and never reports ErrArenaFull.
 	//
 	// Seeded so slots[i].next == i+1 and the last is -1, which makes the first
-	// Acquires pop 0, 1, 2, … — the natural order a fresh arena used to hand
-	// out, preserved because it is the observable part. A released slot goes
-	// to the tail, so it is the LAST free slot to be handed out again. The
-	// list used to be most-recently-freed-first, for cache warmth; that also
-	// made a slot's next tenant arrive as soon as possible, which is the worst
-	// order for a caller who wrongly kept a slice from the previous one (see
-	// "No isolation between slots" on SecureArena). The warmth was not worth
-	// that.
+	// Acquires pop 0, 1, 2, …. A released slot goes to the tail, so it is the
+	// LAST free slot to be handed out again. Most-recently-freed-first would be
+	// kinder to the cache, but brings a slot's next tenant as soon as possible,
+	// the worst order for a caller who wrongly kept a slice from the previous
+	// one (see "No isolation between slots" on SecureArena).
 	//
 	// int32 to match slotMeta.next, so the whole free list is one width and no
 	// narrowing conversion exists anywhere to get wrong. NewArena's count
@@ -298,7 +261,7 @@ type arenaState struct {
 	// still region.inner == nil under mu.
 	destroyed atomic.Bool
 
-	// released is set by Destroy once the slab has been wiped and unmapped. It
+	// released is set by Destroy once the slab has been wiped and released. It
 	// is what IsDestroyed reports: destroyed above turns true while Destroy is
 	// still waiting for callbacks and the slab still holds live secrets.
 	// Atomic so IsDestroyed takes no lock and stays callable from inside a
@@ -346,7 +309,7 @@ type ArenaSlot struct {
 // NewArena creates a SecureArena with count fixed-size slots, each of
 // slotSize bytes.
 //
-// The underlying slab is one contiguous guarded mmap region: PROT_NONE guard
+// The underlying slab is one contiguous guarded mapping: PROT_NONE guard
 // pages bracket the slab's two outer edges, and each slot is followed by a
 // 16-byte canary strip, verified on [ArenaSlot.Release] and on
 // [SecureArena.Destroy]. There are deliberately NO guard pages between slots
@@ -356,6 +319,8 @@ type ArenaSlot struct {
 // every slot.
 //
 // slotSize and count must both be > 0, and count must be <= math.MaxInt32.
+// [WithClosedAtRest] is refused, and [WithUnauthenticatedSeal] has no effect: an
+// arena has no Seal.
 //
 // Common errors: the operating system refuses the lock because the process is
 // over its lock budget; see [NewBuffer]. On
@@ -388,10 +353,8 @@ type ArenaSlot struct {
 //
 // whose width does not depend on M at all: it is 1 + heap/locked. Because heap
 // (16) is held below locked (slotSize+16, so at least 17), that ratio is always
-// under 2 — the band of counts that can kill the process is now narrower than a
-// factor of two, for every arena shape. It was up to 6.2x wide when the index
-// cost 88 bytes per slot. That bound, not the byte count, is what the
-// repository's tests pin.
+// under 2 — the band of counts that can kill the process is narrower than a
+// factor of two, for every arena shape.
 //
 // Reaching the band at all takes an unbounded locked budget: on a default
 // RLIMIT_MEMLOCK the slab is refused long before memory is at risk. If you raise
@@ -415,8 +378,8 @@ func NewArena(slotSize, count int, opts ...Option) (*SecureArena, error) {
 		// slotMeta.next is an int32 index into slots (see the field comment), so
 		// a larger count would wrap the free-list links silently. Refuse it here
 		// rather than corrupt the list. The slab for such an arena is at least
-		// 36 GiB and would be refused below anyway; this exists so the failure
-		// is an error with a reason instead of a subtle miscount.
+		// 34 GiB and would normally be refused below anyway; this exists so the
+		// failure is an error with a reason instead of a subtle miscount.
 		return nil, fmt.Errorf("secmem.NewArena: count must be <= %d, got %d", math.MaxInt32, count)
 	}
 	stride := slotSize + canaryLen
@@ -437,7 +400,7 @@ func NewArena(slotSize, count int, opts ...Option) (*SecureArena, error) {
 	// refuses here and NewArena returns cleanly.
 	//
 	// See the "Memory budget" section of the doc comment for how much heap
-	// follows and why it is now smaller than the slab per slot.
+	// follows and why it is smaller than the slab per slot.
 	totalBytes := stride * count
 	region, _, info, err := cfg.alloc(totalBytes)
 	if err != nil {
@@ -589,10 +552,14 @@ func (a *SecureArena) IsDestroyed() bool {
 // Slot management
 // ---------------------------------------------------------------------------
 
-// Acquire returns the next free slot for exclusive use by the caller.
+// Acquire returns the next free slot for exclusive use by the caller. Its
+// contents are zero, unless code wrote to it through a slice wrongly kept from
+// an earlier tenant. Return it with [ArenaSlot.Release]; a slot whose handle is
+// lost stays in use until the arena is destroyed.
 //
-// Returns [ErrArenaFull] if all slots are occupied.
-// Returns [ErrDestroyed] if the arena has been destroyed.
+// Returns [ErrArenaFull] if all slots are occupied, [ErrDestroyed] if the arena
+// has been destroyed, and [ErrWiped] after [WipeAllSecrets]. It never waits for
+// a slot to become free.
 func (a *SecureArena) Acquire() (*ArenaSlot, error) {
 	if a == nil || a.arenaState == nil {
 		return nil, ErrDestroyed
@@ -671,9 +638,8 @@ func (a *SecureArena) SlotSize() int {
 // before it can still be released (wiped) without faulting, and re-protecting
 // a dead slab would only put that fault back.
 //
-// The exclusive lock is held to drain all in-flight WithBytes callbacks
-// before the mprotect, preventing a SIGSEGV from a concurrent write hitting
-// a PROT_READ page.
+// It waits for the in-flight callbacks of every slot, and returns
+// [ErrDestroyed] after Destroy.
 func (a *SecureArena) ReadOnly() error {
 	if a == nil {
 		return errors.New("secmem.SecureArena.ReadOnly: nil receiver")
@@ -702,8 +668,8 @@ func (a *SecureArena) ReadOnly() error {
 // on a dead object; the slab is already writable then (see ReadOnly), so a
 // slot acquired before the wipe can be released without it.
 //
-// The exclusive lock is held to drain all in-flight callbacks before the
-// mprotect.
+// It waits for the in-flight callbacks of every slot, and returns
+// [ErrDestroyed] after Destroy.
 func (a *SecureArena) ReadWrite() error {
 	if a == nil {
 		return errors.New("secmem.SecureArena.ReadWrite: nil receiver")
@@ -732,15 +698,23 @@ func (a *SecureArena) ReadWrite() error {
 
 // WithBytes calls fn with the slot's byte region.
 //
-// The slice is valid ONLY for the duration of fn.  Never store or pass it to
-// a goroutine.  Returns [ErrSlotReleased] if the slot has been released.
-// Returns [ErrDestroyed] if the arena has been destroyed, and [ErrWiped]
-// if [WipeAllSecrets] emptied it; fn is not called in any of those cases.
+// The slice is valid ONLY for the duration of fn. Never store it or pass it to
+// a goroutine that outlives fn: see "No isolation between slots" on
+// [SecureArena] for what such a slice can reach. Returns [ErrSlotReleased] if
+// the slot has been released, [ErrDestroyed] if the arena has been destroyed,
+// and [ErrWiped] if [WipeAllSecrets] emptied it; fn is not called in any of
+// those cases.
+//
+// NOT REENTRANT: all slots of an arena share one lock, held for the whole
+// callback. [SecureArena.Destroy], [SecureArena.ReadOnly],
+// [SecureArena.ReadWrite] and [WipeAllSecrets] called from fn deadlock at once.
+// Borrowing any slot of the SAME arena from fn, or releasing one, deadlocks
+// whenever another goroutine is waiting in one of those calls. Copy between two
+// slots through a [SecureBuffer].
 //
 // While the slab is read-only ([SecureArena.ReadOnly]) the slice is backed by
 // a PROT_READ page: a write through it is not intercepted and faults the
-// process, where the mutating methods return [ErrReadOnly]. Treat the slice as
-// read-only for as long as the slab is.
+// process. Treat the slice as read-only for as long as the slab is.
 func (s *ArenaSlot) WithBytes(fn func([]byte)) error {
 	if fn == nil {
 		return errors.New("secmem.ArenaSlot.WithBytes: nil fn")
@@ -751,9 +725,10 @@ func (s *ArenaSlot) WithBytes(fn func([]byte)) error {
 	})
 }
 
-// WithBytesErr is like [ArenaSlot.WithBytes] but fn may return an error. The
-// same caution applies: a write through the slice while the slab is read-only
-// faults rather than returning [ErrReadOnly].
+// WithBytesErr is like [ArenaSlot.WithBytes] but fn may return an error, which
+// is propagated. The same cautions apply: fn must not call back into the same
+// arena, and a write through the slice while the slab is read-only faults
+// rather than returning [ErrReadOnly].
 func (s *ArenaSlot) WithBytesErr(fn func([]byte) error) error {
 	if fn == nil {
 		return errors.New("secmem.ArenaSlot.WithBytesErr: nil fn")
@@ -786,24 +761,18 @@ func (s *ArenaSlot) WithBytesErr(fn func([]byte) error) error {
 	}
 
 	// Liveness check — one atomic load, no further lock, and UNDER the region
-	// lock, immediately before the slice is produced. It used to run before
-	// the rLock, which made it check-then-use: a borrower that passed it and
-	// then waited for the lock (any queued writer — ReadOnly, ReadWrite, the
-	// emergency wipe — parks new readers) resumed holding a slice into a slot
-	// that had meanwhile been Released, wiped, re-Acquired and written by a
-	// new owner, and read or overwrote that owner's secret with no error.
-	// Checking here leaves nothing between the check and the use but the call
-	// itself: a Release that retired this handle before this instant is
-	// always observed. A Release that runs concurrently with the callback is
-	// the single-owner contract's to prevent (see "Concurrency Model"); the
-	// wipe it performs races the callback's reads regardless of any check.
+	// lock, immediately before the slice is produced. Do not move it before the
+	// rLock: a borrower that passed it and then waited for the lock (any queued
+	// writer — ReadOnly, ReadWrite, the emergency wipe — parks new readers)
+	// could resume with a slice into a slot that had meanwhile been released
+	// and re-acquired, and read or overwrite the new owner's secret with no
+	// error. A Release that runs concurrently with the callback is the
+	// single-owner contract's to prevent (see "Concurrency Model"); the wipe it
+	// performs races the callback's reads regardless of any check.
 	//
-	// Still no mutex: this used to take arena.alloc, which made every borrow
-	// in the arena serialize on one lock even when the goroutines shared no
-	// slot; measured, that was the residual wall after the rw-lock fast path
-	// landed (see TESTING.md). The parity-encoded generation answers both
-	// "released?" (now even, mismatch) and "recycled?" (different odd,
-	// mismatch) in one load.
+	// The parity-encoded generation answers both "released?" (now even,
+	// mismatch) and "recycled?" (different odd, mismatch) in one load, so no
+	// arena-wide mutex is needed here.
 	if s.arena.slots[s.idx].generation.Load() != s.generation {
 		return ErrSlotReleased
 	}
@@ -818,10 +787,13 @@ func (s *ArenaSlot) WithBytesErr(fn func([]byte) error) error {
 // Release wipes the slot's byte region and returns it to the arena pool.
 //
 // After Release, all subsequent WithBytes/WithBytesErr calls return
-// [ErrSlotReleased].  Calling Release again is a no-op (idempotent).
+// [ErrSlotReleased]. Calling Release again is a no-op returning nil, as is
+// calling it after [SecureArena.Destroy], which has wiped every slot.
 //
-// The wipe happens BEFORE the slot is marked free: this ensures
-// the next Acquire cannot read stale secret data from this slot.
+// The wipe happens BEFORE the slot becomes available to Acquire, so the next
+// tenant cannot read this one's data. Release does not wait for a callback
+// that another goroutine is running on the same slot; the slot's owner must
+// not release it while it is borrowed.
 //
 // Release also verifies the slot's trailing canary strip. If code overflowed
 // this slot, Release returns [ErrCanaryViolation] — the wipe, the re-arming
@@ -885,7 +857,7 @@ func (s *ArenaSlot) Release() error {
 	// goroutines releasing one handle both pass it, and a Release that then
 	// waits here behind a queued writer resumes after the other has finished
 	// and the slot has been re-acquired. Wiping on the strength of that stale
-	// check zeroed the next owner's secret. The loser of the CAS has nothing
+	// check would zero the next owner's secret. The loser of the CAS has nothing
 	// left to do. The winner's slot is neither live (even generation) nor on
 	// the free list until the push below, so no Acquire can reach it while it
 	// is being wiped.

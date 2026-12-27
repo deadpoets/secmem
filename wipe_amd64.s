@@ -1,12 +1,12 @@
-// security/wipe_amd64.s — AMD64 assembly for hardened cryptographic memory management.
+// wipe_amd64.s — AMD64 assembly for the memory wipe.
 //
-// Intel SDM references:
-//   CLFLUSH    — Vol. 2A §3-139  Opcode: NP 0F AE /7
-//   CLFLUSHOPT — Vol. 2A §3-141  Opcode: 66 0F AE /7  CPUID.(EAX=7,ECX=0):EBX[bit 23]
-//   LFENCE     — Vol. 2A §3-549  Serializes load operations.
-//   SFENCE     — Vol. 2B §4-617  Serializes store operations.
-//   REP STOSB  — Vol. 2B §4-527  Hardware-accelerated fill (ERMSB).
-//   CPUID      — Vol. 2A §3-191  Processor identification.
+// The instructions (Intel SDM Vol. 2):
+//   CLFLUSH    — Opcode: NP 0F AE /7
+//   CLFLUSHOPT — Opcode: 66 0F AE /7  CPUID.(EAX=7,ECX=0):EBX[bit 23]
+//   LFENCE     — Serializes load operations.
+//   SFENCE     — Serializes store operations.
+//   REP STOSB  — Hardware-accelerated fill (ERMSB).
+//   CPUID      — Processor identification.
 
 #include "textflag.h"
 
@@ -34,7 +34,7 @@ TEXT ·setCLFLUSHOPTFlag(SB), NOSPLIT, $0-1
 // func cpuid(eax, ecx uint32) (a, b, c, d uint32)
 //
 // Thin wrapper around the x86 CPUID instruction for runtime feature detection.
-// Called once during package init(). Cost is acceptable.
+// Called only during package init().
 //
 // Stack layout:
 //   eax+0(FP)  = input EAX  (4 bytes)
@@ -58,26 +58,24 @@ TEXT ·cpuid(SB), NOSPLIT, $0-24
 // ─────────────────────────────────────────────────────────────────────────────
 // func secureWipe(ptr unsafe.Pointer, length uintptr)
 //
-// Hardened, architecturally-complete wipe of the memory region at ptr for
-// length bytes. The 5-step sequence:
+// Wipes length bytes at ptr and pushes the zeros out to memory. The 5-step
+// sequence:
 //
-//   Step 1 — LFENCE:         Serialize loads, prevent speculative pre-read.
+//   Step 1 — LFENCE:         Let earlier loads complete before the wipe.
 //   Step 2 — REP STOSB:      Zero the region (ERMSB-accelerated where available).
-//   Step 3 — SFENCE:         Serialize stores before cache eviction.
-//   Step 4 — CLFLUSH[OPT]:   Evict every cache line (L1/L2/L3) holding secret data.
+//   Step 3 — SFENCE:         Order the stores before the flush.
+//   Step 4 — CLFLUSH[OPT]:   Write back and evict every cache line of the region.
 //   Step 5 — SFENCE+LFENCE:  Final barriers after eviction.
 //
 // FLUSH LOOP CORRECTNESS: The flush pointer R8 starts at the cache line
 // containing ptr (ptr rounded DOWN to 64 via AND $-64) and advances by 64
 // until it reaches the end address R9 = ptr+length (CMPQ/JB = unsigned below).
 // Aligning the start down is required: an unaligned [ptr, ptr+length) region
-// spans ceil(length/64)+1 cache lines, so a count-based loop that started at
-// the unaligned ptr would miss the final partial line (this is what the arm64
-// path already does, and what the prior amd64 count-based loop got wrong for
-// non-page-aligned slices). Rounding ptr down stays within ptr's page (page
-// size >= 64), so the flushed base address is always mapped. CLFLUSH/CLFLUSHOPT
-// operate on the full 64-byte aligned line containing the addressed byte
-// (Intel SDM Vol. 2A §3-139).
+// can span ceil(length/64)+1 cache lines, so stepping from the unaligned ptr
+// could miss the final partial line. Rounding ptr down stays within ptr's page
+// (page size >= 64), so the flushed base address is always mapped.
+// CLFLUSH/CLFLUSHOPT operate on the full cache line containing the addressed
+// byte, which is 64 bytes on the processors this has run on.
 //
 // CLFLUSHOPT encoding for [R8]: 0x66 0x41 0x0F 0xAE 0x38
 //   0x66 = mandatory prefix (distinguishes from CLFLUSH)
@@ -98,7 +96,7 @@ TEXT ·secureWipe(SB), NOSPLIT, $0-16
     TESTQ   CX, CX
     JZ      done
 
-    // Step 1: Serialize loads — prevent speculative pre-read of secret data.
+    // Step 1: Let earlier loads complete.
     LFENCE
 
     // Precompute the flush bounds BEFORE REP STOSB consumes DI and CX:
@@ -134,7 +132,7 @@ flush_legacy_loop:
     JMP     flush_done
 
 flush_opt_loop:
-    // CLFLUSHOPT [R8]: pipelined eviction (Skylake+, Zen+).
+    // CLFLUSHOPT [R8]: pipelined eviction.
     // Encoding: 0x66 0x41 0x0F 0xAE 0x38
     BYTE $0x66; BYTE $0x41; BYTE $0x0F; BYTE $0xAE; BYTE $0x38
     ADDQ    $64, R8

@@ -4,7 +4,7 @@
 #   bash .github/scripts/check-commits.sh <range>     e.g. origin/main..HEAD
 #
 # The pre-push hook (install-hooks.sh) runs this on exactly the commits a push
-# would publish. Every check reads the commits themselves, never the working
+# would publish. Every check reads git objects, never the working
 # tree, so it gives the same answer whichever branch is checked out — a push of
 # a branch from another worktree is checked as what it is.
 #

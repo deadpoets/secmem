@@ -1,15 +1,14 @@
 // argon2_workspace.go: Argon2 with its working state in locked memory,
 // reused across derivations.
 //
-// [Argon2Into] wipes Argon2's working state after every call, but during
-// the call that state is ordinary Go heap: pageable, part of a core dump,
-// and unknown to secmem's registry. [Argon2Workspace] moves the whole
-// working set into one [secmem.SecureBuffer] — locked, guard-paged,
-// excluded from dumps where the platform allows, registered for the
-// emergency wipes — and keeps it for reuse, because a locked 64 MiB
-// mapping costs more to create and destroy than the derivation itself.
-// [Argon2Pool] holds several for concurrent callers with a fixed ceiling on
-// locked memory.
+// [Argon2Into] wipes Argon2's working state after every call, but during the
+// call that state is ordinary Go heap: pageable, part of a core dump, and
+// unknown to secmem's registry. [Argon2Workspace] moves the whole working set
+// into one [secmem.SecureBuffer] — locked, guard-paged, excluded from dumps
+// where the platform allows, registered for the emergency wipes — and keeps
+// it for reuse, because creating and destroying a locked 64 MiB mapping costs
+// about as much as the derivation itself. [Argon2Pool] holds several for
+// concurrent callers with a fixed ceiling on locked memory.
 //
 // Neither falls back to the heap, for the workspace or for any input: the
 // password, salt, Secret and Data are hashed into H0 block by block inside
@@ -246,7 +245,8 @@ func (p *Argon2Pool) DeriveContext(ctx context.Context, password, salt []byte, p
 
 // Destroy waits for in-flight derivations, then destroys every workspace.
 // It returns the first destroy error, if any; Derive after Destroy returns
-// an error wrapping [secmem.ErrDestroyed].
+// an error wrapping [secmem.ErrDestroyed]. A second Destroy returns nil at
+// once: it does not wait for the first to finish.
 func (p *Argon2Pool) Destroy() error {
 	p.mu.Lock()
 	if p.done {

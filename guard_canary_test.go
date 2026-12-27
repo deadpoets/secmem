@@ -3,13 +3,15 @@
 // Proof tests for the guard pages and the overflow canary. These do not test
 // bookkeeping — they prove the protections behave as claimed:
 //
-//   - reading one byte past either end of the secret area FAULTS (the guard
-//     pages are real PROT_NONE / uncommitted memory, not an accounting fiction);
-//   - an overflow that stays inside the mapping is DETECTED by the canary on
-//     Destroy / Release, and a clean lifecycle reports nothing.
+//   - reading one byte past either end of the page-rounded secret area FAULTS
+//     (the guard pages are real PROT_NONE / uncommitted memory, not an
+//     accounting fiction);
+//   - an overflow that stays inside the area, past the usable bytes, does not
+//     fault; a write there is DETECTED by the canary on Destroy / Release, and
+//     a clean lifecycle reports nothing.
 //
-// Probing dead addresses requires unsafe pointer reads with
-// debug.SetPanicOnFault — there is no safe-Go way to observe a fault.
+// Observing a fault takes unsafe pointer reads: there is no safe-Go way. The
+// reads that are meant to fault run in a child process (fault_probe_test.go).
 
 package secmem
 
@@ -73,9 +75,9 @@ func corruptCanary(addr uintptr) {
 // recoverable panic with debug.SetPanicOnFault.
 //
 // It is used ONLY by the redact proofs (safeFormat), where a passing run never
-// actually faults — fn arms the guard defensively so that a redaction regression
-// reflecting into guarded memory becomes a clean test failure instead of killing
-// the binary. Because a passing run delivers no fault, it does not exercise the
+// actually faults — fn is guarded so that a redaction regression that reads
+// guarded memory becomes a clean test failure instead of killing the binary.
+// Because a passing run delivers no fault, it does not exercise the
 // windows/amd64 exception-recovery bug. The guard-page proofs, which DO deliver
 // faults on purpose, run out-of-process instead — see fault_probe_test.go.
 func faults(fn func()) (faulted bool) {
@@ -91,8 +93,8 @@ func faults(fn func()) (faulted bool) {
 }
 
 // TestGuardPages_FaultOnBothEdges proves the guards are real: one byte below
-// the secret area and one byte past it must both fault, while the first and
-// last bytes of the area itself must not.
+// the page-rounded secret area and one byte past it must both fault, while the
+// first and last bytes of the area itself must not.
 //
 // The four probes each run in an isolated child (see fault_probe_test.go) so the
 // deliberate fault is never recovered inside this concurrent test binary.

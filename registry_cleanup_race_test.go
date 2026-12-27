@@ -9,23 +9,20 @@ import (
 // TestJanitorRelease_ConcurrentWithWipePass_ReclaimsMapping pins the ordering
 // between the GC-cleanup release and an emergency wipe pass.
 //
-// The cleanup path (runtime.AddCleanup → janitor.release with lockHeld=false)
-// used to consult the registry BEFORE taking the region's lock, while the wipe
-// passes take the lock first. A pass that held the lock and had already
-// removed the region from the live set — but not yet parked it in the wiped
-// set — left a window in which the cleanup found the key in NEITHER map,
-// returned nil, and was consumed for good: the pass then parked the region in
-// the wiped set, where only a Destroy or that same cleanup could ever reclaim
-// it. The wrapper was already unreachable (that is why the cleanup ran), so
-// nothing ever unmapped the mapping — a locked, mlock-budget-consuming leak
-// for the life of the process.
+// The hazard is a region that neither side reclaims. The cleanup path
+// (runtime.AddCleanup → janitor.release with lockHeld=false) runs once. If it
+// looks the key up while a wipe pass has taken the region out of the live set
+// and not yet parked it in the wiped set, it finds the key in NEITHER map,
+// returns nil, and is consumed for good. The pass then parks the region in the
+// wiped set, where only a Destroy or that same cleanup could reclaim it. The
+// wrapper is already unreachable (that is why the cleanup ran), so the mapping
+// stays, locked and charged to the mlock budget, for the life of the process.
 //
-// Two changes close it, and this test needs both: the passes now move the
-// region between the sets in one registry critical section, so there is no
-// instant at which a live registration is in neither map; and the cleanup now
-// peeks, locks, then re-resolves under its own exclusive lock, the same order
-// the passes use, so it either finds the region or blocks until the pass is
-// done with it.
+// Two rules prevent it, and this test needs both: the passes move the region
+// between the sets in one registry critical section, so there is no instant at
+// which a live registration is in neither map; and the cleanup peeks, locks,
+// then re-resolves under its own exclusive lock, the same order the passes
+// use, so it either finds the region or blocks until the pass is done with it.
 //
 // The interleaving is forced, not raced: janitorWipeTestHook parks the pass
 // inside its critical section (region lock held, registry updated), and the

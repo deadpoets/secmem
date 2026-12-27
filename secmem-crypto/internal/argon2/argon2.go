@@ -172,9 +172,10 @@ func (ws *Workspace) Wipe() {
 // inputs has a length limit below the format's own (a uint32 length prefix):
 // they are hashed into H0 one block at a time and never assembled.
 //
-// Preconditions, all checked here and all panics (the exported wrapper in
+// Preconditions, checked here and all panics (the exported wrapper in
 // secmemcrypto turns them into errors first): time ≥ 1, len(out) ≥ 1, a
-// known mode, ws non-nil and freshly allocated or wiped.
+// known mode, ws non-nil. ws must also be freshly allocated or wiped, which is
+// not checked.
 //
 // On return every working value has been overwritten except what is in ws,
 // which the caller wipes. The output equals upstream's for the same inputs.

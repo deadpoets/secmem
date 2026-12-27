@@ -15,13 +15,13 @@ import (
 // request that cannot be represented, headroom included, is refused with the
 // budget still in force — never truncated and reported as met.
 //
-// math.MaxUint64 overflows at every width once the headroom is added: the
-// unfixed code wrapped it to a few pages, took the never-lower branch and
-// returned the old budget with a nil error. The 4 GiB cases truncate only on
-// 386, where uintptr(1<<32) is 0 and the same branch reported a 4 GiB budget
-// as met; on amd64 they are ordinary raises that would really be attempted,
-// so they are gated. 6 GiB on 386 truncated to 2 GiB, which the kernel
-// accepted, and the unfixed code echoed 6 GiB back as achieved.
+// math.MaxUint64 overflows at every width once the headroom is added: wrapped
+// to a few pages it would take the never-lower branch and return the old budget
+// with a nil error. The 4 GiB cases truncate only on 386, where uintptr(1<<32)
+// is 0 and the same branch would report a 4 GiB budget as met; on amd64 they are
+// ordinary raises that would really be attempted, so they are gated. 6 GiB on
+// 386 truncates to 2 GiB, which the kernel accepts, so a missing check would
+// report 6 GiB as achieved.
 func TestEnsureMemlockLimit_RejectsRequestBeyondUintptr(t *testing.T) {
 	requests := []uint64{math.MaxUint64}
 	if bits.UintSize == 32 {

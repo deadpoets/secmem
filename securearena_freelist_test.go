@@ -10,9 +10,8 @@ import (
 // the slot index.
 //
 // A one-slot arena guarantees the re-Acquire reuses the same index, so the only
-// thing separating the two handles is the generation. Testing inUse alone made
-// the stale handle report live while WithBytes refused it as released — two
-// methods on the same handle disagreeing about whether it was usable.
+// thing separating the two handles is the generation. Without comparing it the
+// stale handle would report live while WithBytes refuses it as released.
 func TestArena_IsLiveRejectsStaleHandle(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -62,7 +61,7 @@ func TestArena_IsLiveRejectsStaleHandle(t *testing.T) {
 // and its length agrees with the cached live counter.
 //
 // Walking the list is worth doing directly rather than only inferring its shape
-// from Acquire's behaviour. The list lives inside slots[i].next now, so a bug
+// from Acquire's behaviour. The list lives inside slots[i].next, so a bug
 // that corrupts a link is invisible from the outside until the arena either
 // leaks a slot or hands one out twice — and both of those are exactly what a
 // secret-holding pool must never do.
@@ -168,7 +167,7 @@ func TestArena_FreeListIntegrityAcrossChurn(t *testing.T) {
 	checkFreeList(t, a)
 }
 
-// TestArena_FreeListNoDuplicateSlot is the invariant the free stack must hold:
+// TestArena_FreeListNoDuplicateSlot is the invariant the free list must hold:
 // an index is on it at most once, so no two live handles can ever address the
 // same slot. Concurrently double-Releasing one handle is the way to break it —
 // both callers can pass the early liveness check, and a naive implementation
@@ -258,7 +257,7 @@ func TestArena_FreeListNoDuplicateSlot(t *testing.T) {
 }
 
 // TestArena_LiveCountTracksFreeList checks the O(1) counter stays in step with
-// the free stack across acquire, release, idempotent re-release and refill.
+// the free list across acquire, release, idempotent re-release and refill.
 func TestArena_LiveCountTracksFreeList(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -305,7 +304,7 @@ func TestArena_LiveCountTracksFreeList(t *testing.T) {
 		}
 	}
 
-	// Every slot must be reusable — the free stack is back to full capacity.
+	// Every slot must be reusable — the free list is back to full capacity.
 	for i := 0; i < count; i++ {
 		s, acqErr := a.Acquire()
 		if acqErr != nil {
@@ -317,7 +316,7 @@ func TestArena_LiveCountTracksFreeList(t *testing.T) {
 }
 
 // TestArena_AcquireOrderIsAscendingOnFreshArena pins the observable ordering
-// the free stack is seeded to preserve: a fresh arena hands out 0, 1, 2, …
+// the free list is seeded for: a fresh arena hands out 0, 1, 2, …
 func TestArena_AcquireOrderIsAscendingOnFreshArena(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -348,10 +347,11 @@ func BenchmarkArenaAcquireRelease(b *testing.B) {
 	}
 	counts := []int{8, 512, 4096}
 
-	// The largest arena locks ~192 KiB, which exceeds BOTH default budgets this
-	// runs under: Linux's 64 KiB RLIMIT_MEMLOCK and Windows' default minimum
-	// working set (VirtualLock's ceiling). Raise it with the library's own
-	// remedy — the same call NewArena's doc tells consumers to make at startup.
+	// The largest arena locks ~192 KiB, which exceeds two default budgets this
+	// may run under: the 64 KiB RLIMIT_MEMLOCK of kernels before 5.16 (8 MiB
+	// since) and Windows' default minimum working set (VirtualLock's ceiling).
+	// Raise it with the library's own remedy — the same call NewArena's doc
+	// tells consumers to make at startup.
 	// Safe in-process: EnsureMemlockLimit only ever raises (see
 	// TestEnsureMemlockLimit_NeverLowers). Headroom covers guard pages, page
 	// rounding, and anything else the binary already holds locked.
@@ -372,8 +372,8 @@ func BenchmarkArenaAcquireRelease(b *testing.B) {
 			})
 			continue
 		}
-		// Hold all but one slot so the old linear scan would walk the whole
-		// index on every Acquire — the case the free stack removes.
+		// Hold all but one slot: a linear scan for a free one would walk the
+		// whole index on every Acquire. The free list does not.
 		held := make([]*ArenaSlot, 0, count-1)
 		for i := 0; i < count-1; i++ {
 			s, acqErr := a.Acquire()

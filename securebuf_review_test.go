@@ -7,12 +7,11 @@ import (
 )
 
 // TestNewBuffer_RegisteredBeforeFilled_RefusesAfterEmergencyWipe pins the
-// construction order the copying constructors now follow — register with the
-// janitor, then copy the secret in under the lock — and the guard that order
-// requires. They used to copy first and register second, so a WipeAllSecrets
-// landing between the two could not see the buffer: for that window the
-// plaintext existed only in an unregistered region, with the caller's copy
-// already wiped.
+// construction order of the copying constructors — register with the janitor,
+// then copy the secret in under the lock — and the guard that order requires.
+// Copying first would leave a window in which a WipeAllSecrets cannot see the
+// buffer: the plaintext would exist only in an unregistered region, with the
+// caller's copy already wiped.
 //
 // The test drives the window directly: a buffer is registered, the emergency
 // wipe runs, and only then is the fill attempted. The fill must refuse with

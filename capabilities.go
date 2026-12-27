@@ -67,20 +67,24 @@ type Capabilities struct {
 
 	// FlushedWipe reports the destroy-time wipe is architecture assembly
 	// with a cache-line flush (amd64 CLFLUSH/CLFLUSHOPT, arm64 DC CIVAC).
-	// When false the wipe is a constant-time store loop only — the zeros are
-	// written, but lines may linger in cache.
+	// When false the wipe is a store loop without a flush: every core sees the
+	// zeros, but the old contents can stay in DRAM until the cache writes the
+	// zeros back.
 	FlushedWipe bool
 
 	// RuntimeSecret reports that runtime/secret erasure is active
 	// (GOEXPERIMENT=runtimesecret on a supported platform): [Scrub] erases
-	// the registers, stack, and heap of its callback's entire call tree.
+	// the registers and stack its callback's call tree used, and its heap
+	// allocations once the garbage collector finds them unreachable.
 	// When false, Scrub falls back to the layers reported by FrameScrub,
 	// VectorRegisterClear and GPRegisterClear. It is what
 	// [RuntimeSecretActive] reports.
 	RuntimeSecret bool
 
-	// FrameScrub reports that [Scrub]'s stack-frame burn is real assembly on
-	// this architecture (amd64, arm64) rather than the no-op stub. When false,
+	// FrameScrub reports that [Scrub]'s wipe of a fixed-size stack band is real
+	// assembly on this architecture (amd64, arm64) rather than the no-op stub.
+	// It does not mean that every frame of a deep call tree is covered: see
+	// [Scrub] for the size of the band. When false,
 	// Scrub reserves no headroom and erases no stack residue; only the
 	// runtime/secret path (see RuntimeSecret) covers the stack at all.
 	//
@@ -91,13 +95,15 @@ type Capabilities struct {
 	FrameScrub bool
 
 	// AsyncPreemptSuppressed reports that [Scrub] blocks Go's preemption signal
-	// for the duration of its window, so runtime.asyncPreempt cannot spill the
-	// full register file onto the stack at an arbitrary instruction. Linux only:
-	// Windows preemption rewrites the thread context instead of signalling, and
-	// x/sys/unix exposes no PthreadSigmask on Darwin.
+	// for the duration of its window, so runtime.asyncPreempt cannot save the
+	// registers (general-purpose ones to the stack, vector ones to buffers of
+	// the runtime) at an arbitrary instruction. Linux only: Windows preemption
+	// rewrites the thread context instead of signalling, and x/sys/unix exposes
+	// no PthreadSigmask on Darwin.
 	//
-	// It does NOT claim immunity from every stack copy — cooperative preemption
-	// at a call boundary is unaffected. See [Scrub].
+	// It does NOT claim immunity from every copy — cooperative preemption at a
+	// call boundary, and other signals the process handles, are unaffected. See
+	// [Scrub].
 	AsyncPreemptSuppressed bool
 
 	// VectorRegisterClear reports that [Scrub] zeroes the vector register file
@@ -116,9 +122,9 @@ type Capabilities struct {
 	// register a callee may clobber under the Go ABI (all but the stack
 	// pointer, frame pointer, g, and on arm64 the platform and link registers)
 	// on the thread that ran its callback, right after the vector clear.
-	// Scalar code and short copies leave secrets there, and the next
-	// asynchronous preemption on the thread saves them onto a goroutine stack
-	// outside the window. Real assembly on amd64 and arm64, proven by a
+	// Scalar code and short copies leave secrets there, and an asynchronous
+	// preemption on the thread soon afterwards would save them onto a goroutine
+	// stack outside the window. Real assembly on amd64 and arm64, proven by a
 	// register-dump test; a no-op elsewhere. When false and RuntimeSecret is
 	// also false, that residue outlives the window.
 	GPRegisterClear bool
@@ -126,7 +132,8 @@ type Capabilities struct {
 	// GuardPages reports PROT_NONE guard pages bracket the mapping so a
 	// linear over/under-flow traps (SIGSEGV / access violation) instead of
 	// silently touching adjacent memory. A memory-safety bug-catcher, not a
-	// secrecy mechanism. False only on the insecure heap fallback.
+	// secrecy mechanism. False only for the insecure heap fallback, and in a
+	// [Probe] report whose allocation was refused.
 	GuardPages bool
 
 	// Insecure reports the memory is plain heap — NO protection is in force.
@@ -136,9 +143,8 @@ type Capabilities struct {
 	// UnauthenticatedSeal reports that this buffer was constructed with
 	// [WithUnauthenticatedSeal]: [SecureBuffer.Seal] does not encrypt the
 	// dormant bytes, except with CryptProtectMemory on Windows, and takes no
-	// keyed tag over them, so a bit flipped while sealed is handed back as
-	// part of the secret. False by default,
-	// for [Probe], and for a [SecureArena], which has no Seal.
+	// keyed tag over them, so a bit flipped while sealed is not detected. False
+	// by default, for [Probe], and for a [SecureArena], which has no Seal.
 	UnauthenticatedSeal bool
 
 	// ClosedAtRest reports that this buffer was built with [WithClosedAtRest]:
@@ -258,9 +264,11 @@ func probeWith(alloc func(int) (secRegion, []byte, allocInfo, error)) Capabiliti
 	return capsFromAlloc(info)
 }
 
-// Warnings returns a human-readable line for every protection NOT in force,
-// most severe first. An empty slice means every protection this library can
-// provide is active. Intended for startup logging:
+// Warnings returns a human-readable line for every default protection NOT in
+// force, and for the [WithUnauthenticatedSeal] opt-out, roughly most severe
+// first. An empty slice means none is missing; it says nothing about the opt-in
+// ones ([WithClosedAtRest], [HardenProcess]), nor that the secret is safe from
+// everything (see THREAT-MODEL.md). Intended for startup logging:
 //
 //	for _, w := range secmem.Probe().Warnings() {
 //	    slog.Warn("secmem", "degradation", w)

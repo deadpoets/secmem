@@ -6,7 +6,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// bufferRWLock — Micro-benchmarks for the sync.Cond-based RWLock
+// bufferRWLock — micro-benchmarks
 // ---------------------------------------------------------------------------
 
 // BenchmarkBufferRWLock_RLockUnlock measures uncontended reader lock/unlock.

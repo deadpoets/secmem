@@ -3,13 +3,13 @@
 // Regression test: an allocation error path must only unmap address space the
 // allocator still owns.
 //
-// The memfd_secret tier used to reserve [guard|middle|guard] as one PROT_NONE
-// mapping and then mmap the secretmem file MAP_FIXED over the middle. When
-// that mmap fails (EAGAIN once the RLIMIT_MEMLOCK budget is exhausted), the
-// kernel has already removed the middle, so the reservation has a hole. The
-// error path then unmapped the whole reservation, destroying anything another
-// thread had mapped into the hole in the meantime — in practice the Go
-// runtime's own heap metadata, which crashed the GC.
+// The hazard is a reservation with a hole in it. If the memfd_secret tier
+// reserved [guard|middle|guard] and mapped the secretmem file MAP_FIXED over
+// the middle, a failure of that mmap (EAGAIN once the RLIMIT_MEMLOCK budget is
+// exhausted) would come after the kernel has removed the middle. Unmapping the
+// whole reservation would then destroy anything another thread had mapped into
+// the hole in the meantime; in practice that is the Go runtime's own heap
+// metadata, and the GC crashes.
 //
 // The interleaving is forced, not raced for: unmapOnErrorTestHook runs just
 // before each error-path munmap, and the hook plays the other thread by

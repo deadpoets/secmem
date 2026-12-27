@@ -13,8 +13,8 @@ import (
 )
 
 // FuzzSignEd25519Direct_MatchesStdlib differentially fuzzes the hand-rolled
-// RFC 8032 implementation against crypto/ed25519 — a perfect, cheap oracle
-// for the one function in this module that reimplements standard crypto.
+// RFC 8032 implementation against crypto/ed25519, a complete and cheap
+// oracle for it.
 func FuzzSignEd25519Direct_MatchesStdlib(f *testing.F) {
 	f.Add([]byte("9d61b19deffd5a60ba844af492ec2cc4"), []byte(""))
 	f.Add([]byte("4ccd089b28ff96da9db6c346ec114e0f"), []byte{0x72})
@@ -92,9 +92,9 @@ func FuzzHKDFInto(f *testing.F) {
 }
 
 // FuzzArgon2Params asserts the cost-parameter validation holds the no-panic
-// contract for arbitrary parameters — the exact class of input that
-// panicked before the validation existed. Memory and time are clamped small
-// so the fuzzer explores parameters, not CPU time.
+// contract for arbitrary parameters: x/crypto/argon2 panics on a zero time or
+// threads. Memory and time are clamped small so the fuzzer explores
+// parameters, not CPU time.
 func FuzzArgon2Params(f *testing.F) {
 	f.Add(uint32(0), uint32(64), uint8(0), []byte("p"), []byte("s"))
 	f.Add(uint32(1), uint32(0), uint8(1), []byte("p"), []byte("s"))

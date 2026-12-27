@@ -121,11 +121,11 @@ func TestWithAESGCM_WithSealFromOpenInto(t *testing.T) {
 
 // TestWithAESGCM_WipesEverySchedule is the tripwire for the reflection wipe:
 // on this toolchain the GCM layout resolves to both round-key arrays of the
-// Block copy (and, on amd64 and arm64, the GHASH table); inside the callback
-// the Block's arrays and the Block copy's hold the expanded key; after the
-// callback returns normally, with an error, or by panicking, every region is
-// zero and the GCM object no longer computes AES-GCM under the key — an
-// oracle independent of the reflection that did the wipe.
+// Block copy (and, on amd64, arm64 and ppc64x, the GHASH table); inside the
+// callback the Block's arrays and the Block copy's hold the expanded key;
+// after the callback returns normally, with an error, or by panicking, every
+// region is zero and the GCM object no longer computes AES-GCM under the key
+// — an oracle independent of the reflection that did the wipe.
 func TestWithAESGCM_WipesEverySchedule(t *testing.T) {
 	layout, err := aesGCMLayoutReady()
 	if err != nil {

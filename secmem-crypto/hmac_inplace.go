@@ -51,7 +51,7 @@ const (
 	// is not broken — HMAC does not depend on collision resistance — but
 	// this module offers SHA-1 nowhere else, so inPlaceHashOf never
 	// identifies a caller's sha1.New as it: HMACInto and HKDFInto with SHA-1
-	// keep taking the heap path and its gate, as before.
+	// take the heap path and its gate.
 	hashSHA1
 )
 

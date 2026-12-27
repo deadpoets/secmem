@@ -6,18 +6,13 @@ import (
 
 // Contention benchmarks for SecureArena.
 //
-// These exist because a premise went unmeasured for the whole life of the type.
-// slotMeta carried 48 bytes per slot of cache-line padding "to avoid false
-// sharing between concurrent slot operations", and a note about a future
-// lock-free upgrade — but every arena benchmark was single-goroutine, so
-// nothing in the repo had ever established that concurrent slot operations
-// contend at all, or where. Padding is a fix for a measured problem; without
-// the measurement it is 48 bytes per slot of guesswork.
-//
+// They show where concurrent slot operations contend, which is what decides
+// whether a change such as cache-line padding in slotMeta could pay for itself.
 // The two benchmarks below bracket the question:
 //
-//   - ChurnParallel is maximum sharing. Every goroutine hits the same free-list
-//     head, so it is a direct measurement of the alloc mutex under contention.
+//   - ChurnParallel is maximum sharing. Every goroutine takes slots from and
+//     returns them to the same free list, so it is a direct measurement of the
+//     alloc mutex under contention.
 //   - BorrowParallel is ZERO sharing. Each goroutine owns its own slot for the
 //     whole run and only borrows it. Nothing is logically shared between
 //     goroutines, so anything less than flat scaling here is the shared lock
@@ -52,8 +47,8 @@ func benchArena(b *testing.B, slotSize, count int) *SecureArena {
 }
 
 // BenchmarkArenaChurnParallel measures Acquire+Release from every core at once:
-// the maximum-sharing case, since all goroutines pop and push the same free-list
-// head under the same mutex.
+// the maximum-sharing case, since all goroutines pop the head and push the tail
+// of one free list under the same mutex.
 //
 // The arena is sized far above the concurrency so ErrArenaFull is unreachable
 // and the number reflects lock behaviour rather than exhaustion.
@@ -86,10 +81,10 @@ func BenchmarkArenaChurnParallel(b *testing.B) {
 // whole run. It is the "allocate once, borrow often" shape this type's own
 // documentation recommends.
 //
-// With nothing logically shared, perfect scaling is the null hypothesis. Any
-// departure from it is attributable to the one thing that IS shared — the alloc
-// mutex that WithBytesErr takes to check liveness before it takes the arena's
-// read lock — and to nothing else.
+// With nothing logically shared, perfect scaling is the null hypothesis. What
+// the goroutines do share is the reader count of the arena's lock, which every
+// borrow adds to and subtracts from (one contended cache line). WithBytesErr
+// takes no mutex on this path.
 func BenchmarkArenaBorrowParallel(b *testing.B) {
 	a := benchArena(b, 32, 4096)
 	b.ReportAllocs()

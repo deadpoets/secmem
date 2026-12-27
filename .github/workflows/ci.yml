@@ -1,10 +1,11 @@
 name: CI
 
-# Three Go modules live in this repo: the core (repo root), secmem-crypto/, and
-# the secmem-lint analyzer. Go's ./... pattern does not cross module boundaries,
-# so the library jobs run their steps once per library module — job names stay
-# stable for branch protection. secmem-lint has its own job, which also dogfoods
-# the analyzer over the two library modules.
+# Three published Go modules live in this repo: the core (repo root),
+# secmem-crypto/, and the secmem-lint analyzer. Go's ./... pattern does not
+# cross module boundaries, so the library jobs run their steps once per
+# library module — job names stay stable for branch protection. secmem-lint
+# has its own job, which also dogfoods the analyzer over the two library
+# modules.
 #
 # secmem-crypto's go.mod requires the released secmem tag (no replace directive,
 # so the module is consumable outside this checkout). In-repo, every Go job runs
@@ -12,11 +13,13 @@ name: CI
 # and tests against the sibling core tree at this commit rather than the pinned
 # release — a core change is exercised against its dependents before it is tagged.
 #
-# examples/ is a fourth, illustrative module (runnable programs, not published).
-# Unlike the library modules it pins core + crypto via replace directives, so it
-# builds against this checkout WITHOUT the workspace: its job runs with GOWORK=off
-# and skips setup-workspace (which would write a go.work that omits examples). The
-# ssh-agent example is unix-only, so the examples job is Linux-only.
+# examples/ is a fourth, illustrative module (runnable programs, not
+# published); .github/tools/staticcheck is a fifth, which only pins a linter.
+# Unlike the library modules it pins core + crypto via replace directives, so
+# it builds against this checkout WITHOUT the workspace: its job runs with
+# GOWORK=off and skips setup-workspace (which would write a go.work that omits
+# examples). The ssh-agent example is unix-only, so the examples job is
+# Linux-only.
 
 on:
   push:
@@ -33,10 +36,8 @@ env:
   # Pinned to an exact patch, not the "1.26" minor line, because the floating
   # form resolves through actions/setup-go's version manifest, which lags a Go
   # release by up to a day. On 2026-08-16 that gap put every job on go1.26.5
-  # while GO-2026-5972 (encoding/asn1 recursion depth) and GO-2026-6218
-  # (net/url resolvePath) were already fixed in go1.26.6 — and the asn1 one is
-  # REACHABLE from secmem-crypto's ssh signing path, so the vuln job was
-  # correctly red on a toolchain we could not float our way off. setup-go
+  # while GO-2026-5972 (encoding/asn1 recursion depth), reachable from
+  # secmem-crypto's ssh signing path, was already fixed in go1.26.6. setup-go
   # fetches an exact version straight from the Go dist site when the manifest
   # does not have it yet, so pinning is also what makes CI reproducible.
   #
@@ -279,12 +280,12 @@ jobs:
   # The out-of-process key residue proof (secmem-crypto/residue_test.go and
   # its per-OS halves): a parent freezes a victim subprocess and scans its
   # whole address space for every encoding of each entry point's key, which is
-  # what the README's protection table is measured against. It is //go:build !race — the race
-  # detector's shadow reservations make an address-space scan meaningless —
-  # so none of the -race jobs above run it. Both build modes on both deployed
-  # architectures, because what a transient entry point leaves behind is
-  # exactly what runtime/secret changes; audited against an empty allowlist,
-  # because a skipped scan is an unproven table row.
+  # what PROTECTION.md's table is measured against. It is //go:build !race —
+  # the race detector's shadow reservations make an address-space scan
+  # meaningless — so none of the -race jobs above run it. Both build modes on
+  # both deployed architectures, because what a transient entry point leaves
+  # behind is exactly what runtime/secret changes; audited against an empty
+  # allowlist, because a skipped scan is an unproven table row.
   test-residue:
     name: test-residue (${{ matrix.runner }}${{ matrix.goexperiment && format(', {0}', matrix.goexperiment) || '' }})${{ matrix.go == 'oldstable' && ' [oldstable]' || '' }}
     strategy:
@@ -490,11 +491,12 @@ jobs:
           # windows and 32-bit, so without this row that break ships.
           - goos: windows
             goarch: "386"
-          # Platforms with no secure-memory API at all: the LOUD heap stub
-          # (mlock_stub.go, harden_stub.go, sealcipher_other.go, ...) and its
-          # fail-closed constructors. Nothing in CI EXECUTES these — they are
-          # compile-checked only, which is exactly what the README's "other"
-          # column says. Without these rows the stub column was never built.
+          # Platforms the library has no secure-memory backend for: the LOUD
+          # heap stub (mlock_stub.go, harden_stub.go, sealcipher_other.go,
+          # ...) and its fail-closed constructors. Nothing in CI EXECUTES
+          # these — they are compile-checked only, which is exactly what the
+          # README's "other" column says. Without these rows the stub column
+          # was never built.
           - goos: freebsd
             goarch: amd64
           - goos: openbsd
@@ -555,13 +557,12 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
       - uses: ./.github/actions/setup-workspace
 
-      # A workflow file with an invalid expression does not fail loudly. GitHub
-      # refuses to start the workflow, records a zero-job run against a push,
-      # and shows NOTHING on any pull request's checks. On 2026-08-19 that
-      # silently disabled the Windows race soak — the only live lead on the open
-      # runtime-corruption defect — for a full day, while every PR in that span
-      # reported 22/22 green. A workflow that cannot start looks exactly like a
-      # workflow that has nothing to say.
+      # A workflow file with an invalid expression does not fail loudly.
+      # GitHub refuses to start the workflow, records a zero-job run against a
+      # push, and shows NOTHING on any pull request's checks; that has
+      # silently disabled a workflow here for a day while every PR was green.
+      # A workflow that cannot start looks exactly like a workflow that has
+      # nothing to say.
       #
       # shellcheck and pyflakes integration are off deliberately: this step
       # exists to prove the workflow FILES parse and their expressions resolve.

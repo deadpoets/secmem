@@ -7,18 +7,14 @@ import (
 	"testing"
 )
 
-// TestCompleteTermination_ExitsWhenReraiseImpossible pins the behaviour chosen
-// after measuring the Windows one.
+// TestCompleteTermination_ExitsWhenReraiseImpossible pins who ends the process
+// when the signal cannot be re-raised.
 //
 // os.Process.Signal on Windows implements only os.Kill and rejects os.Interrupt
 // and SIGTERM, and the console event that triggered the handler has already been
-// consumed — so there is nothing to re-deliver. Before this, the failure was
-// swallowed and the process ran on with every secret wiped. At the time reads
-// still succeeded and returned zeros, so an application that treated the signal
-// as "begin shutdown" could sign with an all-zero key and be told it worked
-// (borrows now return ErrWiped). That is the one state WipeAllSecrets is not
-// meant for, since its leave-mapped design is justified entirely by imminent
-// termination.
+// consumed — so there is nothing to re-deliver. If secmem ignored that failure
+// the process would run on with every secret wiped, a state WipeAllSecrets is
+// not meant for: it leaves the regions mapped because termination is imminent.
 //
 // The hooks are injected because a test that really re-raised would kill the
 // test binary and one that really exited would take the suite with it. Live
@@ -86,9 +82,9 @@ func TestForcedExitStatus_MatchesUninterceptedSignal(t *testing.T) {
 		t.Skipf("status only has to match the OS default on Windows (GOOS=%s uses %d)", runtime.GOOS, forcedExitStatus)
 	}
 	// Typed, not an untyped literal: passed to Errorf an untyped 0xC000013A
-	// defaults to int and overflows on 386, which is what the 32-bit jobs
-	// caught. Going through a variable for the narrowing likewise, since
-	// uint32(constant) of a negative constant does not compile.
+	// defaults to int and overflows on 386. Going through a variable for the
+	// narrowing likewise, since uint32(constant) of a negative constant does
+	// not compile.
 	const statusControlCExit uint32 = 0xC000013A
 	narrowed := int32(forcedExitStatus)
 	if got := uint32(narrowed); got != statusControlCExit {

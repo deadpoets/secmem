@@ -14,9 +14,9 @@
 //
 // # What is resolved
 //
-// A check runs on every accessor call whose closure resolves to a body: a func
-// literal written inline, a local variable assigned exactly once to a func
-// literal, or a function declared at package level in the same package —
+// A check runs on every accessor call whose closure resolves to a body: a
+// func literal written inline, a local variable assigned exactly once to a
+// func literal, or a function declared at package level in the same package —
 // including a generic one (func leak[T ~[]byte](b T)), passed by name or
 // explicitly instantiated (leak[[]byte]), whose borrowed parameters are
 // decided on the signature instantiated at the call. The accessor may be
@@ -31,14 +31,13 @@
 // wrapper: a function or method that forwards a func parameter, unchanged, as
 // the closure of an accessor or of another wrapper, and otherwise only
 // compares it with nil. A wrapper's call sites are checked as if they called
-// the accessor — every forwarded parameter's argument, when a wrapper forwards
-// more than one; the result is exported as a fact, so this holds in importing
-// packages too. Anything else — a
-// closure returned by a call, a method value or field passed as the closure,
-// a closure variable assigned more than once, a function from another package,
-// a literal passed through a variable that is a borrowing method value on some
-// assignments and something else on others — is not checked; -strict reports
-// it.
+// the accessor — every forwarded parameter's argument, when a wrapper
+// forwards more than one; the result is exported as a fact, so this holds in
+// importing packages too. Anything else — a closure returned by a call, a
+// method value or field passed as the closure, a closure variable assigned
+// more than once, a function from another package, a literal passed through a
+// variable that is a borrowing method value on some assignments and something
+// else on others — is not checked; -strict reports it.
 //
 // Inside a body the borrowed []byte parameters are tainted, and taint
 // propagates to every local declared inside the closure that is assigned a

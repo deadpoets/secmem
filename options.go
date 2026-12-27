@@ -38,10 +38,11 @@ func WithInsecureFallback() Option {
 }
 
 // WithUnauthenticatedSeal makes [SecureBuffer.Seal] on this buffer page
-// protection only, plus CryptProtectMemory on Windows. The dormant bytes are
-// not encrypted, so what reads them without going through the mapping gets the
-// secret; and no tag is taken over them, so a bit that changes while the
-// buffer is sealed is handed back as part of the secret.
+// protection only, plus CryptProtectMemory on Windows. Everywhere else the
+// dormant bytes are then plaintext, so what reads them without going through
+// the mapping gets the secret. On no platform is a tag taken over them, so a
+// bit that changes while the buffer is sealed is not detected: it comes back as
+// a changed secret.
 //
 // It exists for one reason: the key for both is derived from a 16 KiB prekey
 // locked once per process, and a process whose lock budget cannot spare that
@@ -63,9 +64,11 @@ func WithUnauthenticatedSeal() Option {
 // point, and the kernel therefore refuses to pin it: a buffer that has to be
 // handed to a path that pins user pages — O_DIRECT I/O, io_uring registered
 // buffers, vmsplice, process_vm_readv — fails there with EFAULT. Use this
-// option for such a buffer. It also costs two fewer pages of the lock budget
-// per allocation. Everything else is unchanged; [Capabilities.MemfdSecret]
-// reports false for the buffer.
+// option for such a buffer. On kernels that charge a whole secretmem mapping to
+// the lock budget it also saves the two guard pages (see the package
+// documentation). What it gives up is the kernel isolation: root, a debugger or
+// /proc/<pid>/mem can then read the buffer. [Capabilities.MemfdSecret] reports
+// false for it.
 func WithoutMemfdSecret() Option {
 	return func(c *config) { c.noMemfdSecret = true }
 }
@@ -110,10 +113,8 @@ var insecureWarnOnce sync.Once //nolint:gochecknoglobals // once-only process-wi
 
 // warnInsecureFallback fires the one-time warning that a constructor has
 // accepted the plain-heap fallback. It lives on the gate, not in the stub
-// allocator: Probe allocates through the same path to REPORT what the
-// platform provides, and used to trip the warning on a platform where no
-// caller had opted into anything — a false alarm on the one call meant to
-// tell the truth quietly.
+// allocator, because Probe allocates through the same path only to REPORT what
+// the platform provides, where no caller has opted into anything.
 func warnInsecureFallback() {
 	insecureWarnOnce.Do(func() {
 		slog.Warn("secmem: INSECURE fallback in use — secrets are on the unprotected Go heap "+
