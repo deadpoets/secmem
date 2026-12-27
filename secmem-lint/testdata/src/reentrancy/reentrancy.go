@@ -242,6 +242,8 @@ func signerInsideOwnBorrow(s *secmemcrypto.Ed25519Signer, msg []byte) {
 		_, _ = s.SignMessage(nil, msg, crypto.Hash(0))                    // want `secmem-lint: SignMessage called on the same key`
 		_, _ = s.MarshalOpenSSHPrivateKey("c")                            // want `secmem-lint: MarshalOpenSSHPrivateKey called on the same key`
 		_, _ = s.MarshalOpenSSHPrivateKeyWithPassphrase("c", []byte("p")) // want `secmem-lint: MarshalOpenSSHPrivateKeyWithPassphrase called on the same key`
+		_, _ = s.MarshalPKCS8PrivateKey()                                 // want `secmem-lint: MarshalPKCS8PrivateKey called on the same key`
+		_, _ = s.MarshalPKCS8PrivateKeyWithPassphrase([]byte("p"))        // want `secmem-lint: MarshalPKCS8PrivateKeyWithPassphrase called on the same key`
 		_ = s.WithSeed(func([]byte) error { return nil })                 // want `secmem-lint: WithSeed called on the same key`
 		_ = s.Destroy()                                                   // want `secmem-lint: Destroy called on the same key`
 		_ = s.Public()                                                    // ok: the cached public key, no lock
@@ -268,8 +270,9 @@ func otherKeysInsideOwnBorrow(e *secmemcrypto.ECDSASigner, r *secmemcrypto.RSASi
 		return nil
 	})
 	_ = m.WithSeed(func([]byte) error {
-		_, _ = m.Decapsulate(d)          // want `secmem-lint: Decapsulate called on the same key`
-		_, _ = m.EncapsulationKeyBytes() // ok: captured at construction
+		_, _ = m.Decapsulate(d)           // want `secmem-lint: Decapsulate called on the same key`
+		_, _ = m.MarshalPKCS8PrivateKey() // want `secmem-lint: MarshalPKCS8PrivateKey called on the same key`
+		_, _ = m.EncapsulationKeyBytes()  // ok: captured at construction
 		return nil
 	})
 }
@@ -283,6 +286,7 @@ func mldsaInsideOwnBorrow(s *secmemcrypto.MLDSASigner, msg []byte) {
 		_, _ = s.SignMessage(nil, msg, nil) // want `secmem-lint: SignMessage called on the same key`
 		_ = s.Public()                      // ok
 		_ = s.Parameters()                  // ok
+		_, _ = s.MarshalPKCS8PrivateKey()   // want `secmem-lint: MarshalPKCS8PrivateKey called on the same key`
 		_ = s.Seal()                        // want `secmem-lint: Seal called on the same key`
 		return nil
 	})

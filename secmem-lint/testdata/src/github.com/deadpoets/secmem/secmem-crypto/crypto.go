@@ -141,3 +141,27 @@ func (s *Ed25519Signer) MarshalOpenSSHPrivateKeyWithPassphraseParams(comment str
 
 func (s *ECDSASigner) Equal(x crypto.PublicKey) bool { return false }
 func (s *RSASigner) Equal(x crypto.PublicKey) bool   { return false }
+
+func (s *Ed25519Signer) MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error) { return nil, nil }
+
+func (s *Ed25519Signer) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+func (s *MLDSASigner) MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error) { return nil, nil }
+
+func (s *MLDSASigner) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+func (k *MLKEM768Key) MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error) { return nil, nil }
+
+func (k *MLKEM768Key) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+func (k *MLKEM1024Key) MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error) { return nil, nil }
+
+func (k *MLKEM1024Key) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}

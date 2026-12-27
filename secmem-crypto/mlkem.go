@@ -75,7 +75,8 @@ type MLKEM768Key struct {
 // [crypto/rand.Reader] the seed is never materialized on the Go heap; see
 // [GenerateEd25519Signer] for the caveat about a replaced Reader.
 //
-// To persist the generated key, use [MLKEM768Key.WithSeed]. opts may carry
+// To persist the generated key, use [MLKEM768Key.MarshalPKCS8PrivateKey] or
+// [MLKEM768Key.WithSeed]. opts may carry
 // [BufferOptions] for the seed's buffer and those Decapsulate returns.
 func GenerateMLKEM768Key(opts ...Option) (*MLKEM768Key, error) {
 	o := resolveOptions(opts)
@@ -262,23 +263,31 @@ func (k *MLKEM768Key) Destroy() error {
 }
 
 // mlkemSet is one parameter set: the sizes of its public values, and
-// internal/mlkem's work on it. Both functions put the expanded key and
-// everything derived from it on the stack below their caller, for expandWiped
-// and decapWiped to clean. They must not be inlined, not even by a
+// internal/mlkem's work on it. expand, decap and match put the expanded key and
+// everything derived from it on the stack below their caller, for expandWiped,
+// decapWiped and matchWiped to clean. They must not be inlined, not even by a
 // profile-guided build of an application (hence go:noinline, although they are
 // called through a variable): the expanded key would move up into the caller's
 // frame, above the band.
 type mlkemSet struct {
 	ekSize, ctSize int
+	dkSize         int // of the expanded key a file may hold beside the seed
 	expand         func(ek []byte, seed *[kem.SeedSize]byte) []byte
 	decap          func(shared *[kem.SharedKeySize]byte, seed *[kem.SeedSize]byte, c []byte)
+	match          func(seed *[kem.SeedSize]byte, dk []byte) bool
+	wrap           func(seedBuf *secmem.SecureBuffer, ek []byte, b bufferOptions) DecapsulationKey
 }
 
 var mlkem768 = mlkemSet{
 	ekSize: kem.EncapsulationKeySize768,
 	ctSize: kem.CiphertextSize768,
+	dkSize: kem.ExpandedSize768,
 	expand: expandMLKEM768,
 	decap:  decapMLKEM768,
+	match:  matchMLKEM768,
+	wrap: func(seedBuf *secmem.SecureBuffer, ek []byte, b bufferOptions) DecapsulationKey {
+		return &MLKEM768Key{seedBuf: seedBuf, ek: ek, buf: b}
+	},
 }
 
 //go:noinline

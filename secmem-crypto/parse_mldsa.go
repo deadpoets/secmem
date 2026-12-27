@@ -9,9 +9,6 @@ import (
 	"fmt"
 	"unsafe"
 
-	"golang.org/x/crypto/cryptobyte"
-	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
-
 	keygen "github.com/deadpoets/secmem/secmem-crypto/internal/mldsa"
 )
 
@@ -28,54 +25,28 @@ func mldsaParamsFromOID(oid asn1.ObjectIdentifier) (mldsa.Parameters, bool) {
 	return mldsa.Parameters{}, false
 }
 
-// mldsaFromPKCS8 builds a signer from priv, the contents of the privateKey
-// field of a PKCS#8 file whose algorithm is oid, and checks the file's public
-// key, if any, against the derived one. RFC 9881 allows three forms:
-//
-//	seed         [0] OCTET STRING (SIZE (32))
-//	expandedKey  OCTET STRING
-//	both         SEQUENCE { seed OCTET STRING, expandedKey OCTET STRING }
-//
-// Go writes the first and openssl, unless told otherwise, the third. In the
-// third the expanded key is redundant, and it is compared with what the seed
-// expands to: a file whose halves are different keys is damaged or was
-// tampered with, and other software may sign with the half this package would
-// ignore. The second is refused: the seed cannot be recovered from it, and
-// the seed is what an MLDSASigner keeps.
-func mldsaFromPKCS8(oid asn1.ObjectIdentifier, priv cryptobyte.String, pub []byte, o options) (Signer, error) {
-	params, ok := mldsaParamsFromOID(oid)
+// mldsaFromPKCS8 builds a signer from the ML-DSA key in f and checks the
+// file's public key, if any, against the derived one. RFC 9881 allows the three
+// forms readSeedForms reads. Go writes the seed alone and openssl, unless told
+// otherwise, both. There the expanded key is redundant, and it is compared with
+// what the seed expands to: a file whose halves are different keys is damaged or
+// was tampered with, and other software may sign with the half this package
+// would ignore. The expanded key alone is refused: the seed cannot be recovered
+// from it, and the seed is what an MLDSASigner keeps.
+func mldsaFromPKCS8(f pkcs8Info, o options) (Signer, error) {
+	params, ok := mldsaParamsFromOID(f.oid)
 	if !ok {
-		return nil, fmt.Errorf("%w: PKCS#8 algorithm %s", ErrUnsupportedKey, oidForError(oid))
+		return nil, fmt.Errorf("%w: PKCS#8 algorithm %s", ErrUnsupportedKey, oidForError(f.oid))
 	}
 	if err := o.checkFIPS("secmemcrypto: new ML-DSA key"); err != nil {
 		return nil, err
 	}
-	var seed, expanded cryptobyte.String
-	seedOnly := cbasn1.Tag(0).ContextSpecific()
-	switch {
-	case priv.PeekASN1Tag(seedOnly):
-		if !priv.ReadASN1(&seed, seedOnly) {
-			return nil, errMalformed
-		}
-	case priv.PeekASN1Tag(cbasn1.SEQUENCE):
-		var both cryptobyte.String
-		if !priv.ReadASN1(&both, cbasn1.SEQUENCE) ||
-			!both.ReadASN1(&seed, cbasn1.OCTET_STRING) ||
-			!both.ReadASN1(&expanded, cbasn1.OCTET_STRING) || !both.Empty() ||
-			len(expanded) != keygen.ExpandedSize(mldsaSet(params)) {
-			return nil, errMalformed
-		}
-	case priv.PeekASN1Tag(cbasn1.OCTET_STRING):
-		if !priv.ReadASN1(&expanded, cbasn1.OCTET_STRING) || !priv.Empty() ||
-			len(expanded) != keygen.ExpandedSize(mldsaSet(params)) {
-			return nil, errMalformed
-		}
-		return nil, fmt.Errorf("%w: ML-DSA key in expanded form only, without its seed", ErrUnsupportedKey)
-	default:
-		return nil, errMalformed
+	seed, expanded, err := readSeedForms(f.priv, keygen.ExpandedSize(mldsaSet(params)))
+	if err != nil {
+		return nil, err
 	}
-	if !priv.Empty() {
-		return nil, errMalformed
+	if seed == nil {
+		return nil, fmt.Errorf("%w: ML-DSA key in expanded form only, without its seed", ErrUnsupportedKey)
 	}
 	if len(seed) != mldsa.PrivateKeySize {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadSeedLength, len(seed), mldsa.PrivateKeySize)
@@ -96,7 +67,7 @@ func mldsaFromPKCS8(oid asn1.ObjectIdentifier, priv cryptobyte.String, pub []byt
 			return nil, err
 		}
 	}
-	if pub != nil && !bytes.Equal(pub, s.pub.Bytes()) {
+	if f.pub != nil && !bytes.Equal(f.pub, s.pub.Bytes()) {
 		_ = s.Destroy()
 		return nil, fmt.Errorf("%w: public key does not match private key", errMalformed)
 	}

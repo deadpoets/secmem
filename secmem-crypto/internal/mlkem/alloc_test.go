@@ -10,6 +10,7 @@ func TestNoHeapEscape(t *testing.T) {
 	seed := [SeedSize]byte{1, 2, 3}
 	var shared [SharedKeySize]byte
 	ek := make([]byte, 0, EncapsulationKeySize1024)
+	expanded := make([]byte, ExpandedSize1024)
 	c768, c1024 := [CiphertextSize768]byte{4, 5, 6}, [CiphertextSize1024]byte{4, 5, 6}
 	for name, f := range map[string]func(){
 		"ML-KEM-768": func() {
@@ -17,12 +18,14 @@ func TestNoHeapEscape(t *testing.T) {
 			dk.Expand(&seed)
 			dk.AppendEncapsulationKey(ek)
 			dk.Decapsulate(&shared, &c768)
+			dk.MatchesExpanded(expanded[:ExpandedSize768])
 		},
 		"ML-KEM-1024": func() {
 			var dk DecapsulationKey1024
 			dk.Expand(&seed)
 			dk.AppendEncapsulationKey(ek)
 			dk.Decapsulate(&shared, &c1024)
+			dk.MatchesExpanded(expanded[:ExpandedSize1024])
 		},
 	} {
 		if n := testing.AllocsPerRun(20, f); n != 0 {

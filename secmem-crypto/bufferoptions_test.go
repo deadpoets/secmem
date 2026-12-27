@@ -202,6 +202,7 @@ func TestAllocatingEntryPointsTakeOptions(t *testing.T) {
 		GenerateEd25519Signer ParsePrivateKey ParsePrivateKeyWithPassphrase X25519Key.SharedSecret
 		MLKEM768Key.Decapsulate MLKEM1024Key.Decapsulate Encapsulate1024 Ed25519Signer.MarshalOpenSSHPrivateKey BcryptPBKDFInto HKDFSHA256Into
 		NewArgon2Pool GenerateDicewarePassphrase Encapsulate768 GenerateRSASigner
+		ParseDecapsulationKey ParseDecapsulationKeyWithPassphrase MLKEM768Key.MarshalPKCS8PrivateKey MLKEM1024Key.MarshalPKCS8PrivateKeyWithPassphrase
 	`) {
 		if !reaches[known] {
 			t.Errorf("control failed: the source walk does not see %s reach a core constructor", known)
@@ -455,6 +456,33 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 		s, err := ParsePrivateKeyWithPassphrase(encryptPKCS8(t, edP8, pbes2Spec{}), passphrase, with)
 		ok(err)
 		s.Destroy()
+	})
+
+	kemPEM, _ := mlkemFixture(t, "mlkem768-both")
+	kemEncrypted, _ := mlkemFixture(t, "mlkem1024-both-encrypted")
+	measure("ParseDecapsulationKey, then MarshalPKCS8PrivateKey", 4, func() {
+		k, err := ParseDecapsulationKey(kemPEM, with)
+		ok(err)
+		defer k.Destroy()
+		out, err := k.(*MLKEM768Key).MarshalPKCS8PrivateKey()
+		ok(err)
+		out.Destroy()
+	})
+	measure("ParseDecapsulationKeyWithPassphrase, then MarshalPKCS8PrivateKeyWithPassphrase", 7, func() {
+		k, err := ParseDecapsulationKeyWithPassphrase(kemEncrypted, passphrase, with)
+		ok(err)
+		defer k.Destroy()
+		out, err := k.(*MLKEM1024Key).MarshalPKCS8PrivateKeyWithPassphrase(passphrase)
+		ok(err)
+		out.Destroy()
+	})
+	measure("Ed25519Signer.MarshalPKCS8PrivateKey, both forms", 5, func() {
+		out, err := ed.MarshalPKCS8PrivateKey()
+		ok(err)
+		out.Destroy()
+		out, err = ed.MarshalPKCS8PrivateKeyWithPassphrase(passphrase)
+		ok(err)
+		out.Destroy()
 	})
 
 	// Derivations: the ones whose scratch is a locked buffer.

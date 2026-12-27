@@ -185,10 +185,10 @@ func parseEncryptedPrivateKey(data, passphrase []byte, o options) (Signer, error
 		switch string(typ) { // comparison only: no string is allocated
 		case opensshPEMType:
 			blob, err = decodePEMBody(body, o.buf)
-		case "ENCRYPTED PRIVATE KEY":
+		case encryptedPKCS8PEMType:
 			pkcs8 = true
 			blob, err = decodePEMBody(body, o.buf)
-		case "PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY":
+		case pkcs8PEMType, "EC PRIVATE KEY", "RSA PRIVATE KEY":
 			return nil, ErrNotEncrypted
 		default:
 			return nil, fmt.Errorf("%w: PEM block type %s", ErrUnsupportedKey, labelForError(typ))

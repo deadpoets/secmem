@@ -5,6 +5,8 @@
 package secmemcrypto
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/deadpoets/secmem"
@@ -26,7 +28,8 @@ func mlkemStackInputs(p *mlkemSet) (seed *[kem.SeedSize]byte, ct []byte) {
 }
 
 // TestMLKEM_StackDepthWithinBand measures how far below their caller key
-// expansion and decapsulation write, and fails when either no longer fits in
+// expansion, decapsulation and the comparison with a file's expanded key write,
+// and fails when one no longer fits in
 // wideStackBand with TestMLDSASign_StackDepthWithinBand's margin.
 func TestMLKEM_StackDepthWithinBand(t *testing.T) {
 	const margin = 12 << 10
@@ -36,20 +39,21 @@ func TestMLKEM_StackDepthWithinBand(t *testing.T) {
 		ek := make([]byte, 0, p.ekSize)
 		_, decap := stackProbe(t, func() { p.decap(&shared, seed, ct) })
 		_, expand := stackProbe(t, func() { p.expand(ek, seed) })
-		t.Logf("%s: decapsulation reaches %d bytes (%.1f KiB), expansion %d (%.1f KiB); band %d KiB",
-			name, decap, float64(decap)/1024, expand, float64(expand)/1024, wideStackBand>>10)
-		if decap == 0 || expand == 0 {
+		_, match := stackProbe(t, func() { p.match(seed, make([]byte, p.dkSize)) })
+		t.Logf("%s: decapsulation reaches %d bytes (%.1f KiB), expansion %d (%.1f KiB), comparison %d (%.1f KiB); band %d KiB",
+			name, decap, float64(decap)/1024, expand, float64(expand)/1024, match, float64(match)/1024, wideStackBand>>10)
+		if decap == 0 || expand == 0 || match == 0 {
 			t.Fatal("the probe saw no stack use: it is not measuring")
 		}
-		if deepest := max(decap, expand); deepest+margin > wideStackBand {
+		if deepest := max(decap, expand, match); deepest+margin > wideStackBand {
 			t.Fatalf("%s writes %d bytes of stack below its caller; wideStackBand (%d) must cover it with a %d-byte margin", name, deepest, wideStackBand, margin)
 		}
 	}
 }
 
-// TestMLKEM_LeavesNoStackResidue runs construction's and Decapsulate's work
-// and reads the dead stack below: every byte down to wideStackBand must be
-// zero or untouched. Both run without the Scrub window runHeld adds, whose own
+// TestMLKEM_LeavesNoStackResidue runs construction's, Decapsulate's and
+// the file comparison's work and reads the dead stack below: every byte down to wideStackBand must be
+// zero or untouched. All run without the Scrub window runHeld adds, whose own
 // 32 KiB band would only just cover this work and hide a missing wipe here.
 // The control is the same work with no wipe at all, which must leave
 // something, or the scan is blind.
@@ -66,6 +70,7 @@ func TestMLKEM_LeavesNoStackResidue(t *testing.T) {
 		defer out.Destroy()
 		var shared [kem.SharedKeySize]byte
 		ek := make([]byte, 0, p.ekSize)
+		dk := make([]byte, p.dkSize) // another key's: every byte is compared all the same
 		for _, tc := range []struct {
 			name        string
 			bare, wiped func() error
@@ -83,6 +88,16 @@ func TestMLKEM_LeavesNoStackResidue(t *testing.T) {
 						p.expandWiped(ek, (*[kem.SeedSize]byte)(s))
 						return nil
 					})
+				},
+			},
+			{
+				"comparison",
+				func() error { p.match(seed, dk); return nil },
+				func() error {
+					if err := p.checkExpandedHere(seedBuf, dk); !errors.Is(err, errMLKEMHalves) {
+						return fmt.Errorf("a key of zeros matched: %w", err)
+					}
+					return nil
 				},
 			},
 		} {

@@ -24,8 +24,12 @@
 // [MLDSASigner] (ML-DSA, FIPS 204; built with Go 1.27 or later only), which
 // signs in place from a locked copy of the expanded key.
 // [AsSSH] adapts any of them to an ssh.Signer without ever offering SHA-1
-// ssh-rsa, and [Ed25519Signer.MarshalOpenSSHPrivateKey] exports into a
-// buffer.
+// ssh-rsa.
+//
+// Key files: [ParsePrivateKey] opens a signer and [ParseDecapsulationKey] an
+// ML-KEM key, each with a WithPassphrase form. The keys stored as a seed
+// (Ed25519, ML-DSA, ML-KEM) export into a buffer with MarshalPKCS8PrivateKey,
+// and Ed25519 also with [Ed25519Signer.MarshalOpenSSHPrivateKey].
 //
 // Derivation into a buffer: [HKDFInto] and [HMACInto] (in place over SHA-2
 // and SHA-3; any other hash is gated like RSA and ECDSA), and Argon2 on an

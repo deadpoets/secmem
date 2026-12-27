@@ -66,3 +66,20 @@ func cbcDecrypt(b cipher.Block, iv, dst, src, scratch []byte) {
 	}
 	secmem.SecureWipe(scratch[:cipherScratch])
 }
+
+// cbcEncrypt encrypts text, a whole number of blocks, in place under AES-CBC.
+// It chains on the ciphertext it has just written and keeps no state of its own.
+func cbcEncrypt(b cipher.Block, iv, text []byte) {
+	if len(text)%opensshAESBlock != 0 {
+		panic("secmemcrypto: cbcEncrypt: input is not a block multiple")
+	}
+	prev := iv
+	for len(text) > 0 {
+		block := text[:opensshAESBlock]
+		for i := range block {
+			block[i] ^= prev[i]
+		}
+		b.Encrypt(block, block)
+		prev, text = block, text[opensshAESBlock:]
+	}
+}

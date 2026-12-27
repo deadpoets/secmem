@@ -103,6 +103,7 @@ type MLDSASigner struct {
 	keyBuf  *secmem.SecureBuffer // holds one mldsa.PrivateKey value
 	params  mldsa.Parameters
 	pub     *mldsa.PublicKey // public, captured at construction
+	buf     bufferOptions    // for the buffers the Marshal methods allocate
 	sealMu  sync.Mutex       // makes Seal and Unseal of the two buffers one step
 }
 
@@ -214,9 +215,9 @@ var errMLDSAParams = errors.New("secmemcrypto: ML-DSA: parameters must be mldsa.
 // default [crypto/rand.Reader] the seed is never materialized on the Go heap
 // at all; see [GenerateEd25519Signer] for the caveat about a replaced Reader.
 //
-// To persist the generated key, use [MLDSASigner.WithSeed]; the seed is
-// ML-DSA's standard private key encoding, the one [mldsa.NewPrivateKey]
-// takes. opts may carry [BufferOptions] for both of the key's buffers.
+// To persist the generated key, use [MLDSASigner.MarshalPKCS8PrivateKey] or
+// [MLDSASigner.WithSeed]; the seed is ML-DSA's standard private key encoding,
+// the one [mldsa.NewPrivateKey] takes. opts may carry [BufferOptions] for both of the key's buffers.
 func GenerateMLDSASigner(params mldsa.Parameters, opts ...Option) (*MLDSASigner, error) {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: generate ML-DSA key"); err != nil {
@@ -298,7 +299,7 @@ func newMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, b buf
 		_ = keyBuf.Destroy()
 		return nil, fmt.Errorf("secmemcrypto: new ML-DSA key: %w", err)
 	}
-	return &MLDSASigner{seedBuf: seedBuf, keyBuf: keyBuf, params: params, pub: pub}, nil
+	return &MLDSASigner{seedBuf: seedBuf, keyBuf: keyBuf, params: params, pub: pub, buf: b}, nil
 }
 
 // expandMLDSAInto expands seed into region and returns the public key's

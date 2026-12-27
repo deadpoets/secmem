@@ -86,6 +86,8 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"MarshalOpenSSHPrivateKey":                     takesLock,
 		"MarshalOpenSSHPrivateKeyWithPassphrase":       takesLock,
 		"MarshalOpenSSHPrivateKeyWithPassphraseParams": takesLock,
+		"MarshalPKCS8PrivateKey":                       takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase":         takesLock,
 
 		"Public": lockFree, "Equal": lockFree,
 	},
@@ -108,11 +110,15 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 	},
 	cryptoPkg + ".MLKEM768Key": {
 		"WithSeed": takesLock, "Destroy": takesLock, "Decapsulate": takesLock,
+		"MarshalPKCS8PrivateKey":               takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase": takesLock,
 
 		"EncapsulationKeyBytes": lockFree,
 	},
 	cryptoPkg + ".MLKEM1024Key": {
 		"WithSeed": takesLock, "Destroy": takesLock, "Decapsulate": takesLock,
+		"MarshalPKCS8PrivateKey":               takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase": takesLock,
 
 		"EncapsulationKeyBytes": lockFree,
 	},
@@ -123,6 +129,8 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		// takes both exclusively, as Seal and Unseal do.
 		"WithSeed": takesLock, "Destroy": takesLock, "Sign": takesLock, "SignMessage": takesLock,
 		"Seal": takesLock, "Unseal": takesLock,
+		"MarshalPKCS8PrivateKey":               takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase": takesLock,
 
 		"Public": lockFree, "Equal": lockFree, "Parameters": lockFree,
 	},

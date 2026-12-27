@@ -7,8 +7,9 @@
 // (scrypt_inplace.go) into a locked scratch, the ciphertext is decrypted
 // from the container into a second SecureBuffer under the same AES-CBC
 // routine and round-key wipe the OpenSSH path uses, and the plaintext
-// PrivateKeyInfo is handed to parsePKCS8, exactly as an unencrypted file's
-// would be.
+// PrivateKeyInfo is handed to parsePKCS8, or for ParseDecapsulationKeyWithPassphrase
+// to its counterpart in parse_mlkem.go, exactly as an unencrypted file's would
+// be. marshal_pkcs8.go writes such files.
 //
 // What it opens: PBES2 with PBKDF2 under HMAC-SHA-1 (the format's DEFAULT
 // PRF: the field is absent from such a file), -SHA-224, -256, -384, -512,
@@ -136,7 +137,8 @@ var (
 )
 
 // errPBES2Decrypt is the error for everything that goes wrong after the
-// ciphertext is decrypted, bar the two fixed refusals below it: a bad PKCS#7 pad, a plaintext that is not a
+// ciphertext is decrypted, bar the fixed refusals below it and in
+// parse_mlkem.go: a bad PKCS#7 pad, a plaintext that is not a
 // PrivateKeyInfo, a scalar out of range, an RSA key the standard library
 // finds inconsistent, halves that disagree. AES-CBC carries no
 // authenticator, so a wrong passphrase and a modified file produce the same
@@ -151,7 +153,7 @@ var errPBES2Decrypt = fmt.Errorf("PKCS#8 encrypted key did not decrypt to a vali
 // built once: nothing read from the decrypted plaintext may reach an error
 // (see parsePKCS8Encrypted).
 var (
-	errPBES2Unsupported = fmt.Errorf("%w: the encrypted PKCS#8 file holds a key of a type, size or form this package has no signer for", ErrUnsupportedKey)
+	errPBES2Unsupported = fmt.Errorf("%w: the encrypted PKCS#8 file holds a key of a type, size or form this package has no signer for (ParseDecapsulationKeyWithPassphrase opens ML-KEM keys)", ErrUnsupportedKey)
 
 	errPBES2HeapTransients = fmt.Errorf("%w: the encrypted PKCS#8 file holds an RSA or EC key; pass AllowHeapTransients to open it", ErrHeapTransients)
 )
@@ -595,6 +597,29 @@ func pkcs7Unpad(p []byte) (int, bool) {
 // AllowHeapTransients is what their file needs; neither carries a byte of
 // the plaintext.
 func parsePKCS8Encrypted(blob *secmem.SecureBuffer, passphrase []byte, o options) (Signer, error) {
+	plain, err := decryptPKCS8(blob, passphrase, o)
+	if err != nil {
+		return nil, err
+	}
+	s, err := parsePKCS8(plain, o) // destroys plain, or keeps it for an RSA signer
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrHeapTransients):
+			return nil, errPBES2HeapTransients
+		case errors.Is(err, ErrUnsupportedKey):
+			return nil, errPBES2Unsupported
+		}
+		return nil, errPBES2Decrypt
+	}
+	return s, nil
+}
+
+// decryptPKCS8 opens the EncryptedPrivateKeyInfo in blob and returns what was
+// encrypted, without its padding, in a new buffer. Its errors are those of
+// readPBES2, of locking memory and of the wipe, and errPBES2Decrypt for bad
+// padding. What it returns is unauthenticated: the caller must report nothing
+// it reads there. blob is destroyed on every path.
+func decryptPKCS8(blob *secmem.SecureBuffer, passphrase []byte, o options) (*secmem.SecureBuffer, error) {
 	var (
 		plain *secmem.SecureBuffer
 		n     int
@@ -633,15 +658,5 @@ func parsePKCS8Encrypted(blob *secmem.SecureBuffer, passphrase []byte, o options
 		}
 		return nil, err
 	}
-	s, err := parsePKCS8(plain, o) // destroys plain, or keeps it for an RSA signer
-	if err != nil {
-		switch {
-		case errors.Is(err, ErrHeapTransients):
-			return nil, errPBES2HeapTransients
-		case errors.Is(err, ErrUnsupportedKey):
-			return nil, errPBES2Unsupported
-		}
-		return nil, errPBES2Decrypt
-	}
-	return s, nil
+	return plain, nil
 }

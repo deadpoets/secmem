@@ -884,7 +884,7 @@ func pbes2TooCostlyToFuzz(data []byte) bool {
 	der := data
 	if bytes.Contains(data, pemBegin) {
 		typ, body, err := pemBlock(data)
-		if err != nil || string(typ) != pkcs8PEMType {
+		if err != nil || string(typ) != encryptedPKCS8PEMType {
 			return false
 		}
 		der, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(body)), ""))

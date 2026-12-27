@@ -720,6 +720,107 @@ var residueScenarios = []residueScenario{
 		},
 	},
 	{
+		// A file in openssl's default form. Besides what the MLKEM768Key
+		// scenario hunts, the expanded key is searched for as the file has it:
+		// each packed polynomial of s.
+		name: "ParseDecapsulationKey/ML-KEM-768-PKCS8", class: residueContained, heldStack: true,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			pemBytes, raw := mlkemFixture(t, "mlkem768-both")
+			seed, expanded := splitBothForm(t, raw)
+			m := residueRandom(t, 32)
+			dk, err := mlkem.NewDecapsulationKey768(seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			shared, ct, err := mlkemtest.Encapsulate768(dk.EncapsulationKey(), m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pats := mlkemPatterns(t, 3, seed, m, ct, shared, dk.EncapsulationKey().Bytes(), dk)
+			for i := range 3 {
+				pats = append(pats, residuePattern{"packed s", expanded[i*384:][:384]})
+			}
+			return pemBytes, ct, pats
+		},
+		victim: func(buf *secmem.SecureBuffer, aux []byte) (func() error, func() error, error) {
+			op := func() error {
+				return buf.WithBytesErr(func(file []byte) error {
+					k, err := ParseDecapsulationKey(file)
+					if err != nil {
+						return err
+					}
+					defer k.Destroy()
+					return decapsulateOp(k, aux)()
+				})
+			}
+			return op, buf.Destroy, nil
+		},
+	},
+	{
+		// The unencrypted export, whose secret also exists as base64: the part
+		// of each line of the file that depends on the seed.
+		name: "MLKEM768Key.MarshalPKCS8PrivateKey", class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			seed := residueRandom(t, 64)
+			der := pkcs8Around(oidMLKEM768, seedForm(seed), nil)
+			lines := bytes.Split(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), []byte("\n"))
+			// 86 bytes of DER, the seed being the last 64: base64 of 48 and
+			// 38 bytes, the first with 22 public ones, which take 30 characters.
+			return seed, nil, []residuePattern{
+				{"d", seed[:32]}, {"z", seed[32:]},
+				{"base64, line 1", lines[1][30:]}, {"base64, line 2", lines[2][:50]},
+			}
+		},
+		victim: func(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
+			k, err := NewMLKEM768Key(buf)
+			if err != nil {
+				return nil, nil, err
+			}
+			op := func() error {
+				file, err := k.MarshalPKCS8PrivateKey()
+				if err != nil {
+					return err
+				}
+				return file.Destroy()
+			}
+			return op, k.Destroy, nil
+		},
+	},
+	{
+		// The encrypted export, with the salt and IV given so that the scan
+		// knows the derived key.
+		name: "MLKEM768Key.MarshalPKCS8PrivateKeyWithPassphrase", class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			seed, pass, aux := residueRandom(t, 64), residueRandom(t, 24), residueRandom(t, pkcs8SaltLen+aes.BlockSize)
+			key, err := pbkdf2.Key(sha256.New, string(pass), aux[:pkcs8SaltLen], 1000, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pats := []residuePattern{{"d", seed[:32]}, {"z", seed[32:]}, {"passphrase", pass}, {"pbkdf2-key", key}}
+			pats = append(pats, aesSchedulePatterns(t, "aes256", key)...)
+			return append(slices.Clone(seed), pass...), aux, pats
+		},
+		victim: func(buf *secmem.SecureBuffer, aux []byte) (func() error, func() error, error) {
+			seedBuf, err := secmem.NewEmptyBuffer(64)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := borrowOrdered(buf, seedBuf, func(from, to []byte) error { copy(to, from); return nil }); err != nil {
+				return nil, nil, err
+			}
+			op := func() error {
+				return buf.WithBytesErr(func(p []byte) error {
+					file, err := marshalPBES2(seedBuf, nil, pkcs8Seed{oidMLKEM768, seedOnlyTag}, p[64:], aux[:pkcs8SaltLen], aux[pkcs8SaltLen:], 1000)
+					if err != nil {
+						return err
+					}
+					return file.Destroy()
+				})
+			}
+			return op, destroyAll(seedBuf.Destroy, buf.Destroy), nil
+		},
+	},
+	{
 		// Encapsulate768/shared-key, for Encapsulate1024.
 		name: "Encapsulate1024/shared-key", class: residueContained, heldStack: true,
 		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
