@@ -2,7 +2,9 @@ package httpauth_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,6 +98,27 @@ func hostOf(t *testing.T, srv *httptest.Server) string {
 		t.Fatalf("url.Parse(%q): %v", srv.URL, err)
 	}
 	return u.Host
+}
+
+// anyName is srv's base transport with every host name resolved to this
+// machine, and withName is srv's URL under such a name. The test servers all
+// listen on 127.0.0.1, and one listed port of a host makes the others an
+// error, so a test that needs an unlisted host needs a second name.
+func anyName(srv *httptest.Server) *http.Transport {
+	base := srv.Client().Transport.(*http.Transport).Clone()
+	base.TLSClientConfig.ServerName = "example.com" // what the test certificate is for
+	base.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		return new(net.Dialer).DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
+	}
+	return base
+}
+
+func withName(srv *httptest.Server, name string) string {
+	return strings.Replace(srv.URL, "127.0.0.1", name, 1)
 }
 
 // do performs one GET through tr and closes the body. Tests that need the
@@ -444,12 +467,12 @@ func TestHosts_OnlyListedHostGetsHeader(t *testing.T) {
 	srv1, c1 := newServer(t)
 	srv2, c2 := newServer(t)
 
-	tr := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(srv1.Client().Transport), httpauth.WithHosts(hostOf(t, srv1))))
+	tr := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(anyName(srv1)), httpauth.WithHosts(hostOf(t, srv1))))
 	if err := do(t, tr, srv1.URL); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("RoundTrip to listed host: %v", err)
 	}
-	if err := do(t, tr, srv2.URL); err != nil {
+	if err := do(t, tr, withName(srv2, "other.example")); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("RoundTrip to unlisted host: %v", err)
 	}
@@ -517,15 +540,27 @@ func TestHosts_PortIsPartOfTheMatch(t *testing.T) {
 	tok := newToken(t, []byte("tok"))
 	srv, c := newServer(t)
 
-	// The bare hostname without the port does not match "host:port".
+	// The bare host name means port 443, which is not where the server is. The
+	// request must fail, not go out without the credential.
 	host := hostOf(t, srv)
 	tr := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(srv.Client().Transport), httpauth.WithHosts(strings.TrimSuffix(host, ":"+portOf(t, host)))))
-	if err := do(t, tr, srv.URL); err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatalf("RoundTrip: %v", err)
+	err := do(t, tr, srv.URL)
+	if !errors.Is(err, httpauth.ErrHostMismatch) {
+		t.Fatalf("RoundTrip = %v, want ErrHostMismatch: the filter entry lacks the port", err)
 	}
-	if got := c.last().Get("Authorization"); got != "" {
-		t.Fatalf("Authorization = %q, want none: the filter entry lacks the port", got)
+	if c.count() != 0 {
+		t.Fatalf("the refused request reached the server, with Authorization %q", c.last().Get("Authorization"))
+	}
+
+	// The entry that the error suggests is the one that works.
+	_, rest, _ := strings.Cut(err.Error(), `add WithHosts("`)
+	entry, _, _ := strings.Cut(rest, `"`)
+	tr = mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(srv.Client().Transport), httpauth.WithHosts(entry)))
+	if err := do(t, tr, srv.URL); err != nil {
+		t.Fatalf("with the suggested entry %q: %v", entry, err)
+	}
+	if got := c.last().Get("Authorization"); got != "Bearer tok" {
+		t.Errorf("with the suggested entry %q: Authorization = %q", entry, got)
 	}
 }
 
@@ -547,9 +582,9 @@ func TestRedirect_HostsKeepsHeaderOffTheSecondHost(t *testing.T) {
 	t.Parallel()
 	tok := newToken(t, []byte("tok"))
 	srv2, c2 := newServer(t)
-	srv1, c1 := redirectServer(t, srv2.URL+"/target")
+	srv1, c1 := redirectServer(t, withName(srv2, "other.example")+"/target")
 
-	tr := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(srv1.Client().Transport), httpauth.WithHosts(hostOf(t, srv1))))
+	tr := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(anyName(srv1)), httpauth.WithHosts(hostOf(t, srv1))))
 	client := &http.Client{Transport: tr}
 	resp, err := client.Get(srv1.URL)
 	if err != nil {
@@ -565,6 +600,31 @@ func TestRedirect_HostsKeepsHeaderOffTheSecondHost(t *testing.T) {
 	}
 	if got := c2.last().Get("Authorization"); got != "" {
 		t.Errorf("second host saw Authorization = %q, want none", got)
+	}
+}
+
+// A redirect to another port of the listed host is a different server, which
+// must not get the credential. It is refused, because the same request made
+// directly would be.
+func TestRedirect_ToAnotherPortOfTheHostIsRefused(t *testing.T) {
+	t.Parallel()
+	tok := newToken(t, []byte("tok"))
+	srv2, c2 := newServer(t)
+	srv1, c1 := redirectServer(t, srv2.URL+"/target")
+
+	tr := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(srv1.Client().Transport), httpauth.WithHosts(hostOf(t, srv1))))
+	resp, err := (&http.Client{Transport: tr}).Get(srv1.URL)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, httpauth.ErrHostMismatch) {
+		t.Errorf("client.Get = %v, want ErrHostMismatch", err)
+	}
+	if got := c1.last().Get("Authorization"); got != "Bearer tok" {
+		t.Errorf("the listed server saw Authorization = %q, want %q", got, "Bearer tok")
+	}
+	if n := c2.count(); n != 0 {
+		t.Errorf("the other port received %d request(s), want 0", n)
 	}
 }
 
@@ -709,6 +769,7 @@ func TestRoundTrip_ClosesTheBodyWhenItRefuses(t *testing.T) {
 	}{
 		{"cleartext refused", mustNew(t)(httpauth.NewBearer(live, httpauth.WithBase(base), httpauth.WithAnyHost())), "http://example.invalid/", httpauth.ErrInsecureScheme},
 		{"https entry refuses http", mustNew(t)(httpauth.NewBearer(live, httpauth.WithBase(base), httpauth.WithHosts("https://example.invalid"))), "http://example.invalid/", httpauth.ErrInsecureScheme},
+		{"another port", mustNew(t)(httpauth.NewBearer(live, httpauth.WithBase(base), httpauth.WithHosts("example.invalid"))), "https://example.invalid:8443/", httpauth.ErrHostMismatch},
 		{"zero transport", &zeroTransport, "https://example.invalid/", httpauth.ErrNoToken},
 		{"destroyed token", mustNew(t)(httpauth.NewBearer(destroyed, httpauth.WithBase(base), httpauth.WithAnyHost())), "https://example.invalid/", secmem.ErrDestroyed},
 		{"nil transport", nilTransport, "https://example.invalid/", nil},
