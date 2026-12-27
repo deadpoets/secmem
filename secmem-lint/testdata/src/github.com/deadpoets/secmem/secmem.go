@@ -103,3 +103,9 @@ func (s ArenaSlot) String() string                 { return "" }
 func (s ArenaSlot) GoString() string               { return "" }
 func (s ArenaSlot) Format(f fmt.State, _ rune)     {}
 func (s ArenaSlot) LogValue() slog.Value           { return slog.Value{} }
+
+func WipeAllSecrets() error { return nil }
+
+func Scope(size int, fn func(*SecureBuffer) error) error { return nil }
+
+func ScopeWith(ctor func() (*SecureBuffer, error), fn func(*SecureBuffer) error) error { return nil }

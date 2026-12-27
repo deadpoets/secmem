@@ -17,6 +17,8 @@ import (
 // (go vet forwards flags it does not own to the vettool) and `secmem-lint
 // -strict ./...` when the binary is run directly.
 //
+// L2 (exit.go) and E5 (copyout.go) are on by default; strict mode widens both.
+//
 // Besides N1 and L1 below, strict mode also reports the cases the default
 // checks stay silent on because they cannot decide them: a borrowing closure
 // the analyzer cannot resolve to a body, a closure passed through a variable
@@ -26,7 +28,7 @@ var strict bool //nolint:gochecknoglobals // go/analysis flag state is package-l
 
 func init() { //nolint:gochecknoinits // registers the analyzer's -strict flag.
 	Analyzer.Flags.BoolVar(&strict, "strict", false,
-		"enable opt-in checks: N1 secret-named strings, L1 missing defer Destroy, and diagnostics for borrowing closures or arenas the analyzer cannot resolve")
+		"enable opt-in checks: N1 secret-named strings, L1 missing defer Destroy, L2 exits with a live secret and no deferred Destroy, E5 in test files, and diagnostics for borrowing closures or arenas the analyzer cannot resolve")
 }
 
 // secretNameRE matches identifier names that are high-confidence secrets — names

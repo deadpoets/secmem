@@ -13,10 +13,10 @@ func TestAnalyzer(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	analysistest.Run(t, analysistest.TestData(), secmemlint.Analyzer,
 		"escape", "flows", "sinks", "idioms", "resolve", "reentrancy", "suppress",
-		"expose", "wrappers")
+		"expose", "wrappers", "exits", "exitdep", "copyout")
 }
 
-// TestStrict covers the opt-in checks (N1, L1), which are off unless -strict is set.
+// TestStrict covers the opt-in checks, which are off unless -strict is set.
 func TestStrict(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	a := secmemlint.Analyzer
@@ -24,5 +24,5 @@ func TestStrict(t *testing.T) {
 		t.Fatalf("set strict flag: %v", err)
 	}
 	t.Cleanup(func() { _ = a.Flags.Set("strict", "false") })
-	analysistest.Run(t, analysistest.TestData(), a, "strict")
+	analysistest.Run(t, analysistest.TestData(), a, "strict", "exitstrict", "copyoutstrict")
 }

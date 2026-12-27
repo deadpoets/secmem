@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/analysis"
+	"golang.org/x/tools/go/analysis/passes/ctrlflow"
 	"golang.org/x/tools/go/analysis/passes/inspect"
 	"golang.org/x/tools/go/ast/inspector"
 )
@@ -26,9 +27,9 @@ var Analyzer = &analysis.Analyzer{ //nolint:gochecknoglobals // go/analysis conv
 	Name:      "secmemlint",
 	Doc:       "flags secret material escaping a secmem borrowing closure",
 	URL:       "https://github.com/deadpoets/secmem/tree/main/secmem-lint",
-	Requires:  []*analysis.Analyzer{inspect.Analyzer},
+	Requires:  []*analysis.Analyzer{inspect.Analyzer, ctrlflow.Analyzer},
 	Run:       run,
-	FactTypes: []analysis.Fact{new(borrowWrapper)},
+	FactTypes: []analysis.Fact{new(borrowWrapper), new(endsProcess)},
 }
 
 // checker carries the per-pass state shared by every check.
@@ -76,6 +77,8 @@ func run(pass *analysis.Pass) (any, error) {
 		return true
 	})
 	c.checkExposeCalls(insp)
+	c.checkCopyOut(insp)
+	c.checkProcessExits()
 	if strict {
 		checkSecretNamedStrings(pass, insp, c.sup)
 		checkMissingDestroy(pass, insp, c.sup)
