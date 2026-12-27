@@ -24,8 +24,7 @@ neither secmem module, so it never enters your library's dependency graph.
 go install github.com/deadpoets/secmem/secmem-lint/cmd/secmem-lint@latest
 ```
 
-This page describes the `main` branch. Rules L2 and E5 are in no release yet:
-v0.7.1, the newest, does not have them.
+Rules L2 and E5 are new in v0.8.0.
 
 ## Use
 

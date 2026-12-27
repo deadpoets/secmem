@@ -5,7 +5,7 @@ These mistakes compile, look fine, and defeat the protection.
 not catch every shape, and its README lists the ones it does.
 
 Each entry is the mistake, why it defeats the protection, and the correct
-form. The code is for `v1.0.0-rc.5`; `v0.8` [differs in a few
+form. The code is for `v1.0.0-rc.6`; `v0.8` [differs in a few
 places](../README.md#install).
 
 ## 1. Letting the secret slice escape the borrow
@@ -256,10 +256,10 @@ host fails with `ErrInsecureScheme` rather than sending the token in the
 clear — opt in per host with an `http://host` entry, or for all hosts with
 `WithInsecureHTTP`.
 
-List the port unless it is the default one. After `v1.0.0-rc.5`, a request to a
+List the port unless it is the default one. From `v1.0.0-rc.6` on, a request to a
 listed host on another port fails with `ErrHostMismatch`, and the message says
-which entry to add; up to it, the request goes out without the credential. A token
-held in a `Secret` is passed as `token.Buffer()`, which is also in no release yet.
+which entry to add; before it, the request goes out without the credential. A token
+held in a `Secret` is passed as `token.Buffer()`, also new in `v1.0.0-rc.6`.
 
 On `v0.8` the call is `httpauth.NewBearer(buf, nil, "api.example.com")`, and
 leaving the host out is **not** an error: the credential then goes to every host.
@@ -322,7 +322,7 @@ YAML and TOML decoders copy tokens internally, so a secret in those formats is a
 residual to record, or a reason to deliver it through a file or descriptor
 instead.
 
-`Len()` in the example is what arrived. Before `v0.8.4`, and in `v1.0.0-rc.5`,
+`Len()` in the example is what arrived. Before `v0.8.4`, and in `v1.0.0-rc.1` to `rc.5`,
 `NewBufferFromReader` returns no error when the connection drops part-way. A
 JSON document cut short does not parse, but a bare key read this way comes back
 shortened: compare its length with what you expect.

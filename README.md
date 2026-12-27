@@ -78,11 +78,11 @@ go get github.com/deadpoets/secmem
 `v1.0.0` release candidate has to be asked for by version:
 
 ```sh
-go get github.com/deadpoets/secmem@v1.0.0-rc.5
+go get github.com/deadpoets/secmem@v1.0.0-rc.6
 ```
 
 **These documents describe the `main` branch.** Their examples compile against
-`v1.0.0-rc.5` unless they say otherwise. What you may have installed differs:
+`v1.0.0-rc.6` unless they say otherwise. What you may have installed differs:
 
 - **On `v0.8`** there is no `Capabilities.ProbeErr`, `WithClosedAtRest`,
   `WithoutMemfdSecret` or destroy quarantine; `HardenProcess` takes a context;
@@ -90,7 +90,8 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.5
   constructors take the hosts as plain arguments. **Always name the hosts there.**
   With none, `v0.8` sends the credential to every host the client contacts,
   including one a redirect points to.
-- **In no release yet, and can break a program that upgrades:**
+- **New in `v1.0.0-rc.6`, `secmem-crypto` `v0.13.0` and `secmem-lint` `v0.8.0`, and
+  can break a program that upgrades:**
   - `Secret.ConstantTimeEqual` and `X25519Key.ConstantTimeEqual` return an error
     as well as the result.
   - `httpauth` refuses a request to a listed host on a port that is not listed, and
@@ -99,15 +100,14 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.5
   - In `secmem-crypto`, `WipeEd25519Scalar` is gone, `NewX25519Key` refuses a
     sealed buffer, and only the module itself can implement `Signer`.
   - Two new `secmem-lint` rules are on by default, so a clean run may now report.
-- **In no release yet, and only adds:**
-  - `Seal` encrypts on every platform. `v0.8` and `v1.0.0-rc.5` encrypt on Windows
+- **New in the same releases, and only adds:**
+  - `Seal` encrypts on every platform. `v0.8` and earlier candidates encrypt on Windows
     only; elsewhere they make the pages no-access and detect changes.
   - `Secret.Buffer` and `Secret.WithBytesErr`.
   - In `secmem-crypto`: `Seal` and `Unseal` on every key type, key files for
     ML-DSA, ML-KEM and X25519, and writing PKCS#8 files.
-- **In `v0.8.4`, but not in `v1.0.0-rc.5`:** a fix for `ReadFrom` and
-  `NewBufferFromReader`, which accepted a secret cut short by a dropped
-  connection. On the release candidate, compare the length with what you expect.
+- **Fixed in `v0.8.4` and `v1.0.0-rc.6`:** `ReadFrom` and `NewBufferFromReader`
+  accepted a secret cut short by a dropped connection. On anything older, upgrade.
 
 The changelogs of [the core](CHANGELOG.md), [secmem-crypto](secmem-crypto/CHANGELOG.md)
 and [secmem-lint](secmem-lint/CHANGELOG.md) say what is in which release. The first two
@@ -140,7 +140,7 @@ operations that do not. [docs/pitfalls.md](docs/pitfalls.md) lists the common mi
 For values you hold and might log, wrap them in a
 [`Secret`](https://pkg.go.dev/github.com/deadpoets/secmem#Secret): it renders as
 `[REDACTED]` through `fmt`, `encoding/json`, and `log/slog`. `Secret.Buffer` (in
-no release yet) gives the buffer inside it to functions that take one. For
+`v1.0.0-rc.6`) gives the buffer inside it to functions that take one. For
 scrubbing free-form log text, the
 [`redact`](https://pkg.go.dev/github.com/deadpoets/secmem/redact) subpackage
 provides a `slog.Handler` wrapper.

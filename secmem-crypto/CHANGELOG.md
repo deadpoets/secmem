@@ -25,8 +25,8 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem/
 
 | Affected | Fixed in | What was wrong | Advisory |
 |---|---|---|---|
-| 0.12.0 and before | the next release; **not released yet** | `GenerateDicewarePassphrase` left the random bytes that chose each word on the heap, in builds without `GOEXPERIMENT=runtimesecret` | |
-| 0.7.0 to 0.12.0 | the next release; **not released yet** | `HMACInto` and `HKDFInto` could compute a wrong value, without an error, when given a hash constructor whose digest has input already absorbed. `sha256.New` and the like are not affected | |
+| 0.12.0 and before | 0.13.0 | `GenerateDicewarePassphrase` left the random bytes that chose each word on the heap, in builds without `GOEXPERIMENT=runtimesecret` | |
+| 0.7.0 to 0.12.0 | 0.13.0 | `HMACInto` and `HKDFInto` could compute a wrong value, without an error, when given a hash constructor whose digest has input already absorbed. `sha256.New` and the like are not affected | |
 | before 0.12.0 | 0.12.0 | Legacy builds: the core's [`Scrub` defect](../CHANGELOG.md#security-fixes), for every key type. A program that also requires core 0.8.3 has that part fixed. `Encapsulate` had the same defect on its own, and needs 0.12.0 | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
 | 0.8.0 to 0.9.0 | 0.10.0 | An error from a tampered PBES2 key file could contain bytes of the private key | [GHSA-wj7v-8x84-p8pp](https://github.com/deadpoets/secmem/security/advisories/GHSA-wj7v-8x84-p8pp) |
 | before 0.10.0 | 0.10.0 | `RSASigner` built from PKCS#8 left a copy of the whole key on the heap for every signature | |
@@ -40,7 +40,13 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem/
 
 ## [Unreleased]
 
+## [secmem-crypto/v0.13.0] - 2026-12-27
+
 ### Changed
+
+- **Requires core v0.8.4**, up from v0.8.3, for its fix to `ReadFrom` and
+  `NewBufferFromReader`: they accepted a key file cut short by a dropped
+  connection.
 
 - **Every key type has `Seal` and `Unseal`**, and so do the
   `Signer` and `DecapsulationKey` interfaces. Until now only `MLDSASigner` had
@@ -1403,7 +1409,8 @@ release, so the module is consumable outside this checkout.
   enforcing `OpenInto`'s zero-heap-escape, and a proof that `Sign` wipes its
   live transient key (not just the wipe helpers in isolation).
 
-[Unreleased]: https://github.com/deadpoets/secmem/compare/secmem-crypto%2Fv0.12.0...HEAD
+[Unreleased]: https://github.com/deadpoets/secmem/compare/secmem-crypto%2Fv0.13.0...HEAD
+[secmem-crypto/v0.13.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.13.0
 [secmem-crypto/v0.10.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.10.0
 [secmem-crypto/v0.12.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.12.0
 [secmem-crypto/v0.11.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.11.0

@@ -5,7 +5,7 @@ go 1.26.0
 toolchain go1.27.5
 
 require (
-	github.com/deadpoets/secmem v0.8.3
+	github.com/deadpoets/secmem v0.8.4
 	github.com/deadpoets/secmem/secmem-crypto v0.1.0
 	golang.org/x/crypto v0.62.0
 	golang.org/x/term v0.49.0
