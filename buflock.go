@@ -17,7 +17,7 @@
 // The read side sits under every SecureBuffer access and every ArenaSlot
 // borrow. With a mutex on it, goroutines borrowing entirely disjoint slots of
 // an arena serialize on the reader count and throughput FALLS as cores are
-// added (measured: TESTING.md, "What the contention benchmarks found"). So the
+// added (measured: docs/testing.md, "What the contention benchmarks found"). So the
 // read path is a single atomic Add in each direction and takes no mutex unless
 // a writer is involved.
 //

@@ -19,7 +19,7 @@ matrix](#the-platform-guarantee-matrix).
 compromised kernel, a capture of all of RAM, hibernation on most platforms, a
 copy your own code makes of the secret, or the moment of use itself. When a
 process is killed outright, nothing is wiped.
-[THREAT-MODEL.md](THREAT-MODEL.md) has the full list.
+[docs/threat-model.md](docs/threat-model.md) has the full list.
 
 **Not independently audited.** One person maintains secmem, the tests are the
 project's own, and we know of nobody else who uses it in production. See
@@ -36,7 +36,7 @@ Go 1.26 or later.
 - **You sign with RSA or ECDSA**, as nearly every public TLS certificate needs.
   Go's standard library copies those keys to the heap for each signature, so
   `secmem-crypto` refuses them on a normal build.
-  [PROTECTION.md](PROTECTION.md#rsa-and-ecdsa-stay-gated) has the choices.
+  [docs/protection.md](docs/protection.md#rsa-and-ecdsa-stay-gated) has the choices.
 - **The attacker can run code in your process**, or in the kernel. That code can
   read what yours can. Moving the key to a small separate process helps; a memory
   library does not.
@@ -61,7 +61,7 @@ A security library that overstates its guarantees is worse than none. So:
   (`ErrNoSecureMemory`) rather than degrading to unprotected heap — unless you
   opt in explicitly with `WithInsecureFallback()`.
 - Every `✓` below is backed by a test, or is named in
-  [TESTING.md](TESTING.md#deliberately-not-proven--and-why)'s list of what is
+  [docs/testing.md](docs/testing.md#deliberately-not-proven--and-why)'s list of what is
   not proven. The guard pages actually fault; the lock, dump, fork, THP and KSM
   flags are read back from the kernel's `/proc/self/smaps`; the `memfd_secret`
   isolation is attacked from inside the process, from another process, and as
@@ -109,8 +109,9 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.5
   `NewBufferFromReader`, which accepted a secret cut short by a dropped
   connection. On the release candidate, compare the length with what you expect.
 
-[CHANGELOG.md](CHANGELOG.md) says what is in which release, and lists the
-security fixes with the versions they affect.
+The changelogs of [the core](CHANGELOG.md), [secmem-crypto](secmem-crypto/CHANGELOG.md)
+and [secmem-lint](secmem-lint/CHANGELOG.md) say what is in which release. The first two
+list the security fixes with the versions they affect.
 
 ## Quick start
 
@@ -134,7 +135,7 @@ err = buf.WithBytesErr(func(borrowed []byte) error {
 
 `sign` is yours, and what it does with the bytes matters: most of the standard
 library's crypto copies a key to the heap. [`secmem-crypto`](secmem-crypto/) has
-operations that do not. [PITFALLS.md](PITFALLS.md) lists the common mistakes.
+operations that do not. [docs/pitfalls.md](docs/pitfalls.md) lists the common mistakes.
 
 For values you hold and might log, wrap them in a
 [`Secret`](https://pkg.go.dev/github.com/deadpoets/secmem#Secret): it renders as
@@ -148,8 +149,8 @@ provides a `slog.Handler` wrapper.
 
 `✓` enforced · `⚠` best-effort (failure is reported, not fatal) · `✗` not
 provided · **LOUD** works only on plain heap, and only if you opt in. Terms are
-explained in [DESIGN.md](DESIGN.md#words-used-in-these-documents); what none of
-this protects against is in [THREAT-MODEL.md](THREAT-MODEL.md).
+explained in [docs/design.md](docs/design.md#words-used-in-these-documents); what none of
+this protects against is in [docs/threat-model.md](docs/threat-model.md).
 
 | Protection | linux/amd64·arm64 (≥5.14, secretmem live †) | linux (older / 32-bit / secretmem inert) | darwin | windows | other (compile-checked, not executed) |
 |---|---|---|---|---|---|
@@ -159,7 +160,7 @@ this protects against is in [THREAT-MODEL.md](THREAT-MODEL.md).
 | Excluded from crash dumps | ⚠ MADV_DONTDUMP | ⚠ MADV_DONTDUMP | ✗ | ⚠ WER exclusion (reported by the registration call, not verified by a dump) | ✗ |
 | Not inherited across fork | ⚠ MADV_DONTFORK | ⚠ MADV_DONTFORK | ✗ | n/a | ✗ |
 | No THP/KSM secret copies | ✓ madvise | ✓ madvise | n/a | n/a | ✗ |
-| Wiped on `Destroy` | ✓ asm + cache flush (the wipe is tested, [the flush is not](TESTING.md#deliberately-not-proven--and-why)) | ✓ (amd64/arm64 asm; else ⚠ barriered store loop) | ✓ asm | ✓ asm (amd64; arm64 is built, never executed: see [WINDOWS.md](WINDOWS.md)) | ⚠ barriered store loop, no flush |
+| Wiped on `Destroy` | ✓ asm + cache flush (the wipe is tested, [the flush is not](docs/testing.md#deliberately-not-proven--and-why)) | ✓ (amd64/arm64 asm; else ⚠ barriered store loop) | ✓ asm | ✓ asm (amd64; arm64 is built, never executed: see [docs/windows.md](docs/windows.md)) | ⚠ barriered store loop, no flush |
 | Guard pages + overflow canary | ✓ | ✓ | ✓ | ✓ | ✗ (heap fallback) |
 | Stack-frame scrub inside [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) | ✓ asm | ✓ asm on amd64/arm64; ✗ stub elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ stub |
 | Go's preemption cannot save registers during [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) (signal blocked) | ✓ SIGURG+SIGPROF | ✓ SIGURG+SIGPROF | ✗ no `pthread_sigmask` binding | ✗ unmaskable (`SetThreadContext`) | ✗ |
@@ -170,20 +171,20 @@ this protects against is in [THREAT-MODEL.md](THREAT-MODEL.md).
 | Encrypted while sealed, off Windows not in a release yet ([`Seal`](https://pkg.go.dev/github.com/deadpoets/secmem#SecureBuffer.Seal)) | ✓ HMAC-SHA-512 keystream, 16 KiB prekey | ✓ | ✓ | ✓ and CryptProtectMemory over it | ⚠ `Seal` itself is advisory |
 | Sealed bytes authenticated — a bit flipped while dormant (Rowhammer, soft error) is refused by `Unseal` | ✓ HMAC-SHA-512, 16 KiB prekey | ✓ | ✓ | ✓ (over the ciphertext) | ⚠ tag over heap bytes; `Seal` itself is advisory |
 | Destroy quarantine: a slice kept past `Destroy` faults instead of reading the next allocation, for as long as the range is held ([`SetQuarantineLimits`](https://pkg.go.dev/github.com/deadpoets/secmem#SetQuarantineLimits)) | ✓ | ✓ | ✗ | ✓ | ✗ |
-| No-access except while in use ([`WithClosedAtRest`](https://pkg.go.dev/github.com/deadpoets/secmem#WithClosedAtRest)) | **opt-in** | **opt-in** | **opt-in** | **opt-in** (a closed page is unlocked: see [WINDOWS.md](WINDOWS.md)) | ✗ |
+| No-access except while in use ([`WithClosedAtRest`](https://pkg.go.dev/github.com/deadpoets/secmem#WithClosedAtRest)) | **opt-in** | **opt-in** | **opt-in** | **opt-in** (a closed page is unlocked: see [docs/windows.md](docs/windows.md)) | ✗ |
 | Process hardening ([`HardenProcess`](https://pkg.go.dev/github.com/deadpoets/secmem#HardenProcess)) | ✓ dumpable=0, no-new-privs on every thread (calling thread only with cgo) | ✓ | ✗ | ✓ ACG + strict handles | ✗ |
 | Fails loudly, never silently degrades | ✓ | ✓ | ✓ | ✓ | ✓ (**LOUD** opt-in) |
 
 CI runs the suite on Linux (amd64, arm64, 386), macOS and Windows (amd64).
-[KERNELS.md](KERNELS.md) and [WINDOWS.md](WINDOWS.md) record the runs on other
+[docs/kernels.md](docs/kernels.md) and [docs/windows.md](docs/windows.md) record the runs on other
 kernels, distributions and hardware. The other platforms are only compiled.
 
 [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) runs a function
 that works on a secret, then wipes the stack and registers it used. Its rows are
 separate because they degrade separately;
-[THREAT-MODEL.md](THREAT-MODEL.md#stack-residue-what-scrub-reaches-and-what-it-does-not)
+[docs/threat-model.md](docs/threat-model.md#stack-residue-what-scrub-reaches-and-what-it-does-not)
 sets out what each reaches and what is left. What each key type leaves in memory
-after use is measured from a separate process: [PROTECTION.md](PROTECTION.md) has
+after use is measured from a separate process: [docs/protection.md](docs/protection.md) has
 the result per key type and per attack.
 
 † `memfd_secret` is a Linux system call that gives memory the kernel removes from
@@ -191,7 +192,7 @@ its own map of RAM. The kernel's version does not say whether it works. The kern
 has to be built with `CONFIG_SECRETMEM=y`, and before Linux 6.5 it also has to be
 booted with `secretmem.enable=y`: Debian 12 and Rocky Linux 9 have it built in and
 switched off. On arm64 it further needs `rodata=full` or an equivalent.
-[ENVIRONMENTS.md](ENVIRONMENTS.md#is-memfd_secret-live-and-how-to-turn-it-on)
+[docs/linux-environments.md](docs/linux-environments.md#is-memfd_secret-live-and-how-to-turn-it-on)
 shows how to check it and turn it on. Where it is not live, secmem uses `mmap` and
 `mlock`, and
 [`Capabilities`](https://pkg.go.dev/github.com/deadpoets/secmem#SecureBuffer.Capabilities)
@@ -205,12 +206,12 @@ run code, and that code can read the key as your own does. Root can do this.
 [`VirtualLock`](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtuallock)
 is not written to the pagefile while it stays locked. Making a page no-access
 drops the lock, so a sealed buffer can be paged out, as ciphertext, and a closed
-`WithClosedAtRest` buffer as plaintext. [WINDOWS.md](WINDOWS.md) has the details
+`WithClosedAtRest` buffer as plaintext. [docs/windows.md](docs/windows.md) has the details
 and the lock budget, which is small by default.
 
 On a unified-memory SoC (Tegra, Apple Silicon, AMD APUs, most ARM SBCs) note
 also that locking a page constrains the CPU's view of it, not an on-die
-GPU/NPU sharing the same DRAM — see [`THREAT-MODEL.md`](THREAT-MODEL.md).
+GPU/NPU sharing the same DRAM — see [`docs/threat-model.md`](docs/threat-model.md).
 
 A buffer built with `WithUnauthenticatedSeal` has neither the seal cipher nor the
 tag: off Windows, its sealed bytes are plaintext.
@@ -261,16 +262,16 @@ agent.
 
 | Document | Read it for |
 |---|---|
-| [PROTECTION.md](PROTECTION.md) | what is protected, per key type and per attack |
-| [THREAT-MODEL.md](THREAT-MODEL.md) | what is not protected, and why |
-| [ADOPTION.md](ADOPTION.md) | putting secmem into an existing service, and sizing the lock budget |
-| [PITFALLS.md](PITFALLS.md) | the mistakes that quietly defeat it |
-| [DESIGN.md](DESIGN.md) | why each mechanism exists |
-| [TESTING.md](TESTING.md) | how each claim is tested, and which are not |
-| [ENVIRONMENTS.md](ENVIRONMENTS.md) | root, non-root and containers on Linux |
-| [KERNELS.md](KERNELS.md) | the Linux kernels the suite has run on |
-| [WINDOWS.md](WINDOWS.md) | how Windows differs, and the builds the suite has run on |
-| [CHANGELOG.md](CHANGELOG.md) | what changed in each release of each module |
+| [docs/protection.md](docs/protection.md) | what is protected, per key type and per attack |
+| [docs/threat-model.md](docs/threat-model.md) | what is not protected, and why |
+| [docs/adoption.md](docs/adoption.md) | putting secmem into an existing service, and sizing the lock budget |
+| [docs/pitfalls.md](docs/pitfalls.md) | the mistakes that quietly defeat it |
+| [docs/design.md](docs/design.md) | why each mechanism exists |
+| [docs/testing.md](docs/testing.md) | how each claim is tested, and which are not |
+| [docs/linux-environments.md](docs/linux-environments.md) | root, non-root and containers on Linux |
+| [docs/kernels.md](docs/kernels.md) | the Linux kernels the suite has run on |
+| [docs/windows.md](docs/windows.md) | how Windows differs, and the builds the suite has run on |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each release of the core; [secmem-crypto](secmem-crypto/CHANGELOG.md) and [secmem-lint](secmem-lint/CHANGELOG.md) have their own |
 
 ## Contributing
 

@@ -217,7 +217,7 @@ else
              This is the ordering footgun: the tag would claim a dependency it
              does not have, permanently. Merge the go.mod floor raise and
              re-run. If the older floor is deliberate, re-run with
-             SECMEM_ALLOW_STALE_DEP=1 and record why in CHANGELOG.md."
+             SECMEM_ALLOW_STALE_DEP=1 and record why in the changelog."
     fi
     ok "in-repo dependency $req $reqver is the newest published"
   done <<EOF
@@ -249,6 +249,10 @@ changelog_key() {
 }
 key=$(changelog_key)
 
+# Each module has its own changelog, beside its go.mod.
+changelog="${prefix}CHANGELOG.md"
+[ -f "$changelog" ] || die "there is no $changelog."
+
 # Locate and extract in one step, in Python, so the key is matched with
 # re.escape rather than hand-rolled shell quoting. An earlier revision escaped
 # the key with sed for a grep and got it wrong — the '/' in a nested tag
@@ -259,14 +263,14 @@ notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
 # The section is WRITTEN by Python with an explicit encoding rather than
 # printed to stdout: this repo is maintained from Windows, where Python's
-# stdout defaults to cp1252, and CHANGELOG.md is full of em-dashes. Redirecting
+# stdout defaults to cp1252, and the changelogs are full of em-dashes. Redirecting
 # stdout there raises UnicodeEncodeError and the release notes come out either
 # mangled or empty.
 set +e
-python3 - "$key" "$notes" <<'PY'
+python3 - "$key" "$notes" "$changelog" <<'PY'
 import re, sys
-key, out = sys.argv[1], sys.argv[2]
-text = open('CHANGELOG.md', encoding='utf-8').read()
+key, out, changelog = sys.argv[1:4]
+text = open(changelog, encoding='utf-8').read()
 start = re.search(r'^## \[' + re.escape(key) + r'\][^\n]*\n', text, re.M)
 if not start:
     sys.exit(3)
@@ -282,16 +286,16 @@ extract=$?
 set -e
 case "$extract" in
   0) ;;
-  3) die "CHANGELOG.md has no '## [${key}]' entry.
+  3) die "$changelog has no '## [${key}]' entry.
              (tag is ${tag}; the primary module is numbered bare in the
              changelog — '## [0.4.0]' for tag v0.4.0 — while nested modules
              keep their full prefix.)
              Write the entry, merge it, then release." ;;
   4) die "the '## [${key}]' section is empty. A release with no notes is worse
              than no release; write the entry properly first." ;;
-  *) die "failed to read CHANGELOG.md (python exit ${extract})" ;;
+  *) die "failed to read $changelog (python exit ${extract})" ;;
 esac
-ok "CHANGELOG.md has an entry for [$key] ($(wc -l <"$notes" | tr -d ' ') lines)"
+ok "$changelog has an entry for [$key] ($(wc -l <"$notes" | tr -d ' ') lines)"
 
 # ---------------------------------------------------------------------------
 # Confirm, then act.
@@ -322,7 +326,7 @@ git tag -s "$tag" -F - <<EOF || die "could not create the signed tag $tag; nothi
              Check the signing setup: git config gpg.format / user.signingkey."
 $module $version
 
-See CHANGELOG.md under [$tag].
+See $changelog under [$key].
 
 Not independently audited — see SECURITY.md.
 EOF
@@ -378,10 +382,10 @@ if command -v gh >/dev/null 2>&1; then
     *) if [ -z "$prefix" ] && ! newer_final_exists; then release_flags="--latest"; fi ;;
   esac
   if gh release create "$tag" --title "$tag" --notes-file "$notes" $release_flags >/dev/null 2>&1; then
-    ok "GitHub Release created from the CHANGELOG section"
+    ok "GitHub Release created from the changelog section"
   else
     printf '  warn  could not create the GitHub Release (tag IS published).\n'
-    printf '        retry:  gh release create %s --title %s --notes-file <(section of CHANGELOG.md)\n' "$tag" "$tag"
+    printf '        retry:  gh release create %s --title %s --notes-file <(section of %s)\n' "$tag" "$tag" "$changelog"
   fi
 else
   printf '  warn  gh not found; tag is published but no GitHub Release was created\n'

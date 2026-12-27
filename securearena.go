@@ -59,7 +59,7 @@
 //
 // What borrows of distinct slots share is the reader count in mu, one contended
 // cache line. Measured, a borrow costs roughly 4x as much once a second core
-// joins in and then stays flat to 16 cores (TESTING.md has the numbers and the
+// joins in and then stays flat to 16 cores (docs/testing.md has the numbers and the
 // machine). A workload that needs more can shard: separate arenas share
 // nothing. Acquire and Release serialize on the alloc mutex by design.
 

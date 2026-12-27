@@ -142,7 +142,7 @@ const scrubHoldFill = 0x11
 // callers at many depths, because whether a stack grows depends on where on it
 // the window starts. For a window that had to hold frames, neither does another
 // nested 12 KiB below it; from a caller deep enough that none were needed, one
-// can (THREAT-MODEL.md).
+// can (docs/threat-model.md).
 func TestScrub_StackDoesNotGrow(t *testing.T) {
 	for depth := 0; depth <= 128<<10; depth += 1 << 10 {
 		var before, after, nested uintptr

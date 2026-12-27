@@ -5,7 +5,7 @@ secmem that matter most depend on kernel behaviour, so this log records what was
 executed rather than what should work. `memfd_secret` is the system call that
 hides memory from every other process; "secretmem" is the kernel's name for the
 feature.
-[ENVIRONMENTS.md](ENVIRONMENTS.md#is-memfd_secret-live-and-how-to-turn-it-on)
+[linux-environments.md](linux-environments.md#is-memfd_secret-live-and-how-to-turn-it-on)
 says how to turn it on. Rows older than v1.0.0-rc.3 tested an earlier way of
 building the `memfd_secret` mapping.
 
@@ -21,14 +21,14 @@ the no-heap-escape gates, and `-asan`. **Proofs n/3** counts the executed
 security proofs beyond unit tests:
 
 1. **guard-fault** — reading one byte past either edge of the secret area
-   hardware-faults ([guard_canary_test.go](guard_canary_test.go))
+   hardware-faults ([guard_canary_test.go](../guard_canary_test.go))
 2. **memfd-isolation** — the secret in the guarded secretmem mapping is unreadable
    via `/proc/self/mem` while a control read of ordinary heap succeeds
-   ([memfd_isolation_linux_test.go](memfd_isolation_linux_test.go)); only
+   ([memfd_isolation_linux_test.go](../memfd_isolation_linux_test.go)); only
    countable where secretmem is live — on fallback kernels it skips loudly
    and the row shows 2/3
 3. **canary** — an in-mapping overflow is detected on Destroy/Release
-   ([guard_canary_test.go](guard_canary_test.go))
+   ([guard_canary_test.go](../guard_canary_test.go))
 
 **secretmem** = whether `memfd_secret(2)` worked on that machine, so that the
 isolated tier itself was exercised and not only the fallback to `mmap` and
@@ -153,14 +153,14 @@ The practical consequences:
   both had it live.
 - **It compounds with unified memory.** The SoCs most likely to ship such a
   kernel are also the ones sharing DRAM with an iGPU/NPU — see the UMA bullet
-  in [THREAT-MODEL.md](THREAT-MODEL.md). The platform that most needs the
+  in [threat-model.md](threat-model.md). The platform that most needs the
   strongest tier is the one least likely to have it.
 
 ## Cross-architecture run — 2026-08-06
 
 Three boxes, chosen so `RLIMIT_MEMLOCK` and architecture vary independently
 rather than together. Correctness only; no benchmark numbers were taken (see
-[TESTING.md](TESTING.md) for why they would not have been meaningful here).
+[testing.md](testing.md) for why they would not have been meaningful here).
 
 | Box | Arch · kernel | `RLIMIT_MEMLOCK` | secretmem | Suite | `-race` |
 |---|---|---|---|---|---|
@@ -192,7 +192,7 @@ secretmem mapping:
   mapping is not `VM_LOCKED` there, so `lo` is absent from its `VmFlags`; the
   pages stay unevictable.
 
-[ENVIRONMENTS.md](ENVIRONMENTS.md#privilege-and-the-memlock-budget--measured)
+[linux-environments.md](linux-environments.md#privilege-and-the-memlock-budget--measured)
 says what secmem does about the second kind.
 
 Behaviour at the ceiling was clean on all three boxes: an `ENOMEM` from `mlock`,
@@ -208,7 +208,7 @@ take effect on a **secretmem** VMA on 6.18.35/arm64 and 7.0.0/amd64.
 Cache geometry, which the wipe's 64-byte flush stride depends on: every data
 and unified cache level reported a 64-byte line on all three boxes
 (Cortex-A78AE, Cortex-A53, x86_64).
-[wipe_cacheline_linux_test.go](wipe_cacheline_linux_test.go) checks it.
+[wipe_cacheline_linux_test.go](../wipe_cacheline_linux_test.go) checks it.
 
 What `Probe().String()` reported on each:
 
@@ -224,7 +224,7 @@ line with the build's `GOOS/GOARCH`, and add the `vector-clear`, `gp-clear`
 and `destroy-quarantine` flags, plus `closed-at-rest` on a buffer built with
 `WithClosedAtRest` (listed only when on; `Probe` never reports it).
 
-Both arm64 rows execute [scrubframe_arm64.s](scrubframe_arm64.s) and its
+Both arm64 rows execute [scrubframe_arm64.s](../scrubframe_arm64.s) and its
 dead-stack proof, on an in-order Cortex-A53 and an out-of-order Cortex-A78AE.
 `preempt-suppress` is the SIGURG/SIGPROF block, checked against the kernel's own
 `SigBlk` for the calling thread on all three.
@@ -246,7 +246,7 @@ time. Root fared no better than unprivileged — `memfd_secret` pages are
 removed from the kernel's direct map, not permission-gated. This bounds the
 claim precisely: it covers passive memory reads via `/proc/<pid>/mem` and
 core dumps. The unprivileged half is the committed regression test
-([extraction_linux_test.go](extraction_linux_test.go), scanning via both
+([extraction_linux_test.go](../extraction_linux_test.go), scanning via both
 `/proc/<pid>/mem` and `process_vm_readv(2)`) and executes inside every row
 above, including the v0.1.0 rows.
 

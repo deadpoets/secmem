@@ -22,7 +22,7 @@ import (
 //
 //	go test -run '^$' -bench 'Arena.*Parallel' -cpu 1,2,4,8,16 -count 10 .
 //
-// Read TESTING.md before quoting a number: these price the cost of the
+// Read docs/testing.md before quoting a number: these price the cost of the
 // guarantee, they are not a performance claim, and an unpinned run measures the
 // governor rather than the code.
 

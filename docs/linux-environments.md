@@ -8,7 +8,7 @@ the kernel offers **`memfd_secret`**, memory hidden from every other process.
 This document records how secmem behaves as those change, and marks what was
 measured and what is reasoned. It is a Linux document; the Windows equivalent of
 the memlock budget (the process working-set minimum) is covered in
-[WINDOWS.md](WINDOWS.md).
+[windows.md](windows.md).
 
 The one invariant across every environment: **secmem never silently degrades.**
 If it cannot obtain locked, off-heap memory the constructor returns an error
@@ -69,7 +69,7 @@ allocation kills the process with `SIGBUS` at its first write.
 The takeaway that matters for deployment: the fail-closed path is only reachable
 by a process **without `CAP_IPC_LOCK` and with a memlock budget smaller than the
 secret** — which includes root in a default container (below).
-[ADOPTION.md](ADOPTION.md) has the formula for sizing that budget from the
+[adoption.md](adoption.md) has the formula for sizing that budget from the
 containers a service holds at peak. A process holding `CAP_IPC_LOCK` can always
 lock memory through `mlock`, so there the question is whether the other
 protections (kernel isolation, dump exclusion) are in force, which `Probe`
@@ -127,7 +127,7 @@ What this does and does not show:
   protection the kernel offers, `memfd_secret` included.
 - A 64 KiB budget is enough for a handful of keys and nothing else. A service
   that holds a buffer per connection or session exhausts it at once;
-  [ADOPTION.md](ADOPTION.md) has the sizing formula.
+  [adoption.md](adoption.md) has the sizing formula.
 - `secmem-crypto` was tested against the released core it requires (v0.8.1),
   the way a consumer builds it.
 - Not measured: a rootless container on a kernel that charges `memfd_secret`
@@ -145,7 +145,7 @@ linux/arm64. The kernel needs all of these:
    off by default**, and the kernel has to be booted with `secretmem.enable=y`.
 3. **On arm64, the kernel's own map of RAM can be split into single pages**:
    `rodata=full`, `DEBUG_PAGEALLOC` or KFENCE. See
-   [KERNELS.md](KERNELS.md#arm64-config_secretmemy-is-not-enough--can_set_direct_map-gates-it).
+   [kernels.md](kernels.md#arm64-config_secretmemy-is-not-enough--can_set_direct_map-gates-it).
 
 If one is missing, the system call returns `ENOSYS` whichever it is, so the error
 does not say what to change. Look instead:

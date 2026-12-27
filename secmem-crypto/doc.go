@@ -60,7 +60,7 @@
 //
 // Every type states in its own documentation what it does not cover — the
 // heap transients the standard library makes that no wipe here can reach.
-// The module README collects them, PROTECTION.md in the repository root lists
+// The module README collects them, docs/protection.md in the repository lists
 // what a scan of a process's whole memory finds after each operation, and
-// THREAT-MODEL.md there says which attackers any of this helps against.
+// docs/threat-model.md there says which attackers any of this helps against.
 package secmemcrypto

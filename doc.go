@@ -22,7 +22,7 @@
 //
 // secmem has NOT had an independent third-party security audit. What evidence
 // there is comes from this project's own test suite, which is not an audit and
-// does not cover everything stated here: TESTING.md records what is tested and
+// does not cover everything stated here: docs/testing.md records what is tested and
 // measured and, separately, what is not proven. See SECURITY.md.
 //
 // Use Probe at startup to see which protections this build and system provide,
@@ -65,7 +65,7 @@
 //
 //   - Kernel isolation. On Linux amd64/arm64 (kernel 5.14+ with
 //     CONFIG_SECRETMEM; on arm64 also rodata=full or equivalent, see
-//     KERNELS.md) pages are backed by memfd_secret, which hides them from
+//     docs/kernels.md) pages are backed by memfd_secret, which hides them from
 //     /proc/<pid>/mem, ptrace, and other readers of process memory. Elsewhere
 //     this is unavailable and the mapping falls through to locked anonymous
 //     memory.
@@ -90,7 +90,7 @@
 //     GOEXPERIMENT=runtimesecret on linux/amd64 and linux/arm64,
 //     runtime/secret takes over: it erases the registers and stack the call
 //     tree used, and its heap allocations once the garbage collector finds
-//     them unreachable. What no tier reaches is enumerated in THREAT-MODEL.md.
+//     them unreachable. What no tier reaches is enumerated in docs/threat-model.md.
 //
 //   - Overflow trap. Each mapping is bracketed by inaccessible guard pages and
 //     its slack is canary-filled. An access that reaches a guard page faults at
@@ -108,7 +108,7 @@
 //     from a 16 KiB prekey locked once per process. That prekey is in the same
 //     process, so an image of all of its memory holds what decrypts the
 //     buffer. WithUnauthenticatedSeal opts a buffer out of both, visibly.
-//     THREAT-MODEL.md has the section on Rowhammer and RAMBleed.
+//     docs/threat-model.md has the section on Rowhammer and RAMBleed.
 //
 //   - Emergency wipe (opt-in). Live buffers are registered so a single
 //     WipeAllSecrets call zeroes every one at once. secmem installs no signal

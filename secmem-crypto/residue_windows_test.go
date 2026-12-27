@@ -9,7 +9,7 @@
 //
 // There is no memfd_secret here: a locked page is readable by a process with
 // PROCESS_VM_READ, so the buffers' own pages are found and counted as
-// locked hits. That is the platform's ceiling, stated in PROTECTION.md, and
+// locked hits. That is the platform's ceiling, stated in docs/protection.md, and
 // not something this test can measure away.
 
 package secmemcrypto
@@ -447,7 +447,7 @@ func residueAtDepth(n int, fn func()) byte {
 // assert the copies appear, and WithBytesErr/copy-then-preempted, which is
 // the proof that the borrow paths clear the registers and would prove nothing
 // without one. Those three keep the residual risk this comment describes;
-// everything else no longer has it. PROTECTION.md states the limit for
+// everything else no longer has it. docs/protection.md states the limit for
 // callers, whose mitigation is this same GODEBUG.
 func residueVictimGODEBUG(sc residueScenario) string {
 	if sc.needsPreemption {

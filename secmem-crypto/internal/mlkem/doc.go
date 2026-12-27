@@ -11,7 +11,7 @@
 // library can reach the slice to wipe it, so on a build without
 // GOEXPERIMENT=runtimesecret it stayed in freed heap memory until the
 // allocator reused it. Here it is on the stack, and nothing in this package
-// allocates, in a build with inlining on (the default; see PROTECTION.md).
+// allocates, in a build with inlining on (the default; see docs/protection.md).
 //
 // # What changed relative to upstream
 //
