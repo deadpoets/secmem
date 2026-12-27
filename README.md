@@ -96,7 +96,7 @@ provided · **LOUD** opt-in only. This table is the threat model's spine; see
 | General-purpose registers cleared after the window, on the working thread | ✓ asm | ✓ asm on amd64/arm64; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ |
 | Registers cleared when a borrow or copy (`WithBytes`, `CopyIn`, `CopyOut`, …) returns | ✓ asm | ✓ asm on amd64/arm64; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ |
 | Register + heap scrub ([`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub)) — heap objects erased at the next garbage collection, not on return | ✓ with `GOEXPERIMENT=runtimesecret` | ✓ if set (amd64/arm64) | ✗ | ✗ | ✗ |
-| Encrypted while sealed ([`Seal`](https://pkg.go.dev/github.com/deadpoets/secmem#SecureBuffer.Seal)) | ✗ | ✗ | ✗ | ✓ CryptProtectMemory | ✗ |
+| Encrypted while sealed ([`Seal`](https://pkg.go.dev/github.com/deadpoets/secmem#SecureBuffer.Seal)) | ✓ HMAC-SHA-512 keystream, 16 KiB prekey | ✓ | ✓ | ✓ and CryptProtectMemory over it | ⚠ `Seal` itself is advisory |
 | Sealed bytes authenticated — a bit flipped while dormant (Rowhammer, soft error) is refused by `Unseal` | ✓ HMAC-SHA-512, 16 KiB prekey | ✓ | ✓ | ✓ (over the ciphertext) | ⚠ tag over heap bytes; `Seal` itself is advisory |
 | Destroy quarantine — a destroyed range is held no-access for a while, so a slice retained past `Destroy` faults instead of aliasing the next allocation (bounded FIFO, [`SetQuarantineLimits`](https://pkg.go.dev/github.com/deadpoets/secmem#SetQuarantineLimits)) | ✓ | ✓ | ✗ | ✓ | ✗ |
 | Closed between uses ([`WithClosedAtRest`](https://pkg.go.dev/github.com/deadpoets/secmem#WithClosedAtRest)) — no-access except while a borrow or access method is using it | **opt-in** | **opt-in** | **opt-in** | **opt-in** (a closed page is unlocked: see [WINDOWS.md](WINDOWS.md)) | ✗ |
@@ -163,9 +163,10 @@ Guard pages, the canary and the destroy quarantine are a **memory-safety
 bug-catcher, not a confidentiality control** — they trap an accidental
 over/under-flow or a slice retained past `Destroy`, and do nothing against a
 privileged reader of process memory (that is `memfd_secret`'s job). The seal tag is the same kind of thing for the dormant
-window: it detects a changed bit, it does not hide one. The Windows
-sealed-state cipher raises the bar against memory dumps of a dormant secret;
-it is not cold-boot protection. All three are detailed in the godoc and the
+window: it detects a changed bit, it does not hide one. Hiding is
+the seal cipher's job. It protects a dormant secret from a partial or lossy
+read of memory, and not from a complete image, which also has the prekey; it is
+not cold-boot protection. All three are detailed in the godoc and the
 threat model, which has a section on Rowhammer.
 
 ## Modules

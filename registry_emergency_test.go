@@ -482,13 +482,10 @@ func TestWipeAllSecrets_PreWipeSlotHandleIsRefused(t *testing.T) {
 
 // TestWipeAllSecrets_ClearsSealCipherFlag pins the seal-cipher bookkeeping. The
 // flag is shared with the owning SecureBuffer and means "these bytes are
-// CryptProtectMemory ciphertext". The wipe replaces them with zeros, so leaving
-// it set would make Destroy's pre-decrypt step run CryptUnprotectMemory over
+// ciphertext". The wipe replaces them with zeros, so leaving
+// it set would make Destroy's pre-decrypt step run over
 // wiped memory. (Unseal is now refused outright, but Destroy still consults the
 // flag, so clearing it remains load-bearing.)
-//
-// The flag is only ever set on Windows — sealEncrypt is a no-op elsewhere — but
-// the postcondition holds on every platform.
 func TestWipeAllSecrets_ClearsSealCipherFlag(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -501,6 +498,9 @@ func TestWipeAllSecrets_ClearsSealCipherFlag(t *testing.T) {
 	if err := buf.Seal(); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("Seal: %v", err)
+	}
+	if !buf.sealCipher.Load() {
+		t.Fatal("sealCipher not set by Seal; nothing to clear")
 	}
 	if err := WipeAllSecrets(); err != nil {
 		skipIfLockRefused(t, err)

@@ -1,6 +1,10 @@
-// sealauth.go authenticates the sealed state. Seal takes a keyed tag over
-// the bytes it leaves at rest and Unseal verifies it before anything reads
-// them, so a bit that changed while the buffer was dormant — a Rowhammer
+// sealauth.go encrypts and authenticates the sealed state.
+//
+// Seal encrypts the region under a key that exists only while it is being
+// used, so whatever reads the memory of a dormant buffer without going through
+// its PROT_NONE mapping reads ciphertext: a RAMBleed side channel, a process
+// dump, a debugger. Then it takes a keyed tag over the bytes it leaves at
+// rest, and Unseal verifies that before anything reads them, so a bit that changed while the buffer was dormant — a Rowhammer
 // flip, a DRAM soft error, a stray write through a stale pointer that the
 // PROT_NONE page did not catch because it landed while the buffer was being
 // resealed — is refused with ErrIntegrity instead of being handed out as the
@@ -28,14 +32,36 @@
 // never cached: cached, it would be exactly the small, long-lived target the
 // prekey exists to avoid. The derivation runs inside a Scrub window.
 //
+// Someone who reads the whole prekey exactly, together with the ciphertext and
+// the nonce, can decrypt. A full memory image holds all three.
+//
 // # Construction
 //
 //	R      = SHA-512(prekey)
+//	ks[j]  = HMAC-SHA-512(R, "secmem/seal/v1/enc" || id || nonce || len || j)
 //	tag    = HMAC-SHA-512(R, "secmem/seal/v1/mac" || id || nonce || len || SHA-512(bytes))[:32]
 //
-// where id is the buffer's janitor key, nonce is 16 fresh bytes per Seal and
-// bytes is the whole inner region as it sits at rest — on Windows, after
-// CryptProtectMemory. Hash-then-MAC lets the message hash be a one-shot
+// where id is the buffer's janitor key, nonce is 16 fresh bytes per Seal, j
+// counts 64-byte blocks and bytes is the whole inner region as it sits at
+// rest. The region, canary slack included, is XORed with ks; on Windows
+// CryptProtectMemory then encrypts the result; the tag comes last.
+//
+// The nonce is drawn in sealEncipher and nowhere else, immediately before the
+// keystream it selects is used. Two plaintexts under one nonce would give away
+// their difference, so every path that encrypts again goes through there. XOR
+// also passes a flipped bit straight through to the plaintext, so the cipher
+// is never applied without the tag: WithUnauthenticatedSeal turns off both.
+//
+// HMAC-SHA-512 in counter mode rather than AES-CTR or ChaCha20: the standard
+// library's AES keeps its key schedule on the heap, where nothing can wipe it,
+// and it does not export a ChaCha20.
+//
+// The cipher and the tag each borrow the prekey, and WipeAllSecrets can replace
+// it between the two. A buffer encrypted under one generation and tagged under
+// the next would verify and then decrypt to garbage, so sealGen is set by the
+// cipher and every later step refuses a different generation with ErrWiped.
+//
+// For the tag, hash-then-MAC lets the message hash be a one-shot
 // directly over the region, and HMAC is the standard library's one-shot
 // SHA-512 twice over a stack scratch, the shape secmem-crypto's in-place HMAC
 // uses and residue-tests. Nothing here allocates (pinned by a test) and
@@ -49,10 +75,9 @@
 //
 // It detects a change; it does not prevent one, and it does not detect a
 // flip in the in-use window between Unseal and Seal. A flip in the prekey
-// makes every sealed buffer unrecoverable — fail-closed, deliberately. The
-// at-rest bytes stay plaintext off Windows; encrypting them under the same
-// root key is the planned next step and the reason the layout above binds
-// everything the cipher will need.
+// makes every sealed buffer unrecoverable — fail-closed, deliberately. So
+// does wiping it: once WipeAllSecrets has zeroed the prekey, a sealed buffer
+// that pass could not reach holds ciphertext nobody can decrypt.
 
 package secmem
 
@@ -74,11 +99,22 @@ const (
 	sealBlockLen  = sha512.BlockSize
 	sealTagLen    = 32
 	sealNonceLen  = 16
+
+	// sealChunkLen is how much one Scrub window encrypts. A window holds off
+	// asynchronous preemption on Linux, and with it a garbage collection
+	// waiting to stop this goroutine, so a large buffer is done in pieces. A
+	// multiple of sealRootLen, so every piece starts on a keystream block.
+	sealChunkLen = 64 << 10
 )
 
-// sealLabelMac is the domain-separation label. A byte array, not a string
-// constant, so it is copied into the stack message rather than referenced.
-var sealLabelMac = [...]byte{'s', 'e', 'c', 'm', 'e', 'm', '/', 's', 'e', 'a', 'l', '/', 'v', '1', '/', 'm', 'a', 'c'} //nolint:gochecknoglobals // constant label
+// The domain-separation labels. Byte arrays, not string constants, so they are
+// copied into the stack message rather than referenced.
+//
+//nolint:gochecknoglobals // constant labels
+var (
+	sealLabelMac = [...]byte{'s', 'e', 'c', 'm', 'e', 'm', '/', 's', 'e', 'a', 'l', '/', 'v', '1', '/', 'm', 'a', 'c'}
+	sealLabelEnc = [...]byte{'s', 'e', 'c', 'm', 'e', 'm', '/', 's', 'e', 'a', 'l', '/', 'v', '1', '/', 'e', 'n', 'c'}
+)
 
 // sealKeyring is the process's prekey. One per process; see the file comment
 // for why it is allocated once and never moved.
@@ -251,20 +287,115 @@ func sealComputeTag(tag *[sealTagLen]byte, prekey []byte, id uint64, nonce *[sea
 	st.done()
 }
 
-// sealAuthenticate takes a fresh nonce and the tag over region.inner as it
-// is right now. Caller holds s.mu with the region readable.
-func (s *SecureBuffer) sealAuthenticate() error {
-	if _, err := rand.Read(s.sealNonce[:]); err != nil {
+// sealXORKeystream XORs chunk, which starts off bytes into a region of total
+// bytes, with the keystream for the given prekey, identity and nonce. Applying
+// it twice restores the input. off is a multiple of sealRootLen. Its secrets
+// are locals wiped before return, as in sealComputeTag, and the caller runs it
+// in a Scrub window.
+func sealXORKeystream(chunk, prekey []byte, id uint64, nonce *[sealNonceLen]byte, total, off int) {
+	root := sha512.Sum512(prekey)
+	var st sealPRFState
+	st.init(&root)
+	secureWipeSlice(root[:])
+
+	var msg [len(sealLabelEnc) + 8 + sealNonceLen + 8 + 8]byte
+	n := copy(msg[:], sealLabelEnc[:])
+	binary.BigEndian.PutUint64(msg[n:], id)
+	n += 8
+	n += copy(msg[n:], nonce[:])
+	binary.BigEndian.PutUint64(msg[n:], uint64(total)) //nolint:gosec // G115: the length of a mapping, never negative
+	n += 8
+
+	var ks [sealRootLen]byte
+	for j := uint64(off) / sealRootLen; len(chunk) > 0; j++ { //nolint:gosec // G115: an offset into a mapping, never negative
+		binary.BigEndian.PutUint64(msg[n:], j)
+		st.prf(&ks, msg[:])
+		chunk = chunk[subtle.XORBytes(chunk, chunk, ks[:]):]
+	}
+
+	secureWipeSlice(ks[:])
+	st.done()
+}
+
+// sealKeystream applies the keystream to the whole region: it encrypts
+// plaintext and decrypts ciphertext. When encrypting it records the prekey's
+// generation; when decrypting it requires the recorded one. It fails only
+// before the first byte changes, so the region is never half done. Caller
+// holds s.mu with the region writable.
+func (s *SecureBuffer) sealKeystream(encrypt bool) error {
+	return sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
+		if encrypt {
+			s.sealGen = gen
+		} else if gen != s.sealGen {
+			return ErrWiped
+		}
+		inner := s.region.inner
+		for off := 0; off < len(inner); off += sealChunkLen {
+			Scrub(func() {
+				chunk := inner[off:min(off+sealChunkLen, len(inner))]
+				sealXORKeystream(chunk, prekey, s.janitorKey, &s.sealNonce, len(inner), off)
+			})
+		}
+		return nil
+	})
+}
+
+// sealEncipher turns the region's plaintext into what Seal leaves at rest: the
+// keystream, unless the buffer opted out with WithUnauthenticatedSeal, and then
+// the platform's cipher where there is one. Each layer is recorded as it is
+// applied, so after an error sealDecipher undoes exactly what was done. Caller
+// holds s.mu with the region writable.
+func (s *SecureBuffer) sealEncipher() error {
+	s.sealTagged = false
+	if s.sealAuth {
+		if _, err := rand.Read(s.sealNonce[:]); err != nil {
+			return err
+		}
+		if err := s.sealKeystream(true); err != nil {
+			return err
+		}
+		s.sealStream = true
+		s.sealCipher.Store(true)
+	}
+	applied, err := sealEncrypt(s.region)
+	if err != nil {
 		return err
 	}
-	err := sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
-		s.sealGen = gen
-		return ScrubErr(func() error {
-			sealComputeTag(&s.sealTag, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
-			return nil
-		})
-	})
-	if err != nil {
+	if applied {
+		s.sealPlatform = true
+		s.sealCipher.Store(true)
+	}
+	return nil
+}
+
+// sealDecipher undoes the layers sealEncipher recorded, last one first. On an
+// error the contents are still ciphertext, sealCipher stays set, and calling it
+// again continues from the layer that failed. Caller holds s.mu with the region
+// writable.
+func (s *SecureBuffer) sealDecipher() error {
+	if s.sealPlatform {
+		if err := sealDecrypt(s.region); err != nil {
+			return err
+		}
+		s.sealPlatform = false
+		s.sealTagged = false // the tag described the bytes with this layer on
+	}
+	if s.sealStream {
+		if err := s.sealKeystream(false); err != nil {
+			return err
+		}
+		s.sealStream = false
+		s.sealTagged = false
+	}
+	s.sealCipher.Store(false)
+	return nil
+}
+
+// sealAuthenticate takes the tag over region.inner as it is right now, under
+// the nonce and prekey generation sealEncipher used. Caller holds s.mu with
+// the region readable.
+func (s *SecureBuffer) sealAuthenticate() error {
+	if err := s.sealTagUnderPrekey(&s.sealTag); err != nil {
 		return err
 	}
 	s.sealTagged = true
@@ -275,20 +406,25 @@ func (s *SecureBuffer) sealAuthenticate() error {
 // time with the one Seal took. Caller holds s.mu with the region readable.
 func (s *SecureBuffer) sealVerify() error {
 	var want [sealTagLen]byte
-	err := sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
-		if gen != s.sealGen {
-			return ErrWiped
-		}
-		return ScrubErr(func() error {
-			sealComputeTag(&want, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
-			return nil
-		})
-	})
-	if err != nil {
+	if err := s.sealTagUnderPrekey(&want); err != nil {
 		return err
 	}
 	if subtle.ConstantTimeCompare(want[:], s.sealTag[:]) != 1 {
 		return ErrIntegrity
 	}
 	return nil
+}
+
+// sealTagUnderPrekey computes the tag over region.inner into tag, or returns
+// ErrWiped if the prekey is no longer the one the region was encrypted under.
+func (s *SecureBuffer) sealTagUnderPrekey(tag *[sealTagLen]byte) error {
+	return sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
+		if gen != s.sealGen {
+			return ErrWiped
+		}
+		Scrub(func() {
+			sealComputeTag(tag, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
+		})
+		return nil
+	})
 }

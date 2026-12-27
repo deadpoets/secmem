@@ -25,9 +25,9 @@ var (
 	errInjectedDecrypt = errors.New("injected: CryptUnprotectMemory refused")
 )
 
-// installSealCipher makes sure Seal actually turns the contents into
-// ciphertext. On Windows that is the real CryptProtectMemory; elsewhere
-// sealEncrypt is a no-op, so a reversible XOR over the whole secret area (data
+// installSealCipher gives Seal a platform layer over its keystream, the one
+// whose removal a test can make fail. On Windows that is the real
+// CryptProtectMemory; elsewhere sealEncrypt is a no-op, so a reversible XOR over the whole secret area (data
 // and canary slack, the same extent the real cipher covers) stands in. The
 // state machine under test is the shipped one either way.
 func installSealCipher(t *testing.T) {

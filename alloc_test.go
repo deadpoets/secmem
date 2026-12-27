@@ -99,7 +99,7 @@ func TestNoHeapEscape_Scrub(t *testing.T) {
 	}
 }
 
-// TestNoHeapEscape_Seal gates the seal cycle. Seal derives the tag key from
+// TestNoHeapEscape_Seal gates the seal cycle. Seal derives its key from
 // the prekey on every call; a heap allocation anywhere in that derivation
 // would be a copy of key material the wipe cannot reach. The two closures a
 // Seal and an Unseal each create — the prekey borrow and the Scrub body —
@@ -107,7 +107,7 @@ func TestNoHeapEscape_Scrub(t *testing.T) {
 // either.
 //
 // Measured against a WithUnauthenticatedSeal buffer, which runs the same
-// cycle without the tag: the tag must add nothing. The baseline itself is
+// cycle without the keystream and the tag: they must add nothing. The baseline itself is
 // zero except on Windows, where CryptProtectMemory is reached through
 // LazyProc.Call and its variadic argument slice is one allocation per call
 // (no key material: addresses and lengths).
@@ -145,6 +145,6 @@ func TestNoHeapEscape_Seal(t *testing.T) {
 		t.Errorf("unauthenticated Seal+Unseal: %.1f allocs/op, want %.0f", baseline, wantBase)
 	}
 	if got := cycle(t); got > baseline {
-		t.Errorf("Seal+Unseal: %.1f allocs/op against a %.1f baseline — the tag derivation must not put key material on the heap", got, baseline)
+		t.Errorf("Seal+Unseal: %.1f allocs/op against a %.1f baseline — the key derivation must not put key material on the heap", got, baseline)
 	}
 }

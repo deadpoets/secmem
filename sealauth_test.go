@@ -209,7 +209,7 @@ func TestSeal_PrekeyFlipIsRefused(t *testing.T) {
 }
 
 // TestSeal_NonceIsFreshPerSeal: a reseal of unchanged contents gets a new
-// nonce and a new tag — the binding the planned cipher will rely on.
+// nonce and a new tag. TestSeal_KeystreamIsNeverReused has the reason it matters.
 func TestSeal_NonceIsFreshPerSeal(t *testing.T) {
 	buf, _ := newSealedBuffer(t, 32)
 	nonce1, tag1 := buf.sealNonce, buf.sealTag

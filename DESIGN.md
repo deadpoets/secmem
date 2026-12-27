@@ -118,8 +118,8 @@ use-after-free, an out-of-bounds read gadget, a logging bug — that discloses
 whatever memory it can reach. `Seal` addresses the long tail of idle time:
 it sets the secret region to `PROT_NONE`, so while sealed a stray read
 anywhere in the process *faults* on the secret instead of disclosing it, and
-on Windows it additionally encrypts the contents (`CryptProtectMemory`) so a
-dump taken during the sealed window contains ciphertext.
+it encrypts the contents, so what reads the memory without going through the
+mapping gets ciphertext.
 
 The design intent is the "dormant-key pattern": a long-lived secret (an SSH
 agent's key, a service's signing key) spends almost all of its life sealed,
@@ -131,6 +131,31 @@ executing in the process (it can call `Unseal` itself) or cold-boot capture
 (the kernel's own key is in RAM too); it shrinks the window in which a
 disclosure bug can reach a plaintext secret from "always" to "the moment of
 use."
+
+### Why Seal encrypts, and with what
+
+`PROT_NONE` is a rule about one mapping. `/proc/<pid>/mem` ignores it, a dump
+ignores it, and RAMBleed never sees a mapping at all. So `Seal` also XORs the
+region with a keystream, on every platform. Three choices need a reason:
+
+- **The key is a hash of 16 KiB, derived for each use.** Encrypting a 32-byte
+  key under another 32-byte key in the same process moves the target and does
+  not make it harder to hit. A reader who gets bits slowly and with errors has
+  to get all 131072 of the prekey's right. This is OpenSSH's answer to
+  RAMBleed. It is no answer to a complete, exact image of the process, which
+  holds the prekey too; on Windows `CryptProtectMemory` is applied on top for
+  that case, because its key is the kernel's.
+- **HMAC-SHA-512 in counter mode, not AES or ChaCha20.** The standard
+  library's AES keeps its key schedule on the heap, where nothing can wipe it,
+  and it exports no ChaCha20. HMAC-SHA-512 was already here for the tag, runs
+  entirely on the stack, and is slower: about 0.12 ms more per seal cycle for a
+  one-page buffer.
+- **Never without the tag.** A flipped ciphertext bit becomes the same flipped
+  plaintext bit, so `WithUnauthenticatedSeal` turns off both.
+
+The canary slack is ciphertext as well, so a sealed buffer that is wiped by
+`WipeAllSecrets` or freed by the garbage collector has no canary to check.
+`Destroy` decrypts first and does check it.
 
 ### Why Seal authenticates its bytes
 
@@ -151,12 +176,11 @@ The tag is keyed because an unkeyed digest of a password-sized secret on the
 Go heap would confirm guesses offline. The key is SHA-512 of a 16 KiB
 prekey, locked once per process on the first `Seal`, recomputed on the
 stack inside a `Scrub` window for every tag and never cached — the OpenSSH
-key-shielding shape, chosen so that the same prekey can key an at-rest
-cipher later without a format change. The prekey is read-only for its life
+key-shielding shape, shared with the cipher above. The prekey is read-only for its life
 and is wiped by `WipeAllSecrets` like any other secret; a zeroed prekey
 must never derive a key, so the next `Seal` allocates a fresh one and the
-generation number sealed buffers carry tells a stale tag apart from a
-corrupted one. If the prekey cannot be locked, `Seal` fails; a buffer
+generation number sealed buffers carry tells one sealed under the old prekey
+apart from a corrupted one. If the prekey cannot be locked, `Seal` fails; a buffer
 constructed with `WithUnauthenticatedSeal` is the visible, per-buffer way
 to accept page protection alone, and `Capabilities` reports it. The
 construction and its costs are set out in `sealauth.go`; the fault it
@@ -180,8 +204,8 @@ closure will do, so that write reaches the page and faults — the documented
 exception, see PITFALLS.md §5.
 
 Because the flag is the source of truth, it is preserved across a seal cycle:
-`Seal` lifts the `PROT_READ` protection for the moment it must write (the
-Windows seal cipher encrypts in place), and `Unseal` re-applies it — so a
+`Seal` lifts the `PROT_READ` protection for the moment it must write (it
+encrypts in place), and `Unseal` re-applies it — so a
 read-only buffer that spends hours sealed is still read-only when it wakes,
 and the physical page protection always matches the flag.
 

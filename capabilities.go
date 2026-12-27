@@ -130,9 +130,10 @@ type Capabilities struct {
 	Insecure bool
 
 	// UnauthenticatedSeal reports that this buffer was constructed with
-	// [WithUnauthenticatedSeal]: [SecureBuffer.Seal] takes no keyed tag over
-	// the dormant bytes and [SecureBuffer.Unseal] verifies nothing, so a bit
-	// flipped while sealed is handed back as the secret. False by default,
+	// [WithUnauthenticatedSeal]: [SecureBuffer.Seal] does not encrypt the
+	// dormant bytes, except with CryptProtectMemory on Windows, and takes no
+	// keyed tag over them, so a bit flipped while sealed is handed back as
+	// part of the secret. False by default,
 	// for [Probe], and for a [SecureArena], which has no Seal.
 	UnauthenticatedSeal bool
 
@@ -313,7 +314,7 @@ func (c Capabilities) Warnings() []string {
 		w = append(w, "no guard pages — buffer overflows are not trapped")
 	}
 	if c.UnauthenticatedSeal {
-		w = append(w, "seal is not authenticated (WithUnauthenticatedSeal) — a bit flipped while sealed is handed back as the secret")
+		w = append(w, "seal is not authenticated, nor encrypted off Windows (WithUnauthenticatedSeal) — a bit flipped while sealed is handed back as part of the secret")
 	}
 	if alloc && !c.DestroyQuarantine {
 		w = append(w, "no destroy quarantine — a slice retained past Destroy can alias the next allocation")

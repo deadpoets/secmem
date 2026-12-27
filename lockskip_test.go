@@ -16,11 +16,13 @@ import (
 // a refusal on a runner with an ordinary budget is still an error there.
 func skipIfLockRefused(tb testing.TB, err error) {
 	tb.Helper()
-	if err == nil {
-		return
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "mlock: ") || strings.Contains(msg, "VirtualLock: ") {
+	if isLockRefused(err) {
 		tb.Skipf("the OS refused to lock memory (raise RLIMIT_MEMLOCK or the working-set minimum): %v", err)
 	}
+}
+
+// isLockRefused is the test skipIfLockRefused applies, for a victim process
+// that has to report the refusal to its parent.
+func isLockRefused(err error) bool {
+	return err != nil && (strings.Contains(err.Error(), "mlock: ") || strings.Contains(err.Error(), "VirtualLock: "))
 }

@@ -9,8 +9,8 @@
 //
 //  2. Keys are SEALED whenever the agent is not actively signing. A sealed
 //     buffer is PROT_NONE — a read primitive anywhere in the process
-//     faults instead of disclosing the key — and on Windows its contents
-//     are additionally ciphertext (CryptProtectMemory). The unsealed
+//     faults instead of disclosing the key — and its contents are
+//     ciphertext. The unsealed
 //     window is the microseconds of one signature, under the keyring lock.
 //     This is the "dormant-key pattern" from secmem's own test suite.
 //

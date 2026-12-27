@@ -46,8 +46,9 @@ these are the operational differences a Windows deployment has to plan for.
   `MiniDumpWriteDump` still captures them. There is no process-wide
   equivalent of `RLIMIT_CORE=0`, so `DisableCoreDumps` returns
   `errors.ErrUnsupported` here. For a dormant secret, `Seal` encrypts the
-  contents in place with `CryptProtectMemory`, so a dump taken while sealed
-  holds ciphertext; `Seal` fails closed (stays sealed) if the cipher rollback
+  contents in place, last with `CryptProtectMemory`, whose key is not in the
+  process, so a dump of the process taken while sealed
+  holds ciphertext it cannot decrypt; `Seal` fails closed (stays sealed) if the cipher rollback
   on a protection failure also fails.
 - **`WithClosedAtRest` leaves plaintext pageable while closed; use `Seal`
   for a dormant key.** The option makes the page `PAGE_NOACCESS` between

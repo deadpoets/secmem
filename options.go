@@ -38,18 +38,19 @@ func WithInsecureFallback() Option {
 }
 
 // WithUnauthenticatedSeal makes [SecureBuffer.Seal] on this buffer page
-// protection only (plus the Windows seal cipher): no tag is taken over the
-// dormant bytes and [SecureBuffer.Unseal] verifies nothing, so a bit that
-// changes while the buffer is sealed is handed back as the secret.
+// protection only, plus CryptProtectMemory on Windows. The dormant bytes are
+// not encrypted, so what reads them without going through the mapping gets the
+// secret; and no tag is taken over them, so a bit that changes while the
+// buffer is sealed is handed back as part of the secret.
 //
-// It exists for one reason: the tag's key is derived from a 16 KiB prekey
+// It exists for one reason: the key for both is derived from a 16 KiB prekey
 // locked once per process, and a process whose lock budget cannot spare that
 // — RLIMIT_MEMLOCK was 64 KiB on kernels before 5.16 — would otherwise have
 // Seal fail. Raise the budget with [EnsureMemlockLimit] first; take this
 // option only when that is not available. It is a per-buffer, visible
 // choice, reported by [Capabilities.UnauthenticatedSeal] and named by
-// [Capabilities.Warnings]. See THREAT-MODEL.md on Rowhammer for what the tag
-// protects against.
+// [Capabilities.Warnings]. See THREAT-MODEL.md on Rowhammer and RAMBleed for
+// what it gives up.
 func WithUnauthenticatedSeal() Option {
 	return func(c *config) { c.unauthenticatedSeal = true }
 }
