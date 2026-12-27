@@ -13,45 +13,46 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+## [secmem-crypto/v0.12.0] - 2026-12-26
+
+Post-quantum keys, and a fix every program on a build without
+`GOEXPERIMENT=runtimesecret` should take. Minor, with breaking changes:
+`Encapsulate` is renamed, weak RSA and ECDSA keys are refused, and code outside
+Go's FIPS 140-3 module is refused in FIPS mode. Requires core v0.8.3, and builds
+against v1.0.0-rc.5 as well.
+
 ### Added
 
-- **`secmem-crypto`: `MLDSASigner`, an ML-DSA (FIPS 204) signer** for
-  ML-DSA-44, -65 and -87 (`GenerateMLDSASigner`, `NewMLDSASigner`), a
-  `crypto.Signer` and `crypto.MessageSigner` that satisfies the package's
-  `Signer`. The 32-byte seed is the stored form, lent by `WithSeed`. The
-  expanded key is built directly in a second locked buffer and the standard
-  library's own hedged `Sign` runs on it there; `Seal` and `Unseal` cover both
-  buffers. It puts no key material on the heap, so it needs no
-  `AllowHeapTransients`: key expansion is a copy of the standard library's
-  (`internal/mldsa`, checked against it before the first key is built),
-  because the original drops a heap copy nothing can wipe, and signing runs on
-  a stack the collector does not move and wipes the 96 KiB below it.
-  Deterministic signing is not offered. Go 1.27 or later only: the module's
+- **`MLDSASigner`, an ML-DSA (FIPS 204) signer** for ML-DSA-44, -65 and -87
+  (`GenerateMLDSASigner`, `NewMLDSASigner`), a `crypto.Signer` and
+  `crypto.MessageSigner` that satisfies the package's `Signer`. The 32-byte seed
+  is the stored form, lent by `WithSeed`. The expanded key is built directly in
+  a second locked buffer and the standard library's own hedged `Sign` runs on it
+  there; `Seal` and `Unseal` cover both buffers. It puts no key material on the
+  heap, so it needs no `AllowHeapTransients`: key expansion is a copy of the
+  standard library's (`internal/mldsa`, checked against it before the first key
+  is built), because the original drops a heap copy nothing can wipe, and
+  signing runs on a stack the collector does not move and wipes the 96 KiB below
+  it. Deterministic signing is not offered. Go 1.27 or later only: the module's
   `go` directive stays at 1.26, where the type does not exist.
-- **`secmem-crypto`: `MLKEM1024Key`, an ML-KEM-1024 (FIPS 203) decapsulation
-  key** (`GenerateMLKEM1024Key`, `NewMLKEM1024Key`), and `Encapsulate1024` for
-  the sender. It has `MLKEM768Key`'s methods and leaves nothing on the heap,
-  so it needs no `AllowHeapTransients`. The standard library leaves
-  each ciphertext's recovered message in a heap slice nothing can wipe, so
-  decapsulation runs on a copy of its code that keeps the message on the stack
-  (`internal/mlkem`, pinned to the original and compared with it). That copy is
-  outside Go's FIPS 140-3 module, so it is refused in FIPS mode (below); where a
-  validated module must decapsulate, use `crypto/mlkem` in a `GOFIPS140` build.
-- **`secmem-lint`: knows `MLKEM1024Key`.** Calling `Decapsulate` or `Destroy`
-  on a key from inside its own `WithSeed` closure is reported.
-- **`secmem-lint`: knows `MLDSASigner`.** Calling `Sign` or `SignMessage`
-  on a signer from inside its own `WithSeed` closure is reported, like the
-  other keys: `Sign` asks the seed's buffer whether it is sealed, a read
-  acquire on the lock the borrow holds.
+- **`MLKEM1024Key`, an ML-KEM-1024 (FIPS 203) decapsulation key**
+  (`GenerateMLKEM1024Key`, `NewMLKEM1024Key`), and `Encapsulate1024` for the
+  sender. It has `MLKEM768Key`'s methods and leaves nothing on the heap, so it
+  needs no `AllowHeapTransients`. The standard library leaves each ciphertext's
+  recovered message in a heap slice nothing can wipe, so decapsulation runs on a
+  copy of its code that keeps the message on the stack (`internal/mlkem`, pinned
+  to the original and compared with it). That copy is outside Go's FIPS 140-3
+  module, so it is refused in FIPS mode (below); where a validated module must
+  decapsulate, use `crypto/mlkem` in a `GOFIPS140` build.
 
 ### Changed
 
-- **`secmem-crypto`: `Encapsulate` is now `Encapsulate768`** (breaking), so that
-  neither parameter set is the unnamed default beside `Encapsulate1024`. Rename
-  the call; nothing else about it changed.
-- **`secmem-crypto`: what runs outside Go's FIPS 140-3 module is refused in FIPS
-  mode** (breaking for a program run with `GODEBUG=fips140=on` or `only`, or
-  built with `GOFIPS140`; nothing changes for any other). These return the new
+- **`Encapsulate` is now `Encapsulate768`** (breaking), so that neither
+  parameter set is the unnamed default beside `Encapsulate1024`. Rename the
+  call; nothing else about it changed.
+- **What runs outside Go's FIPS 140-3 module is refused in FIPS mode** (breaking
+  for a program run with `GODEBUG=fips140=on` or `only`, or built with
+  `GOFIPS140`; nothing changes for any other). These return the new
   `ErrFIPSMode`: every constructor and generator of `Ed25519Signer`,
   `X25519Key`, `MLKEM768Key`, `MLKEM1024Key` and `MLDSASigner`;
   `ParsePrivateKey` for an Ed25519 file and `ParsePrivateKeyWithPassphrase` for
@@ -59,41 +60,57 @@ mark the stability commitment.
   `BcryptPBKDFInto`. They ran silently before, and Go cannot report code outside
   the standard library. The new option `AllowOutsideFIPSModule` lifts the
   refusal where validation is not needed.
-- **`secmem-crypto`: `Argon2Into`, `Argon2IntoContext`, `Argon2IDKeyInto` and
-  `Argon2DeriveInto` take `...Option`**, for that option. Existing calls compile
-  unchanged; a variable or interface holding the old function type does not.
-- **`secmem-crypto`: `MLKEM768Key` leaves nothing on the heap either, and is no
-  longer refused.** It runs on the same copy of the standard library's code as
-  `MLKEM1024Key`, so the message each decapsulation recovers, which gives that
-  ciphertext's shared key, stays on a stack that is wiped.
-  `GenerateMLKEM768Key` and `NewMLKEM768Key` never return `ErrHeapTransients`;
-  `AllowHeapTransients` is accepted and does nothing. Keys, ciphertexts and
-  seeds are unchanged. **Its decapsulation is now outside Go's FIPS 140-3
-  module**, so it is refused in FIPS mode (above): a program that needs a
-  validated module to decapsulate must move to `crypto/mlkem` in a `GOFIPS140`
-  build. On Windows a decapsulation
+- **`Argon2Into`, `Argon2IntoContext`, `Argon2IDKeyInto` and `Argon2DeriveInto`
+  take `...Option`**, for that option. Existing calls compile unchanged; a
+  variable or interface holding the old function type does not.
+- **`MLKEM768Key` leaves nothing on the heap either, and is no longer refused.**
+  It runs on the same copy of the standard library's code as `MLKEM1024Key`, so
+  the message each decapsulation recovers, which gives that ciphertext's shared
+  key, stays on a stack that is wiped. `GenerateMLKEM768Key` and
+  `NewMLKEM768Key` never return `ErrHeapTransients`; `AllowHeapTransients` is
+  accepted and does nothing. Keys, ciphertexts and seeds are unchanged. **Its
+  decapsulation is now outside Go's FIPS 140-3 module**, so it is refused in
+  FIPS mode (above): a program that needs a validated module to decapsulate must
+  move to `crypto/mlkem` in a `GOFIPS140` build. On Windows a decapsulation
   takes about 86 µs where it took 77, and makes under 2 KB of garbage where it
   made 9.
-- **secmem-crypto: `golang.org/x/crypto` moves to v0.62.0.** Upstream did not
-  change the forked packages between v0.59.0 and v0.62.0; `forks.json` records
-  them unchanged through it.
-- **`secmem-crypto`: RSA keys under 2048 bits and ECDSA on P-224 are refused**
-  (breaking). Generating, wrapping or parsing one fails, with no option to
-  allow it. The RSA constructors and the parsers return an error wrapping
-  `ErrUnsupportedKey` and `ErrRetiredAlgorithm` (only the first for an
-  encrypted PKCS#8 file); the ECDSA constructors return
-  `ErrUnsupportedCurve`. An encrypted OpenSSH RSA file is refused from its
-  cleartext public half, before the passphrase is used. Replace such a key;
-  converting the file does not help.
+- **`golang.org/x/crypto` moves to v0.62.0.** Upstream did not change the forked
+  packages between v0.59.0 and v0.62.0; `forks.json` records them unchanged
+  through it.
+- **RSA keys under 2048 bits and ECDSA on P-224 are refused** (breaking).
+  Generating, wrapping or parsing one fails, with no option to allow it. The RSA
+  constructors and the parsers return an error wrapping `ErrUnsupportedKey` and
+  `ErrRetiredAlgorithm` (only the first for an encrypted PKCS#8 file); the ECDSA
+  constructors return `ErrUnsupportedCurve`. An encrypted OpenSSH RSA file is
+  refused from its cleartext public half, before the passphrase is used. Replace
+  such a key; converting the file does not help.
+- **Requires core v0.8.3** (was v0.8.1), for the `Scrub` fix below.
 
 ### Fixed
 
-- **`secmem-crypto`: `Encapsulate` (now `Encapsulate768`) could leave its
-  message in freed memory on a legacy build.** The message gives the shared key. A garbage collection during
-  the call could move the goroutine to a smaller stack and free the old one with
-  the message on it. Encapsulation now runs on a stack the collector does not
-  move, as the ML-KEM keys and `MLDSASigner` do; on Windows it takes about 57 µs
-  where it took 46. `runtime/secret` builds were never affected.
+- **A garbage collection during an operation no longer leaves the key in freed
+  stack memory on a legacy build.** It could move the goroutine to a smaller
+  stack and free the old one unwiped, which left keys behind from Ed25519,
+  X25519, HKDF, HMAC, Argon2 and key parsing. The fix is core v0.8.3's `Scrub`,
+  which this release requires. `runtime/secret` builds were never affected.
+- **`Encapsulate` (now `Encapsulate768`) could leave its message in freed memory
+  on a legacy build**, in the same way. The message gives the shared key.
+  Encapsulation now runs on a stack the collector does not move, as the ML-KEM
+  keys and `MLDSASigner` do; on Windows it takes about 57 µs where it took 46.
+  `runtime/secret` builds were never affected.
+
+## [secmem-lint/v0.7.1] - 2026-12-26
+
+The analyzer knows the key types `secmem-crypto` v0.12.0 adds.
+
+### Added
+
+- **Knows `MLKEM1024Key`.** Calling `Decapsulate` or `Destroy` on a key from
+  inside its own `WithSeed` closure is reported.
+- **Knows `MLDSASigner`.** Calling `Sign` or `SignMessage` on a signer from
+  inside its own `WithSeed` closure is reported, like the other keys: `Sign`
+  asks the seed's buffer whether it is sealed, a read acquire on the lock the
+  borrow holds.
 
 ## [1.0.0-rc.5] - 2026-12-26
 
@@ -3264,6 +3281,8 @@ First tagged release of the core `secmem` module.
 [secmem-crypto/v0.10.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.10.0
 [secmem-lint/v0.5.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.5.0
 [Unreleased]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.5...HEAD
+[secmem-crypto/v0.12.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-crypto%2Fv0.12.0
+[secmem-lint/v0.7.1]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.7.1
 [1.0.0-rc.5]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [0.8.3]: https://github.com/deadpoets/secmem/compare/v0.8.2...v0.8.3
 [1.0.0-rc.4]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.3...v1.0.0-rc.4
