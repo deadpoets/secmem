@@ -135,6 +135,21 @@ var errMalformed = errors.New("malformed private key")
 // lives in that buffer. If you kept a reference, sealing or unsealing the
 // buffer does the same to the key, and the other way round. Use the key's
 // methods: an [MLDSASigner] has a second buffer that only they reach.
+//
+// # Only this package implements Signer
+//
+// The unexported method sees to that, so that a later minor release can add
+// methods to Signer without breaking a program. To test code that takes a
+// Signer, embed the interface in a struct and define the methods the test
+// needs:
+//
+//	type fakeSigner struct{ secmemcrypto.Signer }
+//
+//	func (fakeSigner) Public() crypto.PublicKey { return testKey }
+//
+// With the interface left nil, a method the fake does not define panics. Set
+// it to a real key to pass those calls on. [DecapsulationKey] works the same
+// way.
 type Signer interface {
 	crypto.Signer
 	// Seal closes the key while it is idle. On an error the key may still be
@@ -144,6 +159,8 @@ type Signer interface {
 	Unseal() error
 	// Destroy wipes and releases the key material. Idempotent.
 	Destroy() error
+
+	isSigner()
 }
 
 var (
@@ -151,6 +168,10 @@ var (
 	_ Signer = (*ECDSASigner)(nil)
 	_ Signer = (*RSASigner)(nil)
 )
+
+func (*Ed25519Signer) isSigner() {}
+func (*ECDSASigner) isSigner()   {}
+func (*RSASigner) isSigner()     {}
 
 // ParsePrivateKey parses an unencrypted private key and returns a signer that
 // holds it in a [secmem.SecureBuffer]. The caller owns the result and must

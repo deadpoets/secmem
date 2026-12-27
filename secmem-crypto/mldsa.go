@@ -109,6 +109,8 @@ type MLDSASigner struct {
 
 var _ Signer = (*MLDSASigner)(nil)
 
+func (*MLDSASigner) isSigner() {}
+
 // mldsaKeySize is the size of the value the key buffer holds.
 const mldsaKeySize = int(unsafe.Sizeof(mldsa.PrivateKey{}))
 
