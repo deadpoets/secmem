@@ -121,7 +121,7 @@ func ExampleNewSecret_json() {
 		Token tokenField `json:"token"`
 	}
 	err = doc.WithBytesErr(func(b []byte) error {
-		if err := json.Unmarshal(b, &cfg); err != nil {
+		if err := json.Unmarshal(b, &cfg); err != nil { //nolint:secmem-lint // tokenField moves the token into secure memory
 			return err
 		}
 		fmt.Println("token still in the document:", bytes.Contains(b, []byte("ghp_")))

@@ -54,7 +54,7 @@ func TestSecureBuffer_NewEmpty(t *testing.T) {
 	}
 	if err := buf.WithBytes(func(b []byte) {
 		if i := firstNonZero(b); i >= 0 {
-			t.Errorf("byte %d of a new empty buffer is %#x, want 0", i, b[i])
+			t.Errorf("byte %d of a new empty buffer is not zero", i)
 		}
 	}); err != nil {
 		skipIfLockRefused(t, err)

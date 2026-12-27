@@ -141,8 +141,8 @@ func TestTruncate_NonEmptyTail_Wiped(t *testing.T) {
 
 	// Look at the mapping itself: the buffer's own slices end at 16 now.
 	if err := buf.WithBytes(func(b []byte) {
-		if tail := unsafe.Slice(&b[0], 32)[16:]; firstNonZero(tail) >= 0 {
-			t.Errorf("the truncated tail is still in memory: %q", tail)
+		if i := firstNonZero(unsafe.Slice(&b[0], 32)[16:]); i >= 0 {
+			t.Errorf("byte %d of the truncated tail is still in memory", i)
 		}
 	}); err != nil {
 		skipIfLockRefused(t, err)

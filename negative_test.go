@@ -155,7 +155,7 @@ func TestBuffer_NilReceiverNeverPanics(t *testing.T) {
 		"CopyIn":            func() { _, _ = buf.CopyIn([]byte("x"), 0) },
 		"CopyOut":           func() { _, _ = buf.CopyOut(make([]byte, 4), 0) },
 		"Destroy":           func() { _ = buf.Destroy() },
-		"ExposeString":      func() { _, _ = buf.ExposeString() },
+		"ExposeString":      func() { _, _ = buf.ExposeString() }, //nolint:secmem-lint // a nil buffer has nothing to expose
 		"IsDestroyed":       func() { _ = buf.IsDestroyed() },
 		"IsSealed":          func() { _ = buf.IsSealed() },
 		"Len":               func() { _ = buf.Len() },
