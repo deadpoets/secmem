@@ -32,6 +32,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -88,13 +89,13 @@ func main() {
 	}
 	cmd, user := os.Args[1], os.Args[2]
 
-	if err := run(cmd, user); err != nil {
+	if err := run(cmd, user, os.Stdin); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run(cmd, user string) error {
+func run(cmd, user string, in io.Reader) error {
 	// The username keys the on-disk record file, so validate it before it can
 	// reach WriteFile/ReadFile: a crafted argument like "../secrets" must not
 	// steer the path outside the working directory. Checking untrusted input at
@@ -105,7 +106,7 @@ func run(cmd, user string) error {
 	}
 
 	fmt.Print("password: ")
-	password, err := readPassword(os.Stdin)
+	password, err := readPassword(in)
 	if err != nil {
 		return err
 	}
@@ -244,7 +245,11 @@ func loadRecord(user string) (salt, stored []byte, known bool, err error) {
 	return salt, stored, true, nil
 }
 
-// readPassword reads one line from f into secure memory with terminal echo
+// errPasswordNotEnded is what input that stops before the end of the line
+// gets, in place of a password.
+var errPasswordNotEnded = errors.New("the input ended before the password did: end it with a newline")
+
+// readPassword reads one line from in into secure memory with terminal echo
 // disabled, a byte at a time.
 //
 // The obvious version leaks the password three times over:
@@ -263,9 +268,17 @@ func loadRecord(user string) (salt, stored []byte, known bool, err error) {
 // Any other control byte — ^W, a tab, the escape sequence of an arrow key —
 // is refused: stored, it would be a password the user did not type and
 // could not type again.
-func readPassword(f *os.File) (*secmem.SecureBuffer, error) {
-	fd := int(f.Fd())
-	if term.IsTerminal(fd) {
+//
+// Only Enter or ^D ends a password. A read that fails part way does not, and
+// neither does the end of the input: a pipe whose writer died looks the same
+// as one whose writer had finished. Taking what had arrived would register a
+// shortened password, which is easier to guess and not the one the user
+// knows. For login it would only be a wrong guess, but one rule for both
+// means that input which registers a password also logs in with it. So
+// `printf secret |` is refused, and `echo secret |` works.
+func readPassword(in io.Reader) (*secmem.SecureBuffer, error) {
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fd := int(f.Fd())
 		// Raw mode does two jobs here: the password does not appear on screen,
 		// and bytes arrive as typed rather than through a line buffer nobody
 		// can wipe.
@@ -289,13 +302,17 @@ func readPassword(f *os.File) (*secmem.SecureBuffer, error) {
 	n := 0
 readLoop:
 	for {
-		read, rerr := f.Read(one[:])
+		read, rerr := in.Read(one[:])
+		if errors.Is(rerr, io.EOF) && read == 0 {
+			_ = buf.Destroy()
+			return nil, errPasswordNotEnded
+		}
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			_ = buf.Destroy()
+			return nil, fmt.Errorf("reading the password: %w", rerr)
+		}
 		if read == 0 {
-			if n == 0 && rerr != nil {
-				_ = buf.Destroy()
-				return nil, rerr
-			}
-			break // EOF ends the line, same as Enter
+			continue // no byte and no error: io.Reader allows it, and it means nothing
 		}
 		switch c := one[0]; {
 		case c == '\n' || c == '\r':

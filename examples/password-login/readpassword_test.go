@@ -1,9 +1,14 @@
 package main
 
 import (
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 // typed runs readPassword over input as if those bytes had come from the
@@ -76,6 +81,57 @@ func TestReadPassword_EditingKeys(t *testing.T) {
 	} {
 		if got, err := typed(t, tc.input); err == nil {
 			t.Errorf("%s: readPassword(%q) = %q, want it refused", tc.name, tc.input, got)
+		}
+	}
+}
+
+// TestRun_UnfinishedPasswordIsNotUsed: when reading stops before the end of
+// the line, because a read failed or because the input ran out, what had
+// arrived is not a password. Registering it would store a shortened one.
+func TestRun_UnfinishedPasswordIsNotUsed(t *testing.T) {
+	const typedSoFar = "correct horse"
+	errRead := errors.New("device gone")
+	for _, tc := range []struct {
+		name string
+		in   func() io.Reader
+		want error
+	}{
+		{"read error", func() io.Reader {
+			return io.MultiReader(strings.NewReader(typedSoFar), iotest.ErrReader(errRead))
+		}, errRead},
+		{"read error along with the last byte", func() io.Reader {
+			return iotest.DataErrReader(io.MultiReader(strings.NewReader(typedSoFar), iotest.ErrReader(errRead)))
+		}, errRead},
+		{"read error before any byte", func() io.Reader { return iotest.ErrReader(errRead) }, errRead},
+		{"end of input", func() io.Reader { return strings.NewReader(typedSoFar) }, errPasswordNotEnded},
+		{"empty input", func() io.Reader { return strings.NewReader("") }, errPasswordNotEnded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := run("register", "alice", tc.in()); !errors.Is(err, tc.want) {
+				t.Errorf("register = %v, want %v", err, tc.want)
+			}
+			if _, err := os.Stat(dbPath("alice")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("a record was written (stat: %v)", err)
+			}
+
+			// The part that arrived is alice's whole password here, so a login
+			// that used it would succeed.
+			_ = os.Remove(dbPath("alice"))
+			if err := register("alice", pw(t, typedSoFar)); err != nil {
+				t.Fatalf("register: %v", err)
+			}
+			if err := run("login", "alice", tc.in()); !errors.Is(err, tc.want) {
+				t.Errorf("login = %v, want %v", err, tc.want)
+			}
+		})
+	}
+
+	// The same input with its newline is a password.
+	t.Chdir(t.TempDir())
+	for _, cmd := range []string{"register", "login"} {
+		if err := run(cmd, "alice", strings.NewReader(typedSoFar+"\n")); err != nil {
+			t.Errorf("%s with the newline: %v", cmd, err)
 		}
 	}
 }
