@@ -168,7 +168,7 @@ this protects against is in [docs/threat-model.md](docs/threat-model.md).
 | General-purpose registers cleared after `Scrub` | ✓ asm | ✓ asm on amd64/arm64; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ |
 | Registers cleared when a borrow or copy (`WithBytes`, `CopyIn`, `CopyOut`, …) returns | ✓ asm | ✓ asm on amd64/arm64; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ |
 | Heap objects allocated inside `Scrub` erased, at a later garbage collection and not on return | ✓ with `GOEXPERIMENT=runtimesecret` | ✓ if set (amd64/arm64) | ✗ | ✗ | ✗ |
-| Encrypted while sealed, off Windows not in a release yet ([`Seal`](https://pkg.go.dev/github.com/deadpoets/secmem#SecureBuffer.Seal)) | ✓ HMAC-SHA-512 keystream, 16 KiB prekey | ✓ | ✓ | ✓ and CryptProtectMemory over it | ⚠ `Seal` itself is advisory |
+| Encrypted while sealed, off Windows from `v1.0.0-rc.6` on ([`Seal`](https://pkg.go.dev/github.com/deadpoets/secmem#SecureBuffer.Seal)) | ✓ HMAC-SHA-512 keystream, 16 KiB prekey | ✓ | ✓ | ✓ and CryptProtectMemory over it | ⚠ `Seal` itself is advisory |
 | Sealed bytes authenticated — a bit flipped while dormant (Rowhammer, soft error) is refused by `Unseal` | ✓ HMAC-SHA-512, 16 KiB prekey | ✓ | ✓ | ✓ (over the ciphertext) | ⚠ tag over heap bytes; `Seal` itself is advisory |
 | Destroy quarantine: a slice kept past `Destroy` faults instead of reading the next allocation, for as long as the range is held ([`SetQuarantineLimits`](https://pkg.go.dev/github.com/deadpoets/secmem#SetQuarantineLimits)) | ✓ | ✓ | ✗ | ✓ | ✗ |
 | No-access except while in use ([`WithClosedAtRest`](https://pkg.go.dev/github.com/deadpoets/secmem#WithClosedAtRest)) | **opt-in** | **opt-in** | **opt-in** | **opt-in** (a closed page is unlocked: see [docs/windows.md](docs/windows.md)) | ✗ |
