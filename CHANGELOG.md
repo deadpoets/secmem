@@ -4,14 +4,84 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-While the version is `0.x`, the public API may change between minor versions as
-the surface settles; breaking changes will be called out here. `1.0.0` will
-mark the stability commitment.
+This repository holds three Go modules that are versioned separately. A heading
+such as `[secmem-crypto/v0.12.0]` or `[secmem-lint/v0.7.1]` names its module; a
+heading with a bare version, such as `[0.8.3]`, is the core module, `secmem`.
+
+While a module's version is `0.x`, its API may change between minor versions;
+breaking changes are called out. `1.0.0` marks the stability commitment.
+
+Dates are the day the release was tagged, in US Eastern time. Released entries are
+not rewritten: a statement later found wrong has a line marked *Correction* below
+it, with the date of the correction.
+
+## Security fixes
+
+The defects that could expose a secret, leave one unwiped, or act on the wrong
+one. Take the newest release rather than the one in "Fixed in". "Before 0.8.0"
+means every earlier release; the core's `1.0.0` release candidates came after
+0.8.0 and are affected only where they are named. Each range was checked on
+2026-12-27 by reading or searching the code at the first and the last affected
+tag and at the fixing one; most were not reproduced by running the old release. A
+*legacy build* is one without `GOEXPERIMENT=runtimesecret`.
+
+To see which version your program uses: `go list -m github.com/deadpoets/secmem`.
+
+**`secmem` (core)**
+
+| Affected | Fixed in | What was wrong | Advisory |
+|---|---|---|---|
+| before 0.8.3; 1.0.0-rc.1 to rc.4 | 0.8.3, 1.0.0-rc.5 | Legacy builds: a garbage collection inside `Scrub` could leave the key in freed stack memory | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
+| before 0.8.0 | 0.8.0 | Windows: after `Seal` and `Unseal` a buffer was no longer locked, and could be written to the pagefile | [GHSA-3r5h-2wp7-397v](https://github.com/deadpoets/secmem/security/advisories/GHSA-3r5h-2wp7-397v) |
+| before 0.8.0 | 0.8.0 | After `WipeAllSecrets`, reads succeeded and returned zeros, so a surviving process could sign or encrypt under an all-zero key | |
+| before 0.8.0 | 0.8.0 | Two goroutines releasing the same `ArenaSlot` could wipe the slot's next owner's secret | |
+| before 0.8.0 | 0.8.0 | Linux: `HardenProcess` set `no_new_privs` on one thread and reported it for the process | |
+| before 0.8.0 | 0.8.0 | Windows: `Seal` on 4 GiB or more encrypted only part of it and reported success | |
+| 0.2.0 to 0.7.0 | 0.8.0 | An `Unseal` that failed at its last step left a read-only buffer marked sealed with its plaintext readable | |
+| before 0.7.0 | 0.7.0 | `InstallTerminationWipe`: with a signal inherited as ignored (`cmd &` in a script), the process wiped its keys and ran on with zeros | |
+| before 0.7.0 | 0.7.0 | A `WipeAllSecrets` that ran while `NewBuffer` was copying missed the new secret | |
+| 0.6.0 | 0.7.0 | `redact.Handler` wrote the bytes of a `SecureBuffer` in an unexported field to the log | [GHSA-jp56-435h-vxfj](https://github.com/deadpoets/secmem/security/advisories/GHSA-jp56-435h-vxfj) |
+| 0.5.0 to 0.8.3 | 1.0.0-rc.1 | `httpauth` with no hosts named sent the credential to every host, redirect targets included. This was documented; it is now an error. **On 0.8, always name the hosts** | |
+| 0.5.0 | 0.6.0 | `httpauth` sent the credential over cleartext `http://` to a listed host | |
+| before 0.6.0 | 0.6.0 | When the function passed to `Scrub` panicked, its stack was not wiped | |
+| before 0.6.0 | 0.6.0 | A released `ArenaSlot` handle that waited for the lock could read or overwrite the next owner's secret | |
+| before 0.6.0 | 0.6.0 | Reading or copying a secret left it in CPU registers, which the Go scheduler could save to the stack | |
+| before 0.6.0 | 0.6.0 | `redact.Handler` passed structs, maps and `[]byte` through unredacted, and ignored attribute names such as `password` | |
+| 0.4.0 to 0.5.0 | 0.6.0 | 32-bit: after 2³² allocations, one buffer's `Destroy` could wipe and free another live buffer | |
+| before 0.4.0 | 0.4.0 | A constructor that failed left the caller's plaintext unwiped, though documented to wipe it | |
+| before 0.4.0 | 0.4.0 | Windows: after Ctrl-C the keys were wiped and the process ran on with zeros | |
+| 0.3.0 | 0.4.0 | `WipeAllSecrets` could zero a different, live buffer without holding its lock | |
+| before 0.4.0 | 0.4.0 | One long borrow could keep `WipeAllSecrets` from wiping other secrets | |
+| before 0.4.0 | 0.4.0 | Linux: a child process started during an allocation could inherit the descriptor of a `memfd_secret` buffer | |
+| before 0.4.0 | 0.4.0 | `redact` did not match JSON such as `{"password": "x"}` | |
+| before 0.4.0 | 0.4.0 | Windows: after two failures inside one `Seal`, the buffer handed out ciphertext as the secret | |
+| before 0.3.0 | 0.3.0 | Off amd64 and arm64, the compiler was free to remove the wipe. No Go release is known to have done so | |
+
+**`secmem-crypto`**
+
+| Affected | Fixed in | What was wrong | Advisory |
+|---|---|---|---|
+| before 0.12.0 | 0.12.0 | Legacy builds: the core's `Scrub` defect above, for every key type. A program that also requires core 0.8.3 has that part fixed. `Encapsulate` had the same defect on its own, and needs 0.12.0 | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
+| 0.8.0 to 0.9.0 | 0.10.0 | An error from a tampered PBES2 key file could contain bytes of the private key | [GHSA-wj7v-8x84-p8pp](https://github.com/deadpoets/secmem/security/advisories/GHSA-wj7v-8x84-p8pp) |
+| before 0.10.0 | 0.10.0 | `RSASigner` built from PKCS#8 left a copy of the whole key on the heap for every signature | |
+| 0.5.0 to 0.9.0 | 0.10.0 | `Argon2Workspace` put the password in ordinary heap memory for inputs over 4096 bytes, and wiped it afterwards | |
+| 0.6.0 to 0.7.0 | 0.8.0 | An EC key file with a damaged public key field opened without the check against the private key | |
+| before 0.7.0 | 0.7.0 | `MLKEM768Key` left its seed on the heap after every use | |
+| before 0.7.0 | 0.7.0 | `Encapsulate` left the encryption randomness on the heap; with the public ciphertext it gives the shared key | |
+| before 0.6.0 | 0.6.0 | `MarshalOpenSSHPrivateKey` left parts of the private key in heap memory | |
+| before 0.4.0 | 0.4.0 | `HKDFInto` computed its key-equivalent intermediate value outside the `Scrub` window | |
+| before 0.4.0 | 0.4.0 | `OpenInto` reported success, with the plaintext on the heap and the buffer unwritten, when an AEAD did not write in place | |
+
+These could end the process or refuse to work, and exposed nothing:
+
+| Module | Affected | Fixed in | What was wrong |
+|---|---|---|---|
+| core | 0.8.0 to 0.8.1; 1.0.0-rc.1 to rc.3 | 0.8.2, 1.0.0-rc.4 | Linux with 64 KiB pages: every `Seal` failed |
+| core | before 0.8.1; 1.0.0-rc.1 | 0.8.1, 1.0.0-rc.2 | Linux, on kernels that charge `memfd_secret` memory per page fault: an allocation over the limit killed the process with `SIGBUS` |
+| core | before 0.8.0 | 0.8.0 | Linux: a refused `memfd_secret` allocation could unmap memory in use elsewhere in the program and crash it |
+| core | 0.1.0 | 0.2.0 | Writing to a buffer or releasing a slot after `ReadOnly` crashed the process |
 
 ## [Unreleased]
-
-> This repo holds three independently versioned Go modules; entries are tagged
-> by module. Untagged entries belong to the core `secmem` module.
 
 ### Changed
 
@@ -123,9 +193,9 @@ mark the stability commitment.
   FIPS 140-3 mode they are refused without `AllowOutsideFIPSModule`.
 - **`secmem-crypto`: `MarshalPKCS8PrivateKey` and
   `MarshalPKCS8PrivateKeyWithPassphrase`** on `Ed25519Signer`, `X25519Key`,
-  `MLDSASigner`, `MLKEM768Key` and `MLKEM1024Key` write a PKCS#8 PEM file into a buffer, ML-DSA
-  and ML-KEM keys as the seed alone. The passphrase form is PBES2 with
-  PBKDF2-HMAC-SHA-256 at 600 000 iterations (`PKCS8KDFIterations`) and
+  `MLDSASigner`, `MLKEM768Key` and `MLKEM1024Key` write a PKCS#8 PEM file into a
+  buffer, ML-DSA and ML-KEM keys as the seed alone. The passphrase form is PBES2
+  with PBKDF2-HMAC-SHA-256 at 600 000 iterations (`PKCS8KDFIterations`) and
   AES-256-CBC, which openssl opens. There is still no export for RSA and ECDSA.
 - **`secmem-crypto`: `MarshalPKCS8PrivateKeyWithPassphraseParams`** on the same
   types can protect the file with scrypt instead (`PKCS8Scrypt`: N=16384, r=8,
@@ -368,6 +438,8 @@ without `GOEXPERIMENT=runtimesecret` should take it.
 
 ## [1.0.0-rc.4] - 2026-12-25
 
+*Correction, 2026-12-27:* this release was tagged on 2026-12-26.
+
 The fourth release candidate for 1.0: one fix on top of rc.3, for Linux
 kernels with pages larger than 16 KiB. The same fix is in 0.8.2 for the 0.8
 line. A pre-release is never selected by `go get` on its own; ask for
@@ -394,6 +466,8 @@ line. A pre-release is never selected by `go get` on its own; ask for
   never affected.
 
 ## [0.8.2] - 2026-12-25
+
+*Correction, 2026-12-27:* this release was tagged on 2026-12-26.
 
 A maintenance release from the `release/v0.8` branch: the one fix below, on
 top of 0.8.1, and the Go toolchain move.
@@ -714,6 +788,9 @@ documentation checked against the code. A pre-release is never selected by
   arena. Use `ErrDestroyed`.
 - **`NewSyscallSafeBuffer`.** Use `NewBuffer(raw, WithoutMemfdSecret())`; the
   option (Added, below) works on every constructor.
+
+  *Correction, 2026-12-27:* "Added, below" here and "Changed, below" in the next
+  item refer to sections above this one.
 - **`HardenSeccomp`.** It was reserved and never set. The remaining
   `HardenLevel` bits have explicit values (Changed, below).
 - **`RuntimeSecretEnforced` and the `devmode` build tag.** Whether an
@@ -767,6 +844,9 @@ sees fewer findings, and one with multi-closure wrappers may see more.
   unreported, including the `-strict` report of an unresolvable closure.
 
 ## [secmem-lint/v0.6.0] - 2026-10-22
+
+*Correction, 2026-12-27:* this release was tagged on 2026-10-21 (the 22nd in
+UTC).
 
 The analyzer reports `ExposeString` as it reports `string(b)`, and checks
 the closures passed to a function that forwards one to a borrowing accessor.
@@ -1533,6 +1613,8 @@ consumer, and the `go` directive is `1.26.0`; no exported API changed.
 
 ## [secmem-crypto/v0.8.0] - 2026-10-02
 
+*Correction, 2026-12-27:* this release was tagged on 2026-10-03.
+
 Every passphrase-protected key file the roadmap named opens. OpenSSH files
 under every cipher ssh-keygen writes — AES-128 and AES-192 in both modes and
 `chacha20-poly1305@openssh.com` — and PKCS#8 `ENCRYPTED PRIVATE KEY` files
@@ -1582,6 +1664,10 @@ core floor rises to v0.7.0.
   residue scenario and the fuzzer cover the path. `ParsePrivateKey` now
   names a bare-DER EncryptedPrivateKeyInfo as `ErrEncryptedKey`, as it did
   the PEM form, rather than as malformed.
+
+  *Correction, 2026-12-27:* after decryption the answer was not one bit in 0.8.0
+  and 0.9.0. Two other errors could be returned, and one of them could contain
+  key bytes. Fixed in 0.10.0 (GHSA-wj7v-8x84-p8pp).
 
 - **`secmem-crypto`: OpenSSH files encrypted with
   `chacha20-poly1305@openssh.com` open.** ssh-keygen writes this one on
@@ -1699,6 +1785,10 @@ core floor rises to v0.7.0.
   to lock memory for the key's own buffer at that point reads as the same
   error; `ParsePrivateKey` on the unprotected form names it.
 
+  *Correction, 2026-12-27:* this holds for the OpenSSH containers it describes.
+  It did not hold for the PBES2 files that the same release added: see that
+  entry.
+
 - **`secmem-crypto`: stricter OpenSSH container parsing.** The private
   block's pad must be shorter than the cipher block (8 for `none`, 16 for
   AES, 8 for chacha20-poly1305) as well as in sequence — a 200-byte pad was
@@ -1758,6 +1848,8 @@ core floor rises to v0.7.0.
   it that way.
 
 ## [secmem-lint/v0.4.0] - 2026-10-02
+
+*Correction, 2026-12-27:* this release was tagged on 2026-10-03.
 
 The analyzer closes the holes the review found: a local struct or array is no
 longer a blanket "inside", the `bytes` and `slices` helpers carry taint and
@@ -1981,6 +2073,10 @@ options, `redact.Handler` and `redact.Rule` are no longer comparable, and
   records why the working-set minimum stays soft (a hard minimum does not
   reach locked pages, which the trimmer already skips).
 
+  *Correction, 2026-12-27:* Microsoft's documentation of `VirtualLock` says that
+  a page is not written to the pagefile while it is locked. This entry, and the
+  warning it added, described an older reading. `WINDOWS.md` has the sources.
+
 - **Documentation: `runtime/secret` erases at the next garbage
   collection.** Several places said a runtime/secret build made the
   standard-library-backed types "contained one GC cycle late" and that
@@ -2127,6 +2223,8 @@ options, `redact.Handler` and `redact.Rule` are no longer comparable, and
   actually used.
 
 ## [secmem-crypto/v0.7.0] - 2026-09-13
+
+*Correction, 2026-12-27:* this release was tagged on 2026-09-20.
 
 What each key type leaves in memory is measured, and what could be fixed is:
 X25519, and HKDF and HMAC over SHA-2 and SHA-3, now run in place, and
@@ -2732,6 +2830,11 @@ plus a locked, reusable workspace for it. Minor: new API, no floor change.
   (`BenchmarkArgon2_HeapVsWorkspace`). The workspace buys residence, not
   speed; reuse is what keeps it from costing double.
 
+  *Correction, 2026-12-27:* "Neither falls back to the heap" was not true from
+  0.5.0 to 0.9.0. When the password, salt, secret and associated data together
+  exceeded about 4 KiB, they were assembled in a heap buffer, wiped after the
+  call. Fixed in 0.10.0.
+
 ### Changed
 
 - **`secmem-crypto`: `Argon2IDKeyInto` and `Argon2DeriveInto` now run on
@@ -2814,6 +2917,9 @@ close-on-exec flag (the descriptor is closed before the constructor returns)
 and the placement of HKDF's Extract step inside its scrub window. Both are
 listed under "Deliberately not proven" in `TESTING.md`.
 Adds `InstallTerminationWipeNoExit` and `SecureBuffer.LockOrder`, hence minor.
+
+*Correction, 2026-12-27:* the "one HIGH" was not named when this was written,
+and which entry it was is not recorded.
 
 ### Changed
 
@@ -2937,6 +3043,10 @@ Adds `InstallTerminationWipeNoExit` and `SecureBuffer.LockOrder`, hence minor.
   the platform limit is documented. The behaviour is deliberately not escalated
   to a forced `os.Exit`, because the installer promises never to take the exit
   away from a co-installed graceful shutdown.
+
+  *Correction, 2026-12-27:* this describes a step on the way to the release, not
+  0.4.0 itself. In 0.4.0 `InstallTerminationWipe` does end the process on
+  Windows, as the earlier entry on the same subject says.
 
 - **`redact` credential rules missed the shape structured logs actually emit.**
   The Tier-1 patterns were `field[=:]\s*\S+`, which requires the separator to
@@ -3115,6 +3225,10 @@ private key in a structure no wipe can reach, and panics outright on mmap'd
 memory. "Rolled their own Ed25519" deserves scrutiny, so the justification
 should not be buried in a per-file comment.
 
+*Correction, 2026-12-27:* `crypto/ed25519` does not panic on a key in such
+memory. It ends the process with a fatal runtime error, which cannot be
+recovered.
+
 ## [secmem-crypto/v0.3.1] - 2026-08-16
 
 Dependency-only release: requires `secmem` v0.3.0, so code importing only this
@@ -3124,6 +3238,12 @@ Supersedes `secmem-crypto/v0.3.0`, which was tagged from a commit predating the
 `go.mod` change and therefore still requires `secmem` v0.2.0. That tag is left
 published: `proxy.golang.org` and `sum.golang.org` are append-only, so
 re-pointing it would only make this repository disagree with them.
+
+## [secmem-crypto/v0.3.0] - 2026-08-16
+
+**Retracted; use v0.3.1 or later.** It was meant to require core v0.3.0 but was
+tagged one commit too early. Its content is identical to `secmem-crypto/v0.2.0`,
+and it still requires core v0.2.0. (This entry was added on 2026-12-27.)
 
 ## [0.3.0] - 2026-08-16
 
@@ -3275,6 +3395,8 @@ does not show are listed under **Changed** — read that section before upgradin
 
 ## [secmem-crypto/v0.2.0] - 2026-07-19
 
+*Correction, 2026-12-27:* this release was tagged on 2026-07-20.
+
 Dependency-only release. `secmem-crypto` now requires `secmem` v0.2.0, so code
 that imports only this module picks up the read-only crash fix below — v0.1.0
 of this module pins `secmem` v0.1.0 and would otherwise keep resolving the
@@ -3336,6 +3458,10 @@ channel / goroutine / assign-to-outer escape, and dangerous stdlib sinks;
 `-strict` adds the same-buffer-reentrancy (R1) and secret-in-plain-string (N1)
 checks. Its own module (`golang.org/x/tools` only), so it adds nothing to
 either library module's dependency graph.
+
+*Correction, 2026-12-27:* it does not enforce the rule at compile time. It is a
+`go vet` tool that detects a list of common mistakes; the compiler accepts all
+of them.
 
 ## [secmem-crypto/v0.1.0] - 2026-07-16
 
@@ -3468,6 +3594,11 @@ First tagged release of the core `secmem` module.
 - `ENVIRONMENTS.md` — how secmem behaves across root / non-root / rootless and
   constrained `RLIMIT_MEMLOCK`, and why `memfd_secret` availability is a kernel
   `CONFIG_SECRETMEM` property rather than a version guarantee.
+
+  *Correction, 2026-12-27:* both the build option and the version matter. Before
+  Linux 6.5 a kernel with `CONFIG_SECRETMEM=y` still has the call switched off
+  unless it is booted with `secretmem.enable=y`. `ENVIRONMENTS.md` has the
+  details.
 - `TESTING.md` — the verification companion to the guarantee matrix: every
   security claim mapped to the test that proves it, or the stated reason it
   cannot be (the fused wipe+munmap, the structural constant-time argument).

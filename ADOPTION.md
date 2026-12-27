@@ -1,13 +1,13 @@
 # Adopting secmem in an existing service
 
-secmem protects what you put in it. The work of adoption is deciding what
-that is, finding every place a secret enters or leaves the process, and
-sizing the locked-memory budget so the first allocation past the limit does
-not fail in production. This guide is the paper exercise to do before the
-first `NewBuffer` call, followed by the startup order and the CI checks that
-keep the result true. It assumes you have read the
-[threat model](THREAT-MODEL.md), which says what the containers do and do
-not defend against; this document is about applying them.
+secmem protects what you put in it. Adopting it means deciding what that is,
+finding every place a secret enters or leaves the process, and sizing the
+locked-memory budget so that no allocation is refused in production. This guide
+covers those steps, then the startup order and the CI checks. Read the
+[threat model](THREAT-MODEL.md) first: it says what secmem does and does not
+defend against. The function names are those of `v1.0.0-rc.5`; `v0.8` [differs in a
+few places](README.md#install), and the functions for ML-KEM and X25519 key files
+and for writing PKCS#8 are in no release yet.
 
 ## 1. Inventory the secrets
 
@@ -22,11 +22,10 @@ comes from, where it goes, how long it must live, and how big it is:
 | Session keys | derived (HKDF) per session | never; AEAD via `WithAESGCM` per use, plaintext via `OpenInto`/`SealFrom` | minutes | 32 B × sessions |
 | User password, during login | HTTP form body | Argon2, once | milliseconds | ≤ 128 B |
 
-The inventory is where most adoptions find their surprise: the secret that
-arrives inside a larger document (a JSON response, a YAML config), the one
-that is re-derived in three places, the one that is logged by a debug handler
-nobody remembers. Sizes matter for the budget in section 4; lifetimes decide
-what should be sealed when idle.
+Look for the secret that arrives inside a larger document (a JSON response, a
+YAML config), the one that is derived in three places, and the one a debug
+handler logs. Sizes matter for the budget in section 4; lifetimes decide what
+should be sealed when idle.
 
 Two sources deserve a note of their own:
 
@@ -42,39 +41,37 @@ Two sources deserve a note of their own:
 
 ## 2. Classify each secret: INTERNAL or EXTERNAL
 
-**INTERNAL**: only this process ever needs the plaintext. Signing keys,
-session keys, derived encryption and MAC keys, the seed of a key-exchange
-private scalar. The goal is that the plaintext never exists outside a
-`SecureBuffer` from ingress to `Destroy`. For most such keys that is
-achievable, because the operation can run in place: `Ed25519Signer` signs
-from the buffer, `X25519Key` agrees keys from it, `WithAESGCM` lends an AEAD
-built from it and wipes the schedule after, `OpenInto` and `SealFrom` encrypt
-and decrypt from it, the
-`*Into` KDFs derive into it. `Seal` the buffer whenever the key is dormant;
-protection is proportional to dormancy.
+**INTERNAL**: only this process ever needs the plaintext. Signing keys, session
+keys, derived encryption and MAC keys, the seed of a key-exchange private
+scalar. The goal is that the plaintext never exists outside a `SecureBuffer`
+from ingress to `Destroy`. For most such keys that is achievable, because the
+operation can run in place: `Ed25519Signer` signs from the buffer, `X25519Key`
+agrees keys from it, `WithAESGCM` lends an AEAD built from it and wipes the
+schedule after, `OpenInto` and `SealFrom` decrypt into it and encrypt from it,
+and the `*Into` KDFs derive into it. `Seal` the buffer whenever the key is
+dormant; protection is proportional to dormancy.
 
-For a long-lived, high-value key that is used rarely (a CA key, a master
-key), `WithClosedAtRest` does that automatically: the buffer is no-access
-except during a borrow. It is opt-in and stays that way, because each borrow
-then costs about 2 µs instead of about 13 ns, which is invisible under an RSA
-signature and several times the cost of a short HMAC. Do not put it on
-per-request or per-session keys. On Windows use `Seal` for a dormant key
-instead: a closed-at-rest page there is not locked and holds plaintext,
-where a sealed one holds ciphertext ([WINDOWS.md](WINDOWS.md)).
+For a long-lived, high-value key that is used rarely (a CA key, a master key),
+`WithClosedAtRest` closes the page automatically: the buffer is no-access except
+during a borrow. Unlike `Seal` it does not encrypt. It is opt-in and stays that
+way, because each borrow then costs about 2 µs instead of about 13 ns, which is
+invisible under an RSA signature and several times the cost of a short HMAC. Do
+not put it on per-request or per-session keys. On Windows use `Seal` for a
+dormant key instead: a closed-at-rest page there is not locked and holds
+plaintext, where a sealed one holds ciphertext ([WINDOWS.md](WINDOWS.md)).
 
 [PROTECTION.md](PROTECTION.md) lists, per key type, how far this holds and
 what stays open.
 
-RSA and ECDSA keys are the exception. The standard library has no in-place
-API for them, so `RSASigner` and `ECDSASigner` keep the durable key in the
-buffer but copy it through the heap on every signature, and on a build without `GOEXPERIMENT=runtimesecret` nothing
-erases those copies. There the constructors and the parsers refuse such keys
-with `ErrHeapTransients` unless you pass `AllowHeapTransients()`. Decide per
-key: an Ed25519 or X25519 key is INTERNAL in the full sense; an RSA or
-ECDSA key used continuously is effectively on the heap for the life of the
-process unless you build with the experiment, and belongs in your residuals
-list if you opt in. ML-KEM and ML-DSA keys leave no such copies and are never
-refused.
+RSA and ECDSA keys are the exception. The standard library has no in-place API
+for them, so `RSASigner` and `ECDSASigner` keep the durable key in the buffer
+but copy it through the heap on every signature, and on a build without
+`GOEXPERIMENT=runtimesecret` nothing erases those copies. There the constructors
+and the parsers refuse such keys with `ErrHeapTransients` unless you pass
+`AllowHeapTransients()`. Decide per key: an Ed25519 or X25519 key is INTERNAL in
+the full sense; an RSA or ECDSA key used continuously has a copy on the heap
+almost all the time, with the experiment too, and belongs in your residuals
+list. ML-KEM and ML-DSA keys leave no such copies and are never refused.
 
 **EXTERNAL**: the plaintext has to leave the process in the clear. A bearer
 token in a request header, a passphrase the user types, a key file written
@@ -118,8 +115,7 @@ Every crossing without a row here is a plain `string` or `[]byte` crossing.
 Some are unavoidable: a driver that takes a DSN string, a child process that
 reads an environment variable, a library that caches the key it was given.
 Those go into your own threat model as named residuals, with the lifetime of
-the copy stated. An adoption is honest when that list exists and is short,
-not when it is empty.
+the copy stated.
 
 Two shapes to look for on the map:
 
@@ -148,15 +144,15 @@ Two shapes to look for on the map:
 ## 4. Size the locked-memory budget
 
 Every container here locks its pages, and the budget for locked pages is
-finite: `RLIMIT_MEMLOCK` on Linux and the BSDs, the minimum working set on
-Windows. An allocation past the limit fails closed with the platform's
-error, which is the right behaviour and a bad surprise at 3 a.m. Compute the
-peak and set it at startup.
+finite: `RLIMIT_MEMLOCK` on Linux and macOS, the minimum working set on
+Windows. An allocation past the limit fails with the platform's error. Compute
+the peak and set the budget at startup.
 
 ```
 budget  ≥  Σ over buffers      pageround(len)
          + Σ over arenas       count × (slotSize + 16)
          + Σ over workspaces   Argon2Workspace.Size()
+         + 16 KiB, if anything is sealed
          + transients
          + headroom
          + 2 pages per buffer, arena and workspace   (Linux, memfd_secret live,
@@ -199,6 +195,10 @@ where:
   64 MiB a single workspace exceeds the systemd default on its own, and
   `Argon2Into` without a workspace uses the heap for its working state, not
   the budget.
+- **The 16 KiB** is the prekey that `Seal` encrypts and authenticates under. It
+  is one buffer for the whole process, locked at the first `Seal` and kept, so it
+  pays the two guard pages like any other. If it cannot be locked, `Seal` fails.
+  Buffers built with `WithUnauthenticatedSeal` do not use it.
 - **Transients** are the buffers helpers allocate for one call. The
   passphrase paths of `ParsePrivateKeyWithPassphrase`,
   `ParseDecapsulationKeyWithPassphrase`, `ParseX25519KeyWithPassphrase`,
@@ -225,11 +225,11 @@ where:
   cost of being generous is locked RAM that is otherwise idle, the cost of
   being exact is an allocation failure under load.
 
-A worked example, for the inventory above on 4 KiB pages: three tokens and
-one signing key are four pages (16 KiB); 500 session keys in an arena are
-24 KB, rounded to 6 pages; a pool of four Argon2 workspaces at 64 MiB is a
-little over 256 MiB. The peak is about 257 MiB before transients, so
-`EnsureMemlockLimit(320 << 20)` at startup covers it with room.
+A worked example, for the inventory above on 4 KiB pages: three tokens and one
+signing key are four pages (16 KiB); 500 session keys in an arena are 24 KB,
+rounded to 6 pages; sealing the signing key adds 16 KiB; a pool of four Argon2
+workspaces at 64 MiB is a little over 256 MiB. The peak is about 257 MiB before
+transients, so `EnsureMemlockLimit(320 << 20)` at startup covers it with room.
 
 Then set it:
 
@@ -264,14 +264,21 @@ Before the first secret exists:
    `HardenProcess` stops the dump. Check the level `HardenProcess` returns
    rather than assuming it: a cgo binary does not get `HardenNoNewPriv`.
 2. `EnsureMemlockLimit` with the budget from section 4.
-3. `Probe`, and log its `Warnings` (they contain no secrets). Decide in
-   advance which capabilities your deployment requires and refuse to start
-   without them, rather than discovering at incident time that
-   `memfd_secret` was never available on that kernel.
-   Check `ProbeErr` first: when it is set the probe allocation was refused,
-   no constructor will succeed either, and the other fields describe nothing.
-4. `InstallTerminationWipe`, so a signal wipes every registered buffer on
-   the way out.
+3. `Probe`, and log its `Warnings` (they contain no secrets). Decide in advance
+   which capabilities your deployment requires and refuse to start without them,
+   rather than discovering at incident time that `memfd_secret` was never
+   available on that kernel. Check `ProbeErr` first (`v1.0.0-rc.3` and later):
+   when it is set the probe allocation was refused, no constructor will succeed
+   either, and the other fields describe nothing.
+4. `InstallTerminationWipe`, so SIGINT and SIGTERM wipe every registered buffer.
+   In a program that runs in a terminal and does not reload on SIGHUP, name
+   `syscall.SIGHUP` too, or closing the terminal ends it without a wipe.
+   SIGKILL, the OOM killer, `os.Exit`, `log.Fatal` and a crash do not ([pitfall
+   4](PITFALLS.md#4-forgetting-to-destroy-or-destroying-at-the-wrong-time)).
+
+Turn off hibernation on a machine that holds secrets you care about: it writes
+RAM to disk, locked pages included. See
+[THREAT-MODEL.md](THREAT-MODEL.md#what-secmem-does-not-protect-against--on-any-platform).
 
 Then load the secrets, in the order the boundary map says: file into buffer,
 document field into buffer, password into key. On shutdown, `Destroy` each
@@ -280,8 +287,8 @@ whatever is still registered, not the plan.
 
 ## 6. Keep it true in CI
 
-- Run `secmem-lint` as a vet tool. It rejects the one mistake with no visible
-  symptom, the borrowed slice escaping its closure, and flags every
+- Run `secmem-lint` as a vet tool. It finds the common ways a borrowed slice
+  escapes its closure, a mistake with no visible symptom, and flags every
   `ExposeString` call, so each heap string copy of a secret is a reviewed
   `//nolint:secmem-lint` line.
 - Run the test suite once with a small lock budget (`ulimit -l 64` on Linux)

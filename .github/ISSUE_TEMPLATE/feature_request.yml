@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        For anything beyond a small change, a short design discussion here saves a rewritten PR later — see [CONTRIBUTING.md](../../CONTRIBUTING.md#before-you-write-code).
+        For anything beyond a small change, a short design discussion here saves a rewritten PR later — see [CONTRIBUTING.md](https://github.com/deadpoets/secmem/blob/main/CONTRIBUTING.md#before-you-write-code).
 
   - type: textarea
     id: problem
@@ -27,6 +27,6 @@ body:
     id: guarantee
     attributes:
       label: What guarantee would this add or change
-      description: secmem's guarantees are stated per platform and each one is backed by a test (see README.md's honesty-first section). If this changes the guarantee matrix, say how.
+      description: secmem's guarantees are stated per platform and each one is backed by a test or listed as not proven (see README.md, "Honesty first"). If this changes the guarantee matrix, say how.
     validations:
       required: false

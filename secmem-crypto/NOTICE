@@ -16,8 +16,8 @@ copyright the Electronic Frontier Foundation, created by Joseph Bonneau.
 Source: https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases
 File:   https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt
 
-Licensed under the Creative Commons Attribution 3.0 Unported License
-(CC BY 3.0): https://creativecommons.org/licenses/by/3.0/us/
+Licensed under the Creative Commons Attribution 3.0 United States License
+(CC BY 3.0 US): https://creativecommons.org/licenses/by/3.0/us/
 
 The file is embedded byte-for-byte as distributed by the EFF, so it can be
 diffed against the source URL above to verify it is unmodified.
@@ -27,8 +27,8 @@ internal/argon2/
 A modified copy of the Go package golang.org/x/crypto/argon2, plus the
 portable compression function and one-shot finalisation of
 golang.org/x/crypto/blake2b (blake2b_generic.go), both taken from
-golang.org/x/crypto v0.56.0, which is unchanged upstream in those packages
-through v0.57.0. Copyright 2017 The Go Authors. All rights
+golang.org/x/crypto v0.56.0; forks.json records the newest upstream release the
+copy has been compared with. Copyright 2017 The Go Authors. All rights
 reserved.
 
 Licensed under the BSD-3-Clause licence in internal/argon2/LICENSE, with
@@ -46,8 +46,8 @@ internal/bcryptpbkdf/
 ----------------------
 A modified copy of the Go package golang.org/x/crypto/ssh/internal/bcrypt_pbkdf
 together with golang.org/x/crypto/blowfish (cipher.go, block.go and const.go),
-both taken from golang.org/x/crypto v0.56.0, which is unchanged upstream in
-those packages through v0.57.0. Copyright 2010 and 2014 The Go
+both taken from golang.org/x/crypto v0.56.0; forks.json records the newest
+upstream release the copy has been compared with. Copyright 2010 and 2014 The Go
 Authors. All rights reserved.
 
 Licensed under the BSD-3-Clause licence in internal/bcryptpbkdf/LICENSE, with
@@ -84,8 +84,8 @@ internal/x25519/
 -----------------
 x25519ScalarMult copied verbatim from the Go standard library's
 crypto/ecdh/x25519.go (go1.26, and text-identical through go1.27), with its
-field package import pointed at filippo.io/edwards25519/field. Copyright 2022 The Go Authors. All rights
-reserved.
+field package import pointed at filippo.io/edwards25519/field.
+Copyright 2022 The Go Authors. All rights reserved.
 
 Licensed under the BSD-3-Clause licence in internal/x25519/LICENSE, with the
 additional patent grant in internal/x25519/PATENTS; both files are copied

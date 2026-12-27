@@ -1,9 +1,8 @@
 # secmem threat model
 
-This document states plainly what secmem does **not** protect against. The
-per-platform matrix of what it *does* provide is in [README.md](README.md) and,
-authoritatively, in the godoc; this is the other half of the honesty contract.
-[PROTECTION.md](PROTECTION.md) puts the two together per key type and per
+This document says what secmem does **not** protect against. The README has the
+[per-platform matrix](README.md#the-platform-guarantee-matrix) of what it does
+provide, and [PROTECTION.md](PROTECTION.md) combines the two per key type and per
 attack.
 
 ## What secmem is for
@@ -11,10 +10,10 @@ attack.
 secmem reduces the window and the surface in which a secret is exposed in
 process memory:
 
-- It keeps secret bytes off the Go GC heap (so they are not scanned by the collector or
-  left unwiped in freed heap spans), locked out of swap, and — on 64-bit Linux
-  (amd64/arm64) with `memfd_secret` — hidden from other readers of process
-  memory.
+- It keeps secret bytes off the Go heap, so they are not left unwiped when the
+  collector frees them, and locked so they are not written to swap. On 64-bit
+  Linux (amd64/arm64) with `memfd_secret` it also hides them from other readers
+  of process memory.
 - It wipes them deterministically on `Destroy`, with an architecture-specific
   routine the compiler cannot elide.
 - It makes accidental exposure harder: `Secret` redacts itself through `fmt` /
@@ -22,9 +21,6 @@ process memory:
   subpackage scrubs log text.
 
 ## What secmem does NOT protect against — on any platform
-
-State these plainly; do not let the guarantees above be read as more than they
-are.
 
 - **Cold-boot and full-RAM capture.** If an attacker images all of physical
   memory (freeze-and-dump, DMA, a hypervisor snapshot), any software scheme is
@@ -37,18 +33,26 @@ are.
   against this.
 
 - **A privileged (root / kernel) adversary.** On platforms without
-  `memfd_secret` — i.e. everywhere except 64-bit Linux (amd64/arm64) ≥ 5.14
-  with `CONFIG_SECRETMEM` — `mlock` and `VirtualLock` stop swapping but do
-  **not** stop a sufficiently privileged process, a debugger, or the kernel
-  from reading the pages. Where `memfd_secret` *is* live it removes the pages
-  from the kernel's direct map and defeats the **passive** reads a privileged
-  attacker or a crash dump relies on — `/proc/<pid>/mem`, `ptrace`,
-  `process_vm_readv`, core dumps — which is exactly the bound the extraction
-  proofs in [KERNELS.md](KERNELS.md) establish. It does **not** stop an
-  adversary who can execute code in the kernel itself (a loaded module, a
-  lockdown-off kernel): ring-0 code can still walk the owning process's page
-  tables to the physical pages. The isolation is against readers of process
-  memory, not against a compromised kernel.
+  `memfd_secret` — everywhere except 64-bit Linux (amd64/arm64) with it [built
+  in and switched
+  on](ENVIRONMENTS.md#is-memfd_secret-live-and-how-to-turn-it-on) — `mlock` and
+  `VirtualLock` stop swapping but do **not** stop a sufficiently privileged
+  process, a debugger, or the kernel from reading the pages. Where
+  `memfd_secret` *is* live it removes the pages from the kernel's direct map and
+  defeats the **passive** reads a privileged attacker or a crash dump relies on
+  — `/proc/<pid>/mem`, `ptrace`, `process_vm_readv`, core dumps — which is
+  exactly the bound the extraction proofs in [KERNELS.md](KERNELS.md) establish.
+  It does **not** stop an adversary who can execute code in the kernel itself (a
+  loaded module, a lockdown-off kernel): ring-0 code can still walk the owning
+  process's page tables to the physical pages.
+
+  Nor does it stop a process that is allowed to attach with `ptrace` from
+  **making yours do the reading**: it can inject code or change your program's
+  next instruction, and that code reads the key as your own would. Root can do
+  this on most systems. (This is reasoning about how `ptrace` works, not a test
+  result.) So the isolation stops a memory scraper and a core dump, not a root
+  user who sets out to get this key. `HardenProcess` stops an unprivileged
+  process from attaching on Linux. Against root, keep the key in an HSM or a KMS.
 
 - **Other bus masters on a unified-memory SoC.** `mlock` and `VirtualLock`
   constrain the *CPU's* view: they keep pages off the swap device and resident.
@@ -72,6 +76,38 @@ are.
   If your adversary model includes hostile or buggy code driving an on-die
   accelerator, a userspace memory library is not the control you want.
 
+- **Hibernation, where `memfd_secret` is not live.** Hibernating copies RAM to
+  disk, locked pages included; the operating system does the copying and does not
+  ask the program first. So on the `mlock` tier, on macOS and on Windows, the
+  image can contain the secret, and secmem cannot detect it. `Seal` does not help
+  against someone who has the whole image, which also holds what decrypts it.
+  Linux refuses to hibernate while a process holds `memfd_secret` memory, so that
+  tier is covered. *Instead:* turn hibernation off, encrypt the disk it writes to,
+  or have your program call `Destroy` before the machine hibernates and load the
+  key again afterwards.
+
+- **A snapshot or suspend of a virtual machine.** The host copies the guest's RAM
+  without telling the guest, so nothing inside the guest can wipe first or refuse,
+  and `memfd_secret` makes no difference. *Instead:* use hardware that encrypts the
+  guest's memory against its host (AMD SEV-SNP, Intel TDX), or keep the key in an
+  HSM or a KMS.
+
+- **A process that ends without running its cleanup.** The wipe is code in your
+  process, and it has to run. Three groups differ in what you can do:
+
+  | How the process ends | Is anything wiped? | What to do |
+  |---|---|---|
+  | SIGKILL, the out-of-memory killer, power loss | No. The process gets no chance to run code | Nothing can be done inside the process |
+  | A fatal runtime error (out of memory, concurrent map writes, a fault on a guard page), or a panic nothing recovers | No, apart from the deferred calls of the goroutine that panicked | Recover panics in the goroutines you start. Fatal errors cannot be recovered |
+  | `os.Exit`, `log.Fatal` | No. They skip deferred calls | Call `WipeAllSecrets` first, or return an error to `main` instead |
+  | SIGINT, SIGTERM | Only with `InstallTerminationWipe` | Install it |
+  | SIGHUP: a terminal is closed, or an SSH session ends | No, by default | Pass `syscall.SIGHUP` to `InstallTerminationWipe`. It is not a default because many services reload their configuration on SIGHUP, and because a program started with `nohup` would then be ended by the hangup `nohup` is meant to survive |
+
+  What remains is in RAM only. The kernel clears a page before giving it to
+  another process, so other processes do not see it; until then a reader of
+  physical memory could. On Linux, `memfd_secret` pages are cleared as soon as
+  they are freed.
+
 - **Secrets you copy out of the borrowing closure.** The moment plaintext lands
   in a `string`, an escaping `[]byte`, or a value logged with `%v`, it is
   outside secmem's control and subject to normal GC lifetime. Keep work inside
@@ -85,7 +121,9 @@ are.
   attacker who already runs code in your address space — such code can call the
   same access methods you can. secmem raises the bar against passive exposure
   (swap, dumps, adjacent overflows, stray logs), not against in-process code
-  execution.
+  execution. The reason is the design of every operating system secmem runs on:
+  all code in a process shares one address space. *Instead:* put the key in a
+  small process of its own that only signs or decrypts, or in an HSM or a KMS.
 
 - **An oversized allocation can kill the process — availability, not
   confidentiality.** Go has no recoverable out-of-memory. When the OS refuses a
@@ -170,9 +208,9 @@ are. Stated per shape:
 - **Nothing here is measured against Rowhammer.** CI shows that a flipped
   bit in a sealed region is refused, that a sealed region is ciphertext, and
   that the derivation leaves no key material on the heap or, on Linux,
-  anywhere in the process's memory outside the locked prekey. That the construction resists RAMBleed rests on the
-  OpenSSH precedent and the arithmetic above, not on a hammering experiment;
-  this project will not build one.
+  anywhere in the process's memory outside the locked prekey. That the
+  construction resists RAMBleed rests on the OpenSSH precedent and the arithmetic
+  above. No hammering experiment has been run, and none is planned.
 
 ## Stack residue: what `Scrub` reaches, and what it does not
 
@@ -245,7 +283,7 @@ argued — `scrub_vecclear_test.go` plants a pattern in the registers inside a
 window and reads them back zero after it, with a control that repeats the
 window's exit sequence without the clear and requires the pattern to survive.
 The clear needs the goroutine on the thread that holds the residue, so the
-window now pins it with `runtime.LockOSThread` on every platform, not only
+window pins it with `runtime.LockOSThread` on every platform, not only
 where it masks a signal. Reported as `Capabilities.VectorRegisterClear`.
 
 Blocking the preemption signal does **not** stall the collector: `suspendG` sets
@@ -288,13 +326,7 @@ Constraints of the Go runtime, not defects in this library:
 - **Registers on architectures other than amd64 and arm64.** There the window
   clears neither the vector nor the general-purpose registers, and
   `Capabilities` reports both gaps. On amd64 and arm64 both are cleared after
-  `fn` returns, each with a proof that the clear reaches what `fn` left. (An
-  earlier version of this document said the general-purpose registers could
-  not be cleared verifiably because the ABI keeps live values in them across
-  the call. The Go ABI has no callee-saved general-purpose registers, and the
-  register-dump proof shows the clear reaching them; the residue was measured
-  on linux/arm64, where a secret copied inside a window was saved to the stack
-  by a preemption after it.)
+  `fn` returns, each with a proof that the clear reaches what `fn` left.
 - **A preemption that lands inside the window where it cannot be masked.** On
   Windows and Darwin the vector clear runs on the working thread, but a
   preemption before it can still copy the live register file into runtime
@@ -312,16 +344,23 @@ Constraints of the OS:
 - **A synchronous fault inside the window.** A SIGSEGV or SIGBUS makes the
   kernel write a full `ucontext` — the complete register set — to the signal
   stack. This is identical in C and is not addressable from userspace.
-- **Windows cannot suppress preemption at all.** It does not deliver a signal;
-  it calls `SuspendThread` and rewrites the thread context with
-  `SetThreadContext`. Nothing in userspace masks that.
+- **Windows cannot suppress preemption at all.** To interrupt a goroutine there,
+  Go does not send a signal; it calls `SuspendThread` and rewrites the thread's
+  context with `SetThreadContext`. Nothing in the process can block that. The
+  saved vector registers stay in the runtime's own memory, which secmem cannot
+  reach to wipe ([golang/go#81796](https://github.com/golang/go/issues/81796)
+  asks for Go's own erasure, `runtime/secret`, to support Windows). *Instead:*
+  keep windows short, or start the program with `GODEBUG=asyncpreemptoff=1`,
+  which turns this kind of preemption off for the whole process. The same
+  applies to macOS, for the reason below.
 
-A deliberate omission, stated as one rather than dressed up as a platform limit:
+A deliberate omission:
 
 - **Darwin has `pthread_sigmask`, but `golang.org/x/sys/unix` exposes no
-  binding for it.** Reaching past that to a raw syscall would assert a security
-  property on a platform this project has no execution coverage for. It stays
-  unsupported, and `Capabilities` reports it as unsupported.
+  binding for it.** macOS does not support making the system call directly
+  either, so secmem does not block the signal there, and `Capabilities` reports
+  that. (CI runs the test suite on macOS, but not the scan of a live process's
+  memory, so what a preemption leaves there has not been measured.)
 
 ## Platform-specific limits
 
@@ -372,9 +411,10 @@ large — a 64 MiB matrix at the package defaults — and `golang.org/x/crypto/a
 leaves all of it behind: the matrix on the heap, the pre-hash H0 (one step
 from the password), a scratch block on each worker goroutine's stack, and a
 BLAKE2b digest whose block buffer still holds the raw password. No wrapper
-reaches it, because `runtime/secret.Do` (so `Scrub`) does not extend to
-goroutines the wrapped function spawns and erases heap only when the
-collector gets to it. `secmem-crypto` therefore runs Argon2 on an in-tree
+reaches it: a `Scrub` window covers the goroutine it runs on, not the worker
+goroutines Argon2 starts. (On a `runtimesecret` build, Go 1.27 extends the erasure
+to goroutines started inside the window; Go 1.26 does not. The heap is erased only
+when the collector gets to it.) `secmem-crypto` therefore runs Argon2 on an in-tree
 fork of x/crypto (BSD-3; provenance in its `NOTICE`) in which every piece of
 working state lives in one workspace that is wiped before the call returns,
 H0 and H' are computed on the stack, and each worker runs its segment inside
@@ -420,9 +460,8 @@ What that leaves, stated per entry point:
 ## Private keys that pass through the standard library
 
 `Ed25519Signer` signs in place: the seed never reaches the heap. RSA and
-ECDSA cannot, because the standard library has no API that borrows key
-bytes in place, and reimplementing either scheme is where subtle bugs leak
-private keys. So `RSASigner` and `ECDSASigner` keep the durable key in a
+ECDSA cannot, because the standard library has no API that uses key bytes in
+place. So `RSASigner` and `ECDSASigner` keep the durable key in a
 `SecureBuffer` and rebuild it through the standard library for each
 signature. The copies that makes are listed in each type's documentation;
 on a `GOEXPERIMENT=runtimesecret` build the runtime erases them at the first
@@ -431,14 +470,13 @@ the collector reclaims them without zeroing, one of them (ECDSA's cached
 FIPS-form key) a GC cycle or more after the signature.
 
 That makes the buffer worth much less than it looks: a process that signs
-continuously has the key on the heap at almost every moment on a legacy
-build, and on a runtime/secret build has the copies of every signature since
-the last collection. Rather than let that be discovered in a heap dump, both types, and
-the parsers for RSA and EC key files, **refuse on a legacy
-build** with `ErrHeapTransients`. A caller who accepts the residual passes
-`AllowHeapTransients()`, which makes the choice visible where the key is
-built. The refusal happens before the key reaches the standard library, so
-a refused call creates none of the copies.
+continuously has the key on the heap at almost every moment on a legacy build,
+and on a runtime/secret build has the copies of every signature since the last
+collection. Both types, and the parsers for RSA and EC key files, therefore
+**refuse on a legacy build** with `ErrHeapTransients`. A caller who accepts the
+residual passes `AllowHeapTransients()`, which makes the choice visible where
+the key is built. The refusal happens before the key reaches the standard
+library, so a refused call creates none of the copies.
 
 `X25519Key` is not in this position. The X25519 ladder needs no heap at
 all; the standard library's copies come from the `crypto/ecdh` key object
@@ -484,20 +522,18 @@ ML-KEM (FIPS 203) decapsulation secrets, and `MLDSASigner`, an ML-DSA (FIPS
 - **ML-KEM and ML-DSA run on code copied from the standard library, where its
   own code leaves a secret on the heap.** `MLKEM768Key` and `MLKEM1024Key` copy
   key expansion and decapsulation and leave nothing behind on either kind of
-  build;
-  `MLDSASigner` (Go 1.27+) copies key expansion only and signs with the
-  standard library's own code on a key in locked memory. The copies are
-  pinned to the toolchain's source, the functions they modify included, and
-  compared with its results. They are
-  outside Go's FIPS 140-3 module: a deployment that needs a validated module to
-  decapsulate must use `crypto/mlkem` directly, built with `GOFIPS140`. In FIPS
-  mode everything in `secmem-crypto` that runs outside that module returns
-  `ErrFIPSMode` unless given `AllowOutsideFIPSModule`.
+  build. `MLDSASigner` (Go 1.27+) copies key expansion only and signs with the
+  standard library's own code on a key in locked memory. The copies are pinned
+  to the toolchain's source, the functions they modify included, and compared
+  with its results. They are outside Go's FIPS 140-3 module: a deployment that
+  needs a validated module to decapsulate must use `crypto/mlkem` directly,
+  built with `GOFIPS140`. In FIPS mode everything in `secmem-crypto` that runs
+  outside that module returns `ErrFIPSMode` unless given
+  `AllowOutsideFIPSModule`.
 
 ## Composition
 
-secmem is a byte/secret container with a hardened lifecycle; it is not a
-RAM-encryption vault. For the cold-boot axis it does not cover, it composes
-with a rotating-key in-RAM scheme rather than replacing one. Use the right tool
-for the threat you actually face, and read `Capabilities` at startup so you
-know which protections your build and platform actually provide.
+secmem is a container for secrets, not a RAM-encryption vault. Where cold boot or
+a hostile host matters, combine it with hardware memory encryption or keep the
+key in an HSM, a TPM or a KMS. Read `Capabilities` at startup to know which
+protections your build and platform provide.

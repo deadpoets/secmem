@@ -10,7 +10,7 @@ each row in [TESTING.md](TESTING.md).
 
 Every level is a claim about one thing: where the key, and every value derived
 from it that would recover it, can be found in the memory of a running process.
-It is measured, not argued — see [How the levels are measured](#how-the-levels-are-measured).
+[How the levels are measured](#how-the-levels-are-measured) describes the test.
 
 **Protected.** Outside an operation, the key exists only in memory secmem
 locks: nothing outside it after construction, between operations, after garbage
@@ -51,7 +51,7 @@ it.
 | Entry point | Level | Left outside locked memory after use | Residue scenario |
 |---|---|---|---|
 | `Ed25519Signer` (sign, generate, `NewEd25519Signer`) | **Protected** | nothing: not the seed, the expanded secret, the private or nonce scalar, or the nonce digest | `Ed25519Signer` |
-| `ParsePrivateKey`, `ParsePrivateKeyWithPassphrase` for an Ed25519 file | **Protected** | nothing: not the seed, the passphrase, the bcrypt output (key||IV: 48 bytes for the aes256-ctr file the AES scenario uses, 64 for chacha20-poly1305) or the PBKDF2 output (32 bytes for the aes-256-cbc PKCS#8 file), scrypt's intermediates for the `openssl pkcs8 -scrypt` file (the first PBKDF2's output, which is also the first block of scrypt's memory array; the same blocks after mixing; the derived key), either AES schedule, or the Poly1305 key and its clamped half | `ParsePrivateKey/Ed25519-PKCS8`, `ParsePrivateKeyWithPassphrase/Ed25519-OpenSSH`, `ParsePrivateKeyWithPassphrase/Ed25519-OpenSSH-chacha`, `ParsePrivateKeyWithPassphrase/Ed25519-PKCS8-PBES2`, `ParsePrivateKeyWithPassphrase/Ed25519-PKCS8-scrypt` |
+| `ParsePrivateKey`, `ParsePrivateKeyWithPassphrase` for an Ed25519 file | **Protected** | nothing: not the seed, the passphrase, the bcrypt output (key and IV: 48 bytes for the aes256-ctr file the AES scenario uses, 64 for chacha20-poly1305) or the PBKDF2 output (32 bytes for the aes-256-cbc PKCS#8 file), scrypt's intermediates for the `openssl pkcs8 -scrypt` file (the first PBKDF2's output, which is also the first block of scrypt's memory array; the same blocks after mixing; the derived key), either AES schedule, or the Poly1305 key and its clamped half | `ParsePrivateKey/Ed25519-PKCS8`, `ParsePrivateKeyWithPassphrase/Ed25519-OpenSSH`, `ParsePrivateKeyWithPassphrase/Ed25519-OpenSSH-chacha`, `ParsePrivateKeyWithPassphrase/Ed25519-PKCS8-PBES2`, `ParsePrivateKeyWithPassphrase/Ed25519-PKCS8-scrypt` |
 | `ParsePrivateKey`, `ParsePrivateKeyWithPassphrase` for an ML-DSA file (Go 1.27+) | **Protected** | nothing: neither the seed nor any secret part of the expanded key, as the signer holds it or as the file has it. The scan opens an unencrypted file in OpenSSL's default form; an encrypted one goes through the decryption the row above measures | `ParsePrivateKey/ML-DSA-65-PKCS8` |
 | `ParseDecapsulationKey`, `ParseDecapsulationKeyWithPassphrase` | **Protected** | nothing: none of what the `MLKEM768Key` row lists, nor the secret polynomials as the file has them. The scan opens an unencrypted file in OpenSSL's default form; an encrypted one goes through the decryption measured above | `ParseDecapsulationKey/ML-KEM-768-PKCS8` |
 | `ParseX25519Key`, `ParseX25519KeyWithPassphrase`; the `Marshal` methods with `PKCS8Scrypt` | **Protected** | nothing: not the scalar, clamped or not, the passphrase, the decrypted structure, scrypt's intermediates, its output or the AES schedule. The scan writes an X25519 key under scrypt (at N=1024, to run often enough) and opens the file again | `X25519Key.MarshalPKCS8PrivateKeyWithPassphraseParams+ParseX25519KeyWithPassphrase` |
@@ -86,10 +86,11 @@ the stack and registers of the goroutine running it, for as long as it runs.
 
 | Attack | Protected | Protected at rest only | Not protected |
 |---|---|---|---|
-| **Swap or pagefile** | The durable copy is locked (`mlock`; on Windows `VirtualLock`, which keeps it resident while the process runs but not when the whole working set is outswapped). The stack during use can be paged | as Protected, and the per-use heap copies can be paged until erased | the key can be paged at any time |
-| **A core dump or crash dump** | The durable copy is excluded where the platform allows it (Linux `MADV_DONTDUMP`, and `memfd_secret` pages cannot be read at all; Windows registers it for WER exclusion; macOS cannot) and `HardenProcess` disables dumps on Linux. A dump taken during use contains the key in the stack | as Protected, plus the per-use copies: in any dump on a legacy build; until the next collection on a runtime/secret build | in the dump |
-| **Another process reading this one's memory** (`/proc/<pid>/mem`, `ptrace`, `process_vm_readv`, a debugger) | On linux/amd64 and arm64 with `memfd_secret` live, the durable copy is unreadable even by root. Elsewhere any reader allowed to trace the process can read it (`HardenProcess` stops unprivileged tracers on Linux). After use there is nothing else to find; during use the key is in the stack | as Protected, plus the per-use copies, readable as long as they last | readable by any permitted reader |
-| **A memory-disclosure bug in the process** (an over-read through `unsafe` or cgo, a reused buffer) | The durable copy is in its own mapping, bracketed by guard pages that trap a linear overrun from adjacent memory; nothing else is left to disclose after use. Two further bug-catchers narrow it: on Linux and Windows the destroy quarantine keeps a destroyed range no-access for a while (bounded by `SetQuarantineLimits`), so a slice retained past `Destroy` faults instead of reading the next allocation, and an opt-in `WithClosedAtRest` buffer is no-access between uses | as Protected, plus the per-use heap copies, which sit among ordinary heap objects | in reach of any heap over-read |
+| **Swap or pagefile** | The durable copy is locked (`mlock`, `VirtualLock`). On Windows a sealed or closed page loses its lock: a sealed one can be paged out as ciphertext, a closed `WithClosedAtRest` one as plaintext. The stack during use can be paged | as Protected, and the per-use heap copies can be paged until erased | the key can be paged at any time |
+| **Hibernation, or a virtual machine snapshot** | not protected: the image is a copy of RAM, locked pages included. Linux refuses to hibernate while `memfd_secret` memory exists; that does not apply to a snapshot | not protected | not protected |
+| **A core dump or crash dump** | The durable copy is excluded where the platform allows it (Linux `MADV_DONTDUMP`, and `memfd_secret` pages cannot be read at all; Windows registers it for WER exclusion; macOS cannot) and `HardenProcess` disables dumps on Linux. A dump that includes a sealed buffer has ciphertext, but a full dump also has the prekey that opens it, except on Windows, where the last layer's key is the kernel's. A dump taken during use contains the key in the stack | as Protected, plus the per-use copies: in any dump on a legacy build; until the next collection on a runtime/secret build | in the dump |
+| **Another process reading this one's memory** (`/proc/<pid>/mem`, `ptrace`, `process_vm_readv`, a debugger) | On linux/amd64 and arm64 with `memfd_secret` live, a read of the durable copy fails, even for root. One who may attach with `ptrace` can instead make the process run code that reads the key, which nothing here stops; `HardenProcess` keeps unprivileged processes from attaching. Elsewhere any reader allowed to trace the process can read it (`HardenProcess` stops unprivileged tracers on Linux); if it is sealed the reader gets ciphertext, and off Windows can open it by reading the prekey too. After use there is nothing else to find; during use the key is in the stack | as Protected, plus the per-use copies, readable as long as they last | readable by any permitted reader |
+| **A memory-disclosure bug in the process** (an over-read through `unsafe` or cgo, a reused buffer) | The durable copy is in its own mapping, bracketed by guard pages that trap a linear overrun from adjacent memory; nothing else is left to disclose after use. Three further mechanisms narrow it: on Linux and Windows the destroy quarantine keeps a destroyed range no-access for a while (bounded by `SetQuarantineLimits`), so a slice retained past `Destroy` faults instead of reading the next allocation, and a sealed buffer, or an opt-in `WithClosedAtRest` one between uses, is no-access | as Protected, plus the per-use heap copies, which sit among ordinary heap objects | in reach of any heap over-read |
 | **Code running inside the process** | not protected: such code can call the signer or `WithBytes` itself | not protected | not protected |
 | **The kernel, a hypervisor, cold boot, DMA** | not protected: `memfd_secret` removes the pages from the kernel's direct map, which stops passive reads, not ring-0 code or physical capture | not protected | not protected |
 | **An on-die accelerator on a unified-memory SoC** | not protected: locking constrains the CPU's view, not a GPU's or NPU's | not protected | not protected |
@@ -103,10 +104,9 @@ keys are made inside the standard library's own `crypto/internal/fips140`
 code, which rebuilds the private key on the heap for every signature; nothing
 exported can reach them. The only fix would be to fork that code — the ECDSA
 and RSA signing paths and the `bigmod` arithmetic under them — into this
-module, several thousand lines of the most consequential code in Go, where a
-mistake does not fail a test but silently weakens or leaks the key it was
-written to protect. That trade is not worth making, so it will not be made,
-and these types stay refused on a build that cannot erase the copies.
+module: several thousand lines where a mistake can leak the key without failing
+a test. That will not be done, so these types stay refused on a build that cannot
+erase the copies.
 
 What that means if you need RSA or ECDSA:
 
@@ -198,34 +198,31 @@ Its limits, which are the limits of the levels above:
 - **macOS is not measured.** It runs the same Go code as a Linux legacy build,
   so the legacy column is what to expect there, but the scan has not been run
   on it. Linux and Windows are measured.
-- **Windows is measured, and differs in two ways.** Every entry point the
-  table calls *Protected* leaves nothing there either, and the *Protected at
-  rest only* rows leave the same copies as a Linux legacy build. But: locked
-  pages are readable by any process with `PROCESS_VM_READ` (there is no
-  `memfd_secret` equivalent), so the scan finds the buffers' own contents and
-  counts them as locked hits — the row "another process reading this one's
-  memory" is weaker there, as it says. And `Scrub` cannot block Go's
-  asynchronous preemption on Windows, because there is no signal to block, so
-  a preemption inside a window saves the register file where the window does
-  not reach. The general-purpose registers go onto the goroutine's own stack,
-  which the window does burn. The vector registers do not: `asyncPreempt`
-  writes them to a per-P scratch buffer, and the runtime copies that into a
-  block it allocates off-heap (`runtime/preempt_xreg.go`, go1.26 and go1.27).
-  Neither is cleared once the state has been restored — the scratch lives in
-  the P, which never dies, and the block is off-heap, so even a runtime/secret
-  build does not erase it, because its erasure is of heap objects the collector
-  finds unreachable. Only the next preemption on that P overwrites them. A
-  control that deliberately spins inside a window with a secret in registers
-  leaves about thirty such copies, and they survive collection and `Destroy`.
-  This is not merely theoretical for real entry points: `X25519Key`'s
-  `SharedSecret` — microseconds of work — was caught by it about once in a
-  hundred runs of that scenario under load, and once in CI, which is how the
-  mechanism above came to be measured rather than assumed. Nothing in this
-  module can prevent it: the memory is the runtime's, and reaching it needs no
-  cooperation from the code being preempted. If that matters for your process,
-  run it with `GODEBUG=asyncpreemptoff=1`, which removes the mechanism
-  altogether, and keep windows short. The scan's own Windows victims now run
-  that way for every scenario except the three that exist to observe a
+- **Windows is measured, and differs in two ways.** Every entry point the table
+  calls *Protected* leaves nothing there either, and the *Protected at rest
+  only* rows leave the same copies as a Linux legacy build. But: locked pages
+  are readable by any process with `PROCESS_VM_READ` (there is no `memfd_secret`
+  equivalent), so the scan finds the buffers' own contents and counts them as
+  locked hits — the row "another process reading this one's memory" is weaker
+  there, as it says. And `Scrub` cannot block Go's asynchronous preemption on
+  Windows, because there is no signal to block, so a preemption inside a window
+  saves the register file where the window does not reach. The general-purpose
+  registers go onto the goroutine's own stack, which the window does burn. The
+  vector registers do not: `asyncPreempt` writes them to a per-P scratch buffer,
+  and the runtime copies that into a block it allocates off-heap
+  (`runtime/preempt_xreg.go`, go1.26 and go1.27). Neither is cleared once the
+  state has been restored — the scratch lives in the P, which never dies, and
+  the block is off-heap, so even a runtime/secret build does not erase it,
+  because its erasure is of heap objects the collector finds unreachable. Only
+  the next preemption on that P overwrites them. A control that deliberately
+  spins inside a window with a secret in registers leaves about thirty such
+  copies, and they survive collection and `Destroy`. It happens to real entry
+  points: `X25519Key`'s `SharedSecret`, microseconds of work, was caught by it
+  about once in a hundred runs of that scenario under load. Nothing in this
+  module can prevent it, because the memory is the runtime's. If that matters
+  for your process, run it with `GODEBUG=asyncpreemptoff=1`, which removes the
+  mechanism altogether, and keep windows short. The scan's own Windows victims
+  run that way for every scenario except the three that exist to observe a
   preemption, so that what it reports is this module rather than the platform,
   while the platform's cost stays measured by those three.
 - **What it cannot search for.** ML-DSA's per-signature secrets (random,
@@ -247,8 +244,8 @@ Its limits, which are the limits of the levels above:
 ## Choosing
 
 - **Signing:** Ed25519 and ML-DSA (`MLDSASigner`, Go 1.27+) are protected;
-  ECDSA and RSA are not beyond at-rest custody, and that is settled rather than
-  pending — see below. CNSA 2.0 specifies ML-DSA-87. Keys that must
+  ECDSA and RSA are not beyond at-rest custody
+  ([why](#rsa-and-ecdsa-stay-gated)). CNSA 2.0 specifies ML-DSA-87. Keys that must
   be ECDSA or RSA — a WebPKI certificate, UEFI Secure Boot's RSA-2048, a TPM
   policy key — belong in an HSM, a TPM, or a KMS, or in a short-lived process
   that loads the key, signs, and exits.

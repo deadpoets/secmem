@@ -1,15 +1,12 @@
 # Contributing to secmem
 
-Thanks for considering it. This document exists so a contribution has the
-best odds of merging on the first pass — read it before opening a PR, not
-after CI fails.
+Bug fixes, hardening, tests and documentation corrections are welcome.
 
 ## Before you write code
 
 For anything beyond a small, obvious fix (typo, off-by-one, a missing test),
-open an issue first describing what you want to change and why. secmem's bar
-is correctness and honesty about guarantees, not feature count — a design
-discussion up front saves a rewritten PR later.
+open an issue first describing what you want to change and why. A short design
+discussion can save a rewritten PR.
 
 ## Governance
 
@@ -17,19 +14,15 @@ secmem is BDFL-maintained. **Contributed PRs require an approving review from
 [@deadpoets](https://github.com/deadpoets)** — enforced by `CODEOWNERS` plus
 branch protection, not by convention.
 
-Nothing reaches `main` except through a PR that passes every required check,
-on a branch that also requires signed commits and linear history. The required
-set covers linux/macOS/Windows, arm64, 386, `GOEXPERIMENT=runtimesecret`, the
-no-heap-escape gates, the key residue scans, cross-compilation, the examples,
-the API-compatibility report and secret scanning. The list itself lives in the
-repository's branch protection settings and is not repeated here, where a
-count went stale; not every job in `ci.yml` is on it.
+Changes reach `main` through a PR that passes every required check, on a branch
+that also requires signed commits and linear history. The required set covers
+Linux, macOS, Windows, arm64, 386, `GOEXPERIMENT=runtimesecret`, the
+no-heap-escape gates, the key residue scans, cross-compilation, the examples and
+secret scanning. The exact list is in the branch protection settings; not every
+job in `ci.yml` is on it.
 
 This is a single-maintainer project, and GitHub does not permit self-approval,
-so the maintainer's own PRs are gated by that matrix rather than by a second
-reviewer. Stated plainly, because claiming a review gate that cannot exist is
-exactly the kind of unverifiable assurance this project refuses to make about
-its own memory guarantees.
+so the maintainer's own PRs are gated by the checks and not by a second reviewer.
 
 ## Workflow
 
@@ -43,9 +36,9 @@ its own memory guarantees.
    make lint   # golangci-lint + staticcheck
    make vuln   # govulncheck
    ```
-   CI runs the same checks (plus the cross-platform matrix and a secret
-   scan) on every PR — running them locally first is faster than the
-   round-trip.
+   CI runs the same checks on every PR, plus the other platforms and a secret
+   scan. If your change touches the examples, also run `make examples` (Linux
+   and macOS only).
 4. **Sign your commits.** `main` requires verified signatures. GPG or SSH
    signing both work:
    ```sh
@@ -53,18 +46,17 @@ its own memory guarantees.
    git config gpg.format ssh                        # or leave unset for GPG
    git config user.signingkey ~/.ssh/your_key.pub    # SSH signing key
    ```
-   The signature requirement is enforced by branch protection on `main`,
-   and GitHub's own squash-merge signs the commit it lands there. An
-   unsigned PR branch therefore does not block merging; a signed one makes
-   the history easier to audit.
+   GitHub signs the squashed commit it puts on `main`, but it also checks the
+   commits on your branch, and [an unsigned one can block the
+   merge](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches#require-signed-commits).
 5. Open the PR against `main`. Fill in the template — it's short on purpose.
 6. Address review feedback as new commits (don't force-push mid-review;
    squash happens automatically at merge).
 
 ## What a good change looks like here
 
-secmem's honesty contract (see [README.md](README.md#honesty-first)) extends
-to contributions:
+The rules in the README's [Honesty first](README.md#honesty-first) apply to
+contributions:
 
 - **A guarantee you add must be backed by a test that actually exercises
   it** — a claim in a doc comment with no corresponding test doesn't merge.
@@ -135,14 +127,14 @@ decision, and the decision is yours, not the tool's:
    is the only thing it reports. When the copied paths did not change at
    all, there is nothing to review: `go run ./internal/forkcheck -update`
    advances `unchanged_through` by itself.
-2. If it touches the algorithm, port it by hand. The fork's differential
-   tests against upstream (`TestMatchesUpstream` in `internal/argon2` and
-   `internal/scrypt`, `TestBlowfish_MatchesUpstream`) and its RFC vectors
-   are what tell you the port is faithful; run them before and after. Then move `fork_point` in
-   `forks.json` **and** the prose that states it — the manifest lists those
-   files, and `forks_test.go` fails while any of them disagrees. Drop any
-   `reviewed` entries at or below the new fork point; the manifest will not
-   load while one is left.
+2. If it touches the algorithm, port it by hand. The fork's differential tests
+   against upstream (`TestMatchesUpstream` in `internal/argon2` and
+   `internal/scrypt`, `TestBlowfish_MatchesUpstream`) and its RFC vectors are
+   what tell you the port is faithful; run them before and after. Then move
+   `fork_point` in `forks.json` **and** the prose that states it — the manifest
+   lists those files, and `forks_test.go` fails while any of them disagrees.
+   Drop any `reviewed` entries at or below the new fork point; the manifest will
+   not load while one is left.
 3. If it is a fix for a vulnerability, treat it as a security fix in this
    module, not as housekeeping: [SECURITY.md](SECURITY.md) applies, and the
    release that carries it says so.
@@ -150,15 +142,13 @@ decision, and the decision is yours, not the tool's:
 **Never** resolve a drift report by moving `fork_point` without porting the
 change, or by advancing `unchanged_through` past a change without a
 `reviewed` entry for it. The fields mean "taken from X, upstream's changes
-through R read and not ported, and nothing further through Y"; editing them
-to silence a job turns the one record of what this module actually contains
-into a lie.
+through R read and not ported, and nothing further through Y", and they are the
+only record of what the copies contain.
 
 **What none of this covers.** `govulncheck` reads a module's dependency
 graph, and a fork is not in one: an advisory against x/crypto's `argon2`
-would never be reported against this module by the `vuln` job. That is what
-Fork Watch's advisory query is for, and it is the single best argument for
-keeping the fork list as short as it is.
+would never be reported against this module's copy by the `vuln` job. That is
+what Fork Watch's advisory query is for.
 
 ## Reporting a security issue
 

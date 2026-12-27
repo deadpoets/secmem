@@ -1,19 +1,19 @@
 # secmem-lint
 
 A [`go/analysis`](https://pkg.go.dev/golang.org/x/tools/go/analysis) linter that
-checks [secmem](https://github.com/deadpoets/secmem)'s borrowing-closure
-discipline at **compile time**.
+finds common ways a secret escapes from
+[secmem](https://github.com/deadpoets/secmem), as a `go vet` tool.
 
-secmem hands a secret's bytes to your code only inside a borrowing closure — the
-argument to `SecureBuffer.WithBytes` / `WithBytesErr`, `ArenaSlot.WithBytes` /
-`WithBytesErr`, `Secret.WithBytes` (and `WithScalar` / `WithSeed` / `WithDER` in
-`secmem-crypto`). That slice is valid **only** for the duration of the closure
-and must not be stored, copied into an escaping value, sent to another
-goroutine, or otherwise allowed to outlive the call. secmem documents that rule
-and tests it for its own code at run time; this analyzer looks for the common
-ways **your code** breaks it, so those fail to build instead of leaking a
-secret to the heap. It detects a bounded set of shapes (listed below) — it is
-not a proof that nothing escapes.
+secmem hands a secret's bytes to your code only inside a callback, called a
+*borrowing closure* in this page — the argument to `SecureBuffer.WithBytes` /
+`WithBytesErr`, `ArenaSlot.WithBytes` / `WithBytesErr`, `Secret.WithBytes` (and
+`WithScalar` / `WithSeed` / `WithDER` in `secmem-crypto`). That slice is valid
+**only** for the duration of the closure and must not be stored, copied into an
+escaping value, sent to another goroutine, or otherwise allowed to outlive the
+call. secmem documents that rule and tests it for its own code at run time; this
+analyzer looks for the common ways **your code** breaks it. It detects a bounded
+set of shapes, listed below. A clean run does not prove that nothing escapes,
+and it does not fail `go build`: run it in CI.
 
 It is a standalone module that depends only on `golang.org/x/tools` and imports
 neither secmem module, so it never enters your library's dependency graph.
@@ -31,10 +31,9 @@ go vet -vettool=$(command -v secmem-lint) ./...
 go vet -vettool=$(command -v secmem-lint) -strict ./...   # plus the opt-in checks
 ```
 
-It exits non-zero when it finds anything, so it drops straight into CI or a
-pre-commit hook. `go vet` forwards flags it does not own to the vettool, so the
-analyzer's `-strict` is passed as written. The exported `Analyzer` can also be
-embedded in a golangci-lint module plugin.
+It exits non-zero when it finds anything. `go vet` forwards flags it does not
+own to the vettool, so the analyzer's `-strict` is passed as written. The
+exported `Analyzer` can also be embedded in a golangci-lint module plugin.
 
 ## What it looks at
 
@@ -230,5 +229,5 @@ silent — by default — wherever it cannot decide. Specifically it does **not*
   through a method value bound to several receivers, whose identity it
   declines to guess.
 
-It reports where a secret provably leaves the closure in one of the shapes
-above — not everywhere one might.
+A finding can be a false positive (see the provenance item above), and a missing
+finding is not evidence of safety.
