@@ -65,6 +65,14 @@ mark the stability commitment.
 - **`secmem-lint`: R1 covers the new `Marshal` methods**: calling one inside the
   same key's `WithSeed` is reported.
 
+### Fixed
+
+- **`secmem-crypto`: `GenerateDicewarePassphrase` left the random bytes that
+  chose each word on the heap**, two per word, in builds without
+  `GOEXPERIMENT=runtimesecret`. `crypto/rand.Int` reads them into a slice of its
+  own. They are now read into the locked buffer and wiped with its tail; the same
+  random bytes still give the same passphrase. Affected: every earlier release.
+
 ## [secmem-crypto/v0.12.0] - 2026-12-26
 
 Post-quantum keys, and a fix every program on a build without

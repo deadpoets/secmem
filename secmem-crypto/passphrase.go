@@ -11,7 +11,8 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"math/big"
+	"io"
+	"math/bits"
 	"strings"
 	"sync"
 
@@ -97,23 +98,43 @@ func selectWord(slot []byte, words wordList, idx int64) int {
 	return n
 }
 
-// drawWordIndex draws a uniform index in [0, bound) with crypto/rand — one
-// [rand.Int] call (which rejection-samples internally), exactly as the previous list[idx]
-// implementation did, so the same random bytes still select the same word.
-// The big.Int the draw lands in is zeroed before it is dropped.
-func drawWordIndex(bound int64) (int64, error) {
-	v, err := rand.Int(rand.Reader, big.NewInt(bound))
-	if err != nil {
-		return 0, err
+// drawScratch is the room a draw needs, and more than any wordlist's index.
+const drawScratch = 8
+
+// drawWordIndex draws a uniform index in [0, bound) from crypto/rand, reading
+// the random bytes into scratch.
+func drawWordIndex(scratch []byte, bound int64) (int64, error) {
+	return uniformIndex(rand.Reader, scratch, bound)
+}
+
+// uniformIndex is [rand.Int] for a bound that fits an int64, by the same
+// rejection sampling, so the same random bytes give the same index. rand.Int
+// reads them into a heap slice nothing outside it can wipe, and each draw names
+// a word; this reads them into scratch, which the caller keeps in locked memory
+// and wipes. scratch must have [drawScratch] bytes.
+func uniformIndex(r io.Reader, scratch []byte, bound int64) (int64, error) {
+	if bound < 1 || len(scratch) < drawScratch {
+		return 0, fmt.Errorf("internal error: draw below %d with %d bytes of scratch", bound, len(scratch))
 	}
-	idx := v.Int64()
-	wipeBigInt(v)
-	return idx, nil
+	n := bits.Len64(uint64(bound - 1)) //nolint:gosec // G115: bound >= 1
+	random := scratch[:(n+7)/8]
+	for {
+		if _, err := io.ReadFull(r, random); err != nil {
+			return 0, err
+		}
+		var v uint64
+		for _, b := range random {
+			v = v<<8 | uint64(b)
+		}
+		v &= 1<<n - 1
+		if v < uint64(bound) { //nolint:gosec // G115: bound >= 1
+			return int64(v), nil //nolint:gosec // G115: v < bound
+		}
+	}
 }
 
 // GenerateDicewarePassphrase draws n words uniformly at random — via
-// crypto/rand, one unbiased draw per word (crypto/rand.Int, which
-// rejection-samples internally) — from the 7776-word EFF
+// crypto/rand, one unbiased, rejection-sampled draw per word — from the 7776-word EFF
 // long wordlist (~12.9 bits of entropy per word: log2(7776)), joins them
 // with single spaces, and writes the result directly into a fresh
 // SecureBuffer the caller owns and must Destroy. n must be >= 1; the EFF's
@@ -127,19 +148,17 @@ func drawWordIndex(bound int64) (int64, error) {
 // a joined heap string, or a []byte anywhere else, and the reads of the
 // shared wordlist do not reveal which entries were chosen. The buffer is
 // allocated for n longest words and trimmed to the real length with
-// [secmem.SecureBuffer.Truncate], which wipes the unused tail. Selection and
-// assembly run inside one [secmem.ScrubErr]-guarded region, so the draw's
-// transient big.Int and the call-stack residue are erased on runtimesecret
-// builds, the same discipline [HMACInto] and
-// [Ed25519Signer.MarshalOpenSSHPrivateKey] apply to their own heap transits.
+// [secmem.SecureBuffer.Truncate], which wipes the unused tail and with it the
+// random bytes of the draws, which are read into that same buffer. Selection and
+// assembly run inside one [secmem.ScrubErr] window, which wipes the stack and
+// registers the indices passed through.
 //
-// Honesty caveat — what is not hidden: the draw itself (crypto/rand's
-// rejection sampling, and the index in the transient big.Int) and the
-// write offsets inside the SecureBuffer, which advance by each chosen
-// word's length. Those writes land in process-private locked memory, not in
-// a shared page, so they are outside the shared-table channel the
-// constant-access-pattern gather closes; they could at most leak cumulative word lengths to an observer
-// already co-resident on the core, which the threat model excludes.
+// What is not hidden: how many random bytes the rejection sampling took, and
+// the write offsets inside the SecureBuffer, which advance by each chosen word's
+// length. Those writes land in process-private locked memory, not in a shared
+// page, so they are outside the shared-table channel the constant-access-pattern
+// gather closes; they could at most leak cumulative word lengths to an observer
+// sharing the core, which the threat model excludes.
 //
 // opts may carry [BufferOptions] for the returned buffer.
 func GenerateDicewarePassphrase(n int, opts ...Option) (*secmem.SecureBuffer, error) {
@@ -149,7 +168,7 @@ func GenerateDicewarePassphrase(n int, opts ...Option) (*secmem.SecureBuffer, er
 // generateDiceware is [GenerateDicewarePassphrase] with the wordlist and the
 // draw injected, so tests can pin the output for fixed random bytes and
 // observe the access pattern without a package-level seam.
-func generateDiceware(b bufferOptions, n int, words wordList, draw func(bound int64) (int64, error)) (*secmem.SecureBuffer, error) {
+func generateDiceware(b bufferOptions, n int, words wordList, draw func(scratch []byte, bound int64) (int64, error)) (*secmem.SecureBuffer, error) {
 	if n < 1 {
 		return nil, fmt.Errorf("secmemcrypto: generate diceware passphrase: n must be >= 1, got %d", n)
 	}
@@ -164,18 +183,20 @@ func generateDiceware(b bufferOptions, n int, words wordList, draw func(bound in
 
 	var out *secmem.SecureBuffer
 	err := secmem.ScrubErr(func() error {
-		// Room for n longest words plus separators; the length actually
+		// Room for n longest words plus separators, and at the end for the
+		// random bytes of a draw, which Truncate wipes; the length actually
 		// used is only known once the words are chosen, and choosing them
 		// outside the buffer is what this function exists to avoid.
-		buf, err := b.newEmptyBuffer(n*maxLen + (n - 1))
+		buf, err := b.newEmptyBuffer(n*maxLen + (n - 1) + drawScratch)
 		if err != nil {
 			return fmt.Errorf("secmemcrypto: allocate passphrase buffer: %w", err)
 		}
 		total := 0
 		if err := buf.WithBytesErr(func(dst []byte) error {
+			scratch := dst[len(dst)-drawScratch:]
 			pos := 0
 			for i := range n {
-				idx, err := draw(int64(count))
+				idx, err := draw(scratch, int64(count))
 				if err != nil {
 					return err
 				}

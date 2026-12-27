@@ -8,6 +8,8 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+
+	"github.com/deadpoets/secmem"
 )
 
 // countingWordList wraps a wordList and counts reads of each entry, so a
@@ -90,18 +92,65 @@ func equalInts(a, b []int) bool {
 	return true
 }
 
-// shakeDraw returns a draw function that feeds rand.Int from a SHAKE128
-// stream seeded with seed: a deterministic stand-in for crypto/rand that
-// exercises the exact rand.Int call the production draw makes.
-func shakeDraw(seed string) func(bound int64) (int64, error) {
+// shakeDraw returns a draw function that feeds uniformIndex from a SHAKE128
+// stream seeded with seed: a deterministic stand-in for crypto/rand that runs
+// the code of the production draw.
+func shakeDraw(seed string) func(scratch []byte, bound int64) (int64, error) {
 	r := sha3.NewSHAKE128()
 	r.Write([]byte(seed))
-	return func(bound int64) (int64, error) {
-		v, err := rand.Int(r, big.NewInt(bound))
-		if err != nil {
-			return 0, err
+	return func(scratch []byte, bound int64) (int64, error) {
+		return uniformIndex(r, scratch, bound)
+	}
+}
+
+// TestUniformIndex_IsRandInt: the draw takes the same bytes from the stream as
+// crypto/rand.Int and returns the same value, for bounds on either side of each
+// byte and bit boundary.
+func TestUniformIndex_IsRandInt(t *testing.T) {
+	t.Parallel()
+	scratch := make([]byte, drawScratch)
+	for _, bound := range []int64{1, 2, 3, 127, 128, 129, 255, 256, 257, 7776, 65535, 65536, 65537, 1 << 40, 1<<62 + 1, 1<<63 - 1} {
+		a, b := sha3.NewSHAKE128(), sha3.NewSHAKE128()
+		for range 200 {
+			got, err := uniformIndex(a, scratch, bound)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := rand.Int(b, big.NewInt(bound))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want.Int64() {
+				t.Fatalf("bound %d: drew %d, rand.Int %d", bound, got, want)
+			}
 		}
-		return v.Int64(), nil
+	}
+	for _, bound := range []int64{0, -1} {
+		if _, err := uniformIndex(rand.Reader, scratch, bound); err == nil {
+			t.Errorf("bound %d was accepted", bound)
+		}
+	}
+	if _, err := uniformIndex(rand.Reader, scratch[:drawScratch-1], 7776); err == nil {
+		t.Error("a short scratch was accepted")
+	}
+}
+
+// TestDrawWordIndex_AllocatesNothing: a draw names a word, so its random bytes
+// must not reach the heap. With rand.Int each draw left two there.
+func TestDrawWordIndex_AllocatesNothing(t *testing.T) {
+	buf, err := secmem.NewEmptyBuffer(drawScratch)
+	if err != nil {
+		t.Skipf("no secure memory: %v", err)
+	}
+	defer buf.Destroy()
+	if err := buf.WithBytesErr(func(scratch []byte) error {
+		var drawErr error
+		if n := testing.AllocsPerRun(200, func() { _, drawErr = drawWordIndex(scratch, 7776) }); n != 0 {
+			t.Errorf("%v allocations per draw", n)
+		}
+		return drawErr
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -189,12 +238,12 @@ func TestGenerateDicewarePassphrase_TrimsToExactLength(t *testing.T) {
 // error path: the error propagates and no buffer is returned.
 func TestGenerateDicewarePassphrase_DrawFailureLeavesNoBuffer(t *testing.T) {
 	t.Parallel()
-	failing := func(int64) (int64, error) { return 0, io.ErrUnexpectedEOF }
+	failing := func([]byte, int64) (int64, error) { return 0, io.ErrUnexpectedEOF }
 	if buf, err := generateDiceware(nil, 3, stringWordList(effWords()), failing); err == nil || buf != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("generateDiceware with a failing draw = (%v, %v), want (nil, error)", buf, err)
 	}
-	outOfRange := func(bound int64) (int64, error) { return bound, nil }
+	outOfRange := func(_ []byte, bound int64) (int64, error) { return bound, nil }
 	if buf, err := generateDiceware(nil, 3, stringWordList(effWords()), outOfRange); err == nil || buf != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("generateDiceware with an out-of-range draw = (%v, %v), want (nil, error)", buf, err)
