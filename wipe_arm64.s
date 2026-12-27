@@ -7,7 +7,7 @@
 //                SYS #3, C7, C14, #1 — usable from EL0 (unprivileged) only
 //                where the OS sets SCTLR_EL1.UCI; otherwise it traps. Linux
 //                and macOS set it, and this routine runs there in CI. It has
-//                never been executed on windows/arm64 (see WINDOWS.md).
+//                never been executed on windows/arm64 (see docs/windows.md).
 //   DSB ISH    — Data Synchronization Barrier, Inner Shareable
 //   ISB SY     — Instruction Synchronization Barrier, full system
 //

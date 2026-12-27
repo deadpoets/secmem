@@ -1,8 +1,8 @@
 # secmem design
 
 This document explains why secmem is built the way it is: which mechanisms it
-uses, what each one buys, and what it costs. [THREAT-MODEL.md](THREAT-MODEL.md)
-says what is and is not defended, and [TESTING.md](TESTING.md) how each claim is
+uses, what each one buys, and what it costs. [threat-model.md](threat-model.md)
+says what is and is not defended, and [testing.md](testing.md) how each claim is
 tested.
 
 There is no single defence. A secret in memory is exposed to swap, to crash
@@ -48,7 +48,7 @@ lock, guard, or change the protection of the page it sits on, because the
 page is shared with whatever else the allocator placed there and the runtime,
 not you, decides what happens to it. Copies on a goroutine's stack do move: the
 runtime copies a stack when it grows or shrinks, and does not wipe the old one
-(see [THREAT-MODEL.md](THREAT-MODEL.md#why-the-stack-specifically)).
+(see [threat-model.md](threat-model.md#why-the-stack-specifically)).
 
 secmem therefore allocates secret memory with `mmap` (Unix) or
 `VirtualAlloc` (Windows), entirely outside the Go heap. The GC never scans
@@ -60,7 +60,7 @@ secmem controls its lifetime, which is what makes wiping it meaningful.
 
 It is also why the API has no method that returns the backing slice. The
 borrowing methods (`WithBytes`, `WithBytesErr`) lend it inside a closure. Nothing
-in Go stops a closure from keeping or copying it. [`secmem-lint`](secmem-lint/)
+in Go stops a closure from keeping or copying it. [`secmem-lint`](../secmem-lint/)
 finds the common ways that happens, not all of them.
 
 The cost is that constructing secure memory is a syscall, not a bump
@@ -76,13 +76,13 @@ is a plaintext secret written to persistent storage, outliving the process and
 often surviving a reboot. `mlock` (Unix) and `VirtualLock` (Windows) keep the
 pages in RAM so they are not written there. Windows drops the lock when a page
 is made no-access, which matters for a sealed or closed buffer (see
-[WINDOWS.md](WINDOWS.md)). Neither lock covers hibernation, which writes RAM to
+[windows.md](windows.md)). Neither lock covers hibernation, which writes RAM to
 disk: see
-[THREAT-MODEL.md](THREAT-MODEL.md#what-secmem-does-not-protect-against--on-any-platform).
+[threat-model.md](threat-model.md#what-secmem-does-not-protect-against--on-any-platform).
 
 On Linux, where it is available, secmem prefers `memfd_secret` (Linux 5.14 or
 later; before 6.5 it [has to be switched
-on](ENVIRONMENTS.md#is-memfd_secret-live-and-how-to-turn-it-on)). This is
+on](linux-environments.md#is-memfd_secret-live-and-how-to-turn-it-on)). This is
 stronger than mlock in kind, not degree: the pages are removed from the kernel's
 direct map, which means they are excluded from swap *and* are unreadable through
 `/proc/<pid>/mem`, ptrace, and process core dumps, even by root. Code running in
@@ -144,7 +144,7 @@ The design intent is the "dormant-key pattern": a long-lived secret (an SSH
 agent's key, a service's signing key) spends almost all of its life sealed, and
 is unsealed only for the microseconds of an actual use, under a lock, then
 resealed — including on error paths. The
-[`hardened-ssh-agent`](examples/hardened-ssh-agent/) example is this pattern
+[`hardened-ssh-agent`](../examples/hardened-ssh-agent/) example is this pattern
 carrying a real workload. Seal is explicitly *not* a defense against code
 executing in the process (it can call `Unseal` itself) or cold-boot capture (the
 prekey is in RAM too, and on Windows so is the kernel's key); it shrinks the
@@ -219,7 +219,7 @@ bypass the methods. Two layers for one property, because they cover different
 bypasses. The one write the flag cannot intercept is a write through the
 slice a borrow hands out (`WithBytes`): the accessor cannot know what the
 closure will do, so that write reaches the page and faults — the documented
-exception, see PITFALLS.md §5.
+exception, see pitfalls.md §5.
 
 Because the flag is the source of truth, it is preserved across a seal cycle:
 `Seal` lifts the `PROT_READ` protection for the moment it must write (it
@@ -227,7 +227,7 @@ encrypts in place), and `Unseal` re-applies it — so a
 read-only buffer that spends hours sealed is still read-only when it wakes,
 and the physical page protection always matches the flag.
 
-`FuzzBufferLifecycle` and [`securebuf_readonly_test.go`](securebuf_readonly_test.go)
+`FuzzBufferLifecycle` and [`securebuf_readonly_test.go`](../securebuf_readonly_test.go)
 test this.
 
 ## Why the wipe is architecture assembly with a cache flush
@@ -247,7 +247,7 @@ still read the old bytes. What the flush changes is *when the zeros reach DRAM*:
 until they do, the physical cells still hold the secret, and that is visible
 only to something that reads memory without going through the cache hierarchy —
 a DMA-capable device, or a cold-boot capture of the modules.
-[THREAT-MODEL.md](THREAT-MODEL.md) puts full-RAM capture out of scope (no
+[threat-model.md](threat-model.md) puts full-RAM capture out of scope (no
 userspace scheme survives it), so the flush is defence in depth against a threat
 the model does not otherwise cover, bought for a few hundred cycles per page. On
 platforms without the assembly path, the wipe falls back to a barriered store
@@ -287,7 +287,7 @@ protection helps with that. So the types answer the interfaces that `fmt`,
 `{}` under `encoding/json`. So the default, laziest thing a developer can do
 (`log.Printf("%v", secret)`) is already safe. `Secret`'s `MarshalJSON`
 deliberately *redacts* rather than *erroring*: a caller who ignores the error
-still cannot leak. The separate [`redact`](redact/) package extends this to
+still cannot leak. The separate [`redact`](../redact/) package extends this to
 arbitrary log output with a `slog.Handler` that sanitizes strings that look like
 a credential or have high entropy. It works on patterns, so it misses a secret
 that looks like ordinary text. Encoders the types do not implement, such as
@@ -301,7 +301,7 @@ Linux-only, the cache-flushing wipe is amd64/arm64 only, and Windows excludes
 memory from WER dumps where Linux uses `MADV_DONTDUMP`. `Capabilities` reports
 which protections one allocation got, `Probe()` what the machine provides,
 `Warnings()` what is missing, and the [platform
-matrix](README.md#the-platform-guarantee-matrix) what to expect.
+matrix](../README.md#the-platform-guarantee-matrix) what to expect.
 
 ## The stack, in one view
 
@@ -342,4 +342,4 @@ matrix](README.md#the-platform-guarantee-matrix) what to expect.
 The rows are not independent of each other. A complete copy of RAM defeats most
 of them at once, and code running in the process defeats all of them. What they
 have in common is that a platform that cannot provide one says so, except where
-[THREAT-MODEL.md](THREAT-MODEL.md) states a limit that cannot be detected.
+[threat-model.md](threat-model.md) states a limit that cannot be detected.

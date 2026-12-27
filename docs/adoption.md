@@ -4,10 +4,10 @@ secmem protects what you put in it. Adopting it means deciding what that is,
 finding every place a secret enters or leaves the process, and sizing the
 locked-memory budget so that no allocation is refused in production. This guide
 covers those steps, then the startup order and the CI checks. Read the
-[threat model](THREAT-MODEL.md) first: it says what secmem does and does not
+[threat model](threat-model.md) first: it says what secmem does and does not
 defend against. The function names are those of `v1.0.0-rc.5`; `v0.8` differs in a
 few places, and some functions named here are in no release yet. The README
-[lists both](README.md#install).
+[lists both](../README.md#install).
 
 ## 1. Inventory the secrets
 
@@ -37,7 +37,7 @@ Two sources deserve a note of their own:
   or a secret manager.
 - **Documents.** A secret inside a decoded JSON or YAML document lands on the
   heap as a string unless the field's type puts it somewhere else. That is
-  [pitfall 9](PITFALLS.md#9-leaving-a-secret-inside-a-decoded-document).
+  [pitfall 9](pitfalls.md#9-leaving-a-secret-inside-a-decoded-document).
 
 ## 2. Classify each secret: INTERNAL or EXTERNAL
 
@@ -58,9 +58,9 @@ way, because each borrow then costs about 2 µs instead of about 13 ns, which is
 invisible under an RSA signature and several times the cost of a short HMAC. Do
 not put it on per-request or per-session keys. On Windows use `Seal` for a
 dormant key instead: a closed-at-rest page there is not locked and holds
-plaintext, where a sealed one holds ciphertext ([WINDOWS.md](WINDOWS.md)).
+plaintext, where a sealed one holds ciphertext ([windows.md](windows.md)).
 
-[PROTECTION.md](PROTECTION.md) lists, per key type, how far this holds and
+[protection.md](protection.md) lists, per key type, how far this holds and
 what stays open.
 
 RSA and ECDSA keys are the exception. The standard library has no in-place API
@@ -139,7 +139,7 @@ Two shapes to look for on the map:
   you write a crossing of your own, the window is likewise yours to open,
   and the constraints in the `Scrub` doc apply: no goroutines, no writes to
   globals or caches
-  ([pitfall 10](PITFALLS.md#10-writing-to-globals-or-caches-inside-a-scrub-window)).
+  ([pitfall 10](pitfalls.md#10-writing-to-globals-or-caches-inside-a-scrub-window)).
 
 ## 4. Size the locked-memory budget
 
@@ -250,7 +250,7 @@ Then set it:
   is small enough that a 1 MiB buffer was refused on a stock workstation.
   `EnsureMemlockLimit` raises it and reports what it got.
 
-[ENVIRONMENTS.md](ENVIRONMENTS.md) records the measured behaviour under root,
+[linux-environments.md](linux-environments.md) records the measured behaviour under root,
 non-root and containers.
 
 ## 5. Startup and shutdown order
@@ -274,11 +274,11 @@ Before the first secret exists:
    In a program that runs in a terminal and does not reload on SIGHUP, name
    `syscall.SIGHUP` too, or closing the terminal ends it without a wipe.
    SIGKILL, the OOM killer, `os.Exit`, `log.Fatal` and a crash do not ([pitfall
-   4](PITFALLS.md#4-forgetting-to-destroy-or-destroying-at-the-wrong-time)).
+   4](pitfalls.md#4-forgetting-to-destroy-or-destroying-at-the-wrong-time)).
 
 Turn off hibernation on a machine that holds secrets you care about: it writes
 RAM to disk, locked pages included. See
-[THREAT-MODEL.md](THREAT-MODEL.md#what-secmem-does-not-protect-against--on-any-platform).
+[threat-model.md](threat-model.md#what-secmem-does-not-protect-against--on-any-platform).
 
 Then load the secrets, in the order the boundary map says: file into buffer,
 document field into buffer, password into key. On shutdown, `Destroy` each

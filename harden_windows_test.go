@@ -70,7 +70,7 @@ func TestWERExclusion_Reported(t *testing.T) {
 // returns S_OK for a block WER holds and ERROR_NOT_FOUND for one it does
 // not. A control block that was never registered pins the distinction; the
 // secret area must then read as registered. This proves the registration
-// exists, not that a dump would honour it; TESTING.md says so.
+// exists, not that a dump would honour it; docs/testing.md says so.
 func TestWERExclusion_RegisteredWithWER(t *testing.T) {
 	t.Parallel()
 	page := uintptr(os.Getpagesize())

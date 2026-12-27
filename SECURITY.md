@@ -14,12 +14,14 @@ separately.
 Once `secmem` v1.0.0 is released, `v0.8` gets security fixes for another 90 days
 and then no more. The date will be stated here.
 
-[CHANGELOG.md](CHANGELOG.md) lists what each release fixed.
+The changelogs of [the core](CHANGELOG.md#security-fixes) and
+[secmem-crypto](secmem-crypto/CHANGELOG.md#security-fixes) list every security fix and the
+versions it affects.
 
 ## Audit status
 
 secmem has **not** had an independent third-party security audit. The project's
-own tests are described in [TESTING.md](TESTING.md).
+own tests are described in [docs/testing.md](docs/testing.md).
 
 ## Reporting a vulnerability
 
@@ -48,10 +50,10 @@ In scope:
   is not, or where `WithInsecureFallback()` is *not* required but a secret
   ends up on the unprotected heap anyway.
 - A copy of key material left outside locked memory by an entry point that
-  [PROTECTION.md](PROTECTION.md) calls *Protected*.
+  [docs/protection.md](docs/protection.md) calls *Protected*.
 
 Out of scope: the limits listed in
-[THREAT-MODEL.md](THREAT-MODEL.md#what-secmem-does-not-protect-against--on-any-platform),
+[docs/threat-model.md](docs/threat-model.md#what-secmem-does-not-protect-against--on-any-platform),
 such as cold-boot capture, a privileged reader on a platform without
 `memfd_secret`, or code already running inside your process. If you think one of
 them is wrong or can be closed, open a public issue.

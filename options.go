@@ -50,7 +50,7 @@ func WithInsecureFallback() Option {
 // Seal fail. Raise the budget with [EnsureMemlockLimit] first; take this
 // option only when that is not available. It is a per-buffer, visible
 // choice, reported by [Capabilities.UnauthenticatedSeal] and named by
-// [Capabilities.Warnings]. See THREAT-MODEL.md on Rowhammer and RAMBleed for
+// [Capabilities.Warnings]. See docs/threat-model.md on Rowhammer and RAMBleed for
 // what it gives up.
 func WithUnauthenticatedSeal() Option {
 	return func(c *config) { c.unauthenticatedSeal = true }

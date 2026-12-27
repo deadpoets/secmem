@@ -21,7 +21,7 @@
 // downgrade of the wipe guarantee.
 //
 // Measured 64 on every level of every box the suite has run on: Cortex-A78AE
-// (Tegra 234), Cortex-A53 (RK3328), and x86_64. See KERNELS.md.
+// (Tegra 234), Cortex-A53 (RK3328), and x86_64. See docs/kernels.md.
 
 package secmem
 

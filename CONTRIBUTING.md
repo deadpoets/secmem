@@ -67,7 +67,7 @@ contributions:
 - **A platform limitation gets reported, not silently skipped.** If a
   protection isn't available on some platform/kernel, that shows up in
   `Capabilities`/`Probe`, not as a quiet no-op.
-- **New kernel/OS coverage goes in [`KERNELS.md`](KERNELS.md)** — only real
+- **New kernel/OS coverage goes in [`docs/kernels.md`](docs/kernels.md)** — only real
   hardware or a real VM, never cross-compiled-and-assumed.
 - No new dependencies without discussion first — the whole point of `secmem`
   is a minimal, auditable surface. The core depends on `golang.org/x/sys`

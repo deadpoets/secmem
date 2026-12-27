@@ -67,7 +67,7 @@ const MaxBcryptPBKDFKeyLen = bcryptpbkdf.MaxKeyLen
 // Because that workspace is locked memory, a host whose lock budget cannot
 // hold it fails here rather than falling back to the heap. The workspace is
 // a little over 4 KiB, and the budget is charged in whole pages (the
-// formula in ADOPTION.md §4): two 4 KiB pages per call in flight, or one
+// formula in docs/adoption.md §4): two 4 KiB pages per call in flight, or one
 // larger page where the kernel uses them, on top of out itself. That is the
 // module's rule, and at this size it is reachable only on a budget already
 // exhausted; see [secmem.EnsureMemlockLimit].

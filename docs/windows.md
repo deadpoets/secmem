@@ -18,7 +18,7 @@ test-compiles (no arm64 Windows runner exists to execute on).
 
 ## Behaviour that differs from Linux
 
-The guarantee matrix in [README.md](README.md#the-platform-guarantee-matrix) has
+The guarantee matrix in [README.md](../README.md#the-platform-guarantee-matrix) has
 the per-protection view; these are the operational differences a Windows
 deployment has to plan for.
 
@@ -85,7 +85,7 @@ deployment has to plan for.
   that way about once in a hundred residue scans under load. The mitigation for
   a process that holds keys is `GODEBUG=asyncpreemptoff=1`, which removes the
   mechanism; short windows narrow it but do not close it.
-  [PROTECTION.md](PROTECTION.md) has the full accounting.
+  [protection.md](protection.md) has the full accounting.
 
 ## Not yet verified
 

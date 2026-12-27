@@ -8,7 +8,7 @@ files.
 
 Most operations leave no copy of the key behind. RSA and ECDSA signing cannot
 avoid it, and those types are refused by default on builds where nothing erases
-the copies. [PROTECTION.md](../PROTECTION.md) has the result per key type and per
+the copies. [docs/protection.md](../docs/protection.md) has the result per key type and per
 attack.
 
 ```sh
@@ -38,7 +38,7 @@ certificate does.
 > Ed25519 signing and modified copies of other people's cryptographic code, and no
 > third party has reviewed it. See
 > [The parts that should make you look twice](#the-parts-that-should-make-you-look-twice),
-> [SECURITY.md](../SECURITY.md) and [THREAT-MODEL.md](../THREAT-MODEL.md).
+> [SECURITY.md](../SECURITY.md) and [docs/threat-model.md](../docs/threat-model.md).
 
 ## Why this module exists
 
@@ -215,7 +215,7 @@ On a legacy build, a garbage collection during an operation can move the
 goroutine's stack and leave what was on the old one unwiped. The ML-KEM and
 ML-DSA types and `Encapsulate768` prevent it; the others rely on core 0.8.3,
 which this module requires, or 1.0.0-rc.5. See
-[PROTECTION.md](../PROTECTION.md#a-collection-during-an-operation).
+[docs/protection.md](../docs/protection.md#a-collection-during-an-operation).
 
 | Type / function | Protected at rest | Per-operation copies, legacy build | Per-operation copies, runtimesecret build | Verdict, legacy | Verdict, runtimesecret |
 |---|---|---|---|---|---|
@@ -278,7 +278,7 @@ When to opt in:
 This gate is permanent. Fixing RSA and ECDSA properly would mean forking the
 standard library's `crypto/internal/fips140` signing paths and the `bigmod`
 arithmetic under them into this module.
-[PROTECTION.md](../PROTECTION.md#rsa-and-ecdsa-stay-gated) says why that is not
+[docs/protection.md](../docs/protection.md#rsa-and-ecdsa-stay-gated) says why that is not
 done and what to do instead.
 
 The post-quantum types, `MLKEM768Key`, `MLKEM1024Key` and `MLDSASigner`, leave
@@ -588,7 +588,7 @@ which is why a dependency-only change here is a minor bump rather than a patch.
 
 `secmem-crypto/v0.3.0` is **retracted**: it was tagged from a commit predating
 its own `go.mod` floor raise and still requires `secmem` v0.2.0. Use v0.3.1 or
-later. See [CHANGELOG.md](../CHANGELOG.md).
+later. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Dependencies
 
