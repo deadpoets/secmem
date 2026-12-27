@@ -13,6 +13,23 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+## [0.8.4] - 2026-12-27
+
+A maintenance release from the `release/v0.8` branch: the one fix below, on
+top of 0.8.3. Every program that fills a buffer with `ReadFrom` or
+`NewBufferFromReader` should take it.
+
+### Fixed
+
+- **`ReadFrom` and `NewBufferFromReader` report a source that was cut off.** They
+  took `io.ErrUnexpectedEOF` for a normal end, and that is what `net/http`
+  returns when a connection drops partway through a response. A shortened secret
+  was stored with no error; only the byte count showed it. Now any error but a
+  plain `io.EOF` is returned and nothing is stored. That includes an error that
+  arrives with the last bytes. A source that ends early with `io.EOF` still
+  succeeds, so keep checking the count.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.5`.
+
 ## [0.8.3] - 2026-12-26
 
 A maintenance release from the `release/v0.8` branch: the one fix below, on
