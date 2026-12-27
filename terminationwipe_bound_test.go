@@ -43,7 +43,10 @@ func TestWipeAllSecretsBounded_GivesUpOnAStuckBorrow(t *testing.T) {
 	<-entered
 
 	returned := make(chan bool, 1)
-	go func() { returned <- wipeAllSecretsBounded(200 * time.Millisecond) }()
+	go func() {
+		completed, _ := wipeAllSecretsBounded(200 * time.Millisecond)
+		returned <- completed
+	}()
 	select {
 	case completed := <-returned:
 		if completed {
@@ -64,7 +67,7 @@ func TestWipeAllSecretsBounded_GivesUpOnAStuckBorrow(t *testing.T) {
 	}
 
 	// With nothing borrowed the wipe completes inside the bound.
-	if !wipeAllSecretsBounded(5 * time.Second) {
-		t.Error("an unobstructed wipe did not complete inside its bound")
+	if completed, err := wipeAllSecretsBounded(5 * time.Second); !completed || err != nil {
+		t.Errorf("an unobstructed wipe = (completed: %v, %v), want (true, nil)", completed, err)
 	}
 }
