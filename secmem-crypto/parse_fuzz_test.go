@@ -22,6 +22,11 @@ func FuzzParsePrivateKey(f *testing.F) {
 		}
 	}
 	f.Add([]byte("-----BEGIN " + "PRIVATE KEY-----\nAAAA\n-----END " + "PRIVATE KEY-----\n")) // split: no literal armour in the source
+	if extraParseFiles != nil {
+		for _, data := range extraParseFiles(f) {
+			f.Add(data)
+		}
+	}
 	f.Add([]byte("openssh-key-v1\x00"))
 	f.Add([]byte{0x30, 0x00})
 
@@ -61,7 +66,9 @@ func FuzzParsePrivateKey(f *testing.F) {
 				t.Fatalf("rsa signer from parsed key is inconsistent: %v", err)
 			}
 		default:
-			t.Fatalf("unexpected public key type %T", pub)
+			if !verifyExtraSigner(t, s, pub) {
+				t.Fatalf("unexpected public key type %T", pub)
+			}
 		}
 	})
 }

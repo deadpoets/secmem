@@ -151,7 +151,7 @@ var errPBES2Decrypt = fmt.Errorf("PKCS#8 encrypted key did not decrypt to a vali
 // built once: nothing read from the decrypted plaintext may reach an error
 // (see parsePKCS8Encrypted).
 var (
-	errPBES2Unsupported = fmt.Errorf("%w: the encrypted PKCS#8 file holds a key of a type or size this package has no signer for", ErrUnsupportedKey)
+	errPBES2Unsupported = fmt.Errorf("%w: the encrypted PKCS#8 file holds a key of a type, size or form this package has no signer for", ErrUnsupportedKey)
 
 	errPBES2HeapTransients = fmt.Errorf("%w: the encrypted PKCS#8 file holds an RSA or EC key; pass AllowHeapTransients to open it", ErrHeapTransients)
 )

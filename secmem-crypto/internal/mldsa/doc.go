@@ -24,6 +24,9 @@
 //     crypto/internal/fips140/sha3 is not importable. It is the same code.
 //   - Everything signing and verification need is left out.
 //
+// expanded.go is not from the standard library: it compares a key with FIPS
+// 204's private key encoding, for files that carry it beside the seed.
+//
 // PrivateKey must match the standard library's type in memory, because the
 // caller hands the result to the standard library's Sign. secmem-crypto
 // checks that in every process that builds a key, by expanding a fixed public

@@ -45,7 +45,7 @@ var ErrHeapTransients = errors.New("secmemcrypto: operation would leave key mate
 //
 // Refused: every constructor and generator of [Ed25519Signer], [X25519Key],
 // [MLKEM768Key], [MLKEM1024Key] and MLDSASigner; [ParsePrivateKey] for an
-// Ed25519 file; [ParsePrivateKeyWithPassphrase] for any file, since the
+// Ed25519 or ML-DSA file; [ParsePrivateKeyWithPassphrase] for any file, since the
 // passphrase is stretched here; [HMACInto], [HKDFInto] and their SHA-256
 // forms; and the Argon2 and bcrypt_pbkdf functions. A buffer passed to a
 // refused constructor stays the caller's.

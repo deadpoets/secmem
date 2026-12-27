@@ -55,6 +55,42 @@ func init() {
 	}
 }
 
+func init() {
+	residueScenarios = append(residueScenarios, residueScenario{
+		// A file in openssl's default form: the seed and the expanded key. The
+		// second is searched for as the file has it, K and then every packed
+		// polynomial of s1, s2 and t0, besides what the signer scenarios hunt.
+		name: "ParsePrivateKey/ML-DSA-65-PKCS8", class: residueContained, heldStack: true,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			pemBytes, _ := mldsaFixture(t, "mldsa65-both")
+			seed, expanded := mldsaBothOf(t, "mldsa65-both")
+			pats := mldsaResiduePatterns(t, mldsa.MLDSA65(), seed)
+			packed := expanded[128:]
+			for i := range 11 {
+				pats = append(pats, residuePattern{fmt.Sprintf("packed s[%d]", i), packed[i*128:][:128]})
+			}
+			for i := range 6 {
+				pats = append(pats, residuePattern{fmt.Sprintf("packed t0[%d]", i), packed[11*128+i*416:][:416]})
+			}
+			return pemBytes, nil, pats
+		},
+		victim: func(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
+			op := func() error {
+				return buf.WithBytesErr(func(file []byte) error {
+					parsed, err := ParsePrivateKey(file)
+					if err != nil {
+						return err
+					}
+					defer parsed.Destroy()
+					_, err = parsed.Sign(nil, []byte(residueMessage), nil)
+					return err
+				})
+			}
+			return op, buf.Destroy, nil
+		},
+	})
+}
+
 // mldsaResiduePatterns is the seed and the secret parts of the key it
 // expands to under params.
 func mldsaResiduePatterns(t *testing.T, params mldsa.Parameters, seed []byte) []residuePattern {

@@ -46,6 +46,15 @@ type parseTestKey struct {
 	pkcs1   bool
 }
 
+// Set by parse_mldsa_test.go where Go has crypto/mldsa: its keys, and the
+// check that a signature by one verifies under pub, which reports false for
+// any other type.
+var (
+	extraParseTestKeys func(testing.TB) []parseTestKey
+	extraParseFiles    func(testing.TB) [][]byte // files no encoder here can write
+	verifyExtraSigner  = func(testing.TB, Signer, crypto.PublicKey) bool { return false }
+)
+
 func parseTestKeys(t testing.TB) []parseTestKey {
 	t.Helper()
 	edPub, edPriv, err := ed25519.GenerateKey(rand.Reader)
@@ -68,6 +77,9 @@ func parseTestKeys(t testing.TB) []parseTestKey {
 	}
 	r := testRSAKey()
 	keys = append(keys, parseTestKey{name: "rsa2048", priv: r, pub: &r.PublicKey, openssh: true, pkcs1: true})
+	if extraParseTestKeys != nil {
+		keys = append(keys, extraParseTestKeys(t)...)
+	}
 	return keys
 }
 
@@ -181,7 +193,9 @@ func verifySigner(t *testing.T, s Signer, pub crypto.PublicKey) {
 			t.Fatal(err)
 		}
 	default:
-		t.Fatalf("unhandled public key %T", pub)
+		if !verifyExtraSigner(t, s, pub) {
+			t.Fatalf("unhandled public key %T", pub)
+		}
 	}
 }
 

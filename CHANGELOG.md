@@ -13,6 +13,17 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+### Added
+
+- **`secmem-crypto`: `ParsePrivateKey` and `ParsePrivateKeyWithPassphrase` open
+  ML-DSA keys** from PKCS#8 files (RFC 9881), in builds made with Go 1.27 or
+  later, and return an `*MLDSASigner`. The file must hold the seed: alone, as Go
+  writes it, or with the expanded key, as `openssl genpkey` does by default and
+  `crypto/x509` refuses. The two are compared in locked memory, and a file whose
+  halves are different keys is refused. A file with only the expanded key is
+  `ErrUnsupportedKey`. A program that switches on the returned type may now see
+  one it did not before.
+
 ## [secmem-crypto/v0.12.0] - 2026-12-26
 
 Post-quantum keys, and a fix every program on a build without

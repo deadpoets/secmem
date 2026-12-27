@@ -88,7 +88,8 @@ var errLegacyPEM = fmt.Errorf("%w: legacy PEM encryption (Proc-Type / DEK-Info h
 // [ParsePrivateKeyWithPassphrase] for a well-formed key of a kind this
 // package has no signer for: DSA, FIDO (sk-*) keys, certificates,
 // X25519/X448 (agreement keys, not signers — see [NewX25519Key]), RSA-PSS
-// parameterised PKCS#8, RSA under 2048 bits, and curves other
+// parameterised PKCS#8, ML-DSA files without the seed (any ML-DSA file in a
+// build made with Go 1.26), RSA under 2048 bits, and curves other
 // than P-256/384/521 (P-224 and small RSA also wrap [ErrRetiredAlgorithm],
 // except from an encrypted PKCS#8 file, whose refusals say less).
 // [ParsePrivateKeyWithPassphrase] also returns it for a protection scheme it
@@ -102,8 +103,7 @@ var errMalformed = errors.New("malformed private key")
 // Signer is what every signing key type in this package satisfies:
 // [Ed25519Signer], [ECDSASigner], [RSASigner] and, in builds made with Go
 // 1.27 or later, [MLDSASigner]. It is the static type [ParsePrivateKey]
-// returns (which never returns an ML-DSA key); type-switch on it when the
-// algorithm matters.
+// returns; type-switch on it when the algorithm matters.
 type Signer interface {
 	crypto.Signer
 	// Destroy wipes and releases the key material. Idempotent.
@@ -123,13 +123,22 @@ var (
 // Accepted encodings, PEM-armoured or as raw bytes:
 //   - OpenSSH ("OPENSSH PRIVATE KEY", ssh-keygen's default since 7.8) holding
 //     an ssh-ed25519, ecdsa-sha2-nistp{256,384,521}, or ssh-rsa key;
-//   - PKCS#8 ("PRIVATE KEY") holding an RSA, EC (named curve), or Ed25519 key;
+//   - PKCS#8 ("PRIVATE KEY") holding an RSA, EC (named curve), Ed25519 or, in
+//     builds made with Go 1.27 or later, ML-DSA key;
 //   - SEC 1 ("EC PRIVATE KEY") with a named curve;
 //   - PKCS#1 ("RSA PRIVATE KEY").
 //
 // Where the file carries the public key as well (every OpenSSH file, SEC 1
 // and PKCS#8 v2 optionally), it is checked against the one derived from the
-// private half and a mismatch is an error. Passphrase-protected keys return
+// private half and a mismatch is an error.
+//
+// An ML-DSA file (RFC 9881) must hold the 32-byte seed, alone, as Go writes it,
+// or together with the expanded key, as openssl does by default. The two are
+// checked against each other and a mismatch is an error. A file with the
+// expanded key alone is [ErrUnsupportedKey]: the seed, which is what an
+// [MLDSASigner] keeps, cannot be recovered from it.
+//
+// Passphrase-protected keys return
 // an error wrapping [ErrEncryptedKey] (see [ParsePrivateKeyWithPassphrase]);
 // other kinds, [ErrUnsupportedKey]. Errors never carry key bytes. What they
 // repeat from the file is the name of something it asked for, and both kinds
@@ -148,8 +157,8 @@ var (
 // [AllowHeapTransients]: the signer it would return copies the private key
 // through the heap on every signature, and nothing erases those copies
 // there. The refusal comes before the key is handed to the standard library.
-// An Ed25519 key signs in place and is never refused, so a program that only
-// holds Ed25519 keys needs no option on any build.
+// Ed25519 and ML-DSA keys sign in place and are not refused for this, so a
+// program that only holds those needs no option for it on any build.
 //
 // What the parser itself puts on the heap: the PEM type, the algorithm
 // identifiers, the public key, and the returned error — none secret. The
@@ -166,7 +175,7 @@ var (
 // parses the DER once more with crypto/x509 into big.Ints and a FIPS-form
 // key, both wiped, leaving the []byte copies its type doc lists.
 // [NewEd25519Signer] derives the public key on the stack and through one
-// wiped scalar. The whole parse runs inside one [secmem.ScrubErr], so on a
+// wiped scalar, and [NewMLDSASigner] puts nothing secret there. The whole parse runs inside one [secmem.ScrubErr], so on a
 // GOEXPERIMENT=runtimesecret build the dropped objects are erased by the
 // runtime; elsewhere they are left to the collector.
 //
@@ -201,6 +210,9 @@ var (
 	oidECPublicKey = asn1.ObjectIdentifier{1, 2, 840, 10045, 2, 1}
 	oidEd25519     = asn1.ObjectIdentifier{1, 3, 101, 112}
 	oidX25519      = asn1.ObjectIdentifier{1, 3, 101, 110}
+	oidMLDSA44     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17}
+	oidMLDSA65     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18}
+	oidMLDSA87     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 19}
 	oidP224        = asn1.ObjectIdentifier{1, 3, 132, 0, 33}
 	oidP256        = asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7}
 	oidP384        = asn1.ObjectIdentifier{1, 3, 132, 0, 34}
@@ -536,9 +548,9 @@ func rsaFromDER(blob *secmem.SecureBuffer, o options) (Signer, error) {
 }
 
 // parsePKCS8 reads a PKCS#8 PrivateKeyInfo (RFC 5208, v2 per RFC 5958) in
-// place. RSA keys keep the whole buffer (NewRSASigner wants the DER); EC and
-// Ed25519 keys have their scalar or seed copied into a fresh buffer and the
-// structure is then destroyed.
+// place. RSA keys keep the whole buffer (NewRSASigner wants the DER); EC,
+// Ed25519 and ML-DSA keys have their scalar or seed copied into a fresh buffer
+// and the structure is then destroyed.
 func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 	var (
 		s     Signer
@@ -614,6 +626,13 @@ func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 			}
 			var err error
 			s, err = ed25519FromSeed(seed, pub, o)
+			return err
+		case oid.Equal(oidMLDSA44), oid.Equal(oidMLDSA65), oid.Equal(oidMLDSA87):
+			if !alg.Empty() { // RFC 9881: parameters MUST be absent
+				return errMalformed
+			}
+			var err error
+			s, err = mldsaFromPKCS8(oid, priv, pub, o)
 			return err
 		case oid.Equal(oidX25519):
 			return fmt.Errorf("%w: X25519 is an agreement key, not a signer (use NewX25519Key)", ErrUnsupportedKey)

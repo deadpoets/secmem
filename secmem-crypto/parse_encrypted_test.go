@@ -66,7 +66,9 @@ func checkSignerConsistent(t *testing.T, s Signer) {
 			t.Fatalf("rsa signer from parsed key is inconsistent: %v", err)
 		}
 	default:
-		t.Fatalf("unexpected public key type %T", p)
+		if !verifyExtraSigner(t, s, p) {
+			t.Fatalf("unexpected public key type %T", p)
+		}
 	}
 }
 

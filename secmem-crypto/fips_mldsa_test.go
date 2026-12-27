@@ -16,6 +16,11 @@ func init() {
 			return fipsDone(s.Destroy, err)
 		})
 	}
+	fipsGated["ParsePrivateKey/ML-DSA"] = func(t *testing.T, opts ...Option) error {
+		data, _ := mldsaFixture(t, "mldsa44-both")
+		s, err := ParsePrivateKey(data, opts...)
+		return fipsClose(s, err)
+	}
 	fipsGated["GenerateMLDSASigner"] = func(_ *testing.T, opts ...Option) error {
 		s, err := GenerateMLDSASigner(mldsa.MLDSA44(), opts...)
 		return fipsDone(s.Destroy, err)

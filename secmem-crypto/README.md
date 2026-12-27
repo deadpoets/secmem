@@ -174,7 +174,7 @@ outside Go's module returns `ErrFIPSMode`. Go cannot report this itself:
 | Refused | Not refused: the standard library does the cryptography |
 |---|---|
 | `Ed25519Signer`, `X25519Key`, `MLKEM768Key`, `MLKEM1024Key`, `MLDSASigner`: every constructor and generator | `RSASigner`, `ECDSASigner` |
-| `ParsePrivateKey` for an Ed25519 file; `ParsePrivateKeyWithPassphrase` for any file | `ParsePrivateKey` for an RSA or ECDSA file |
+| `ParsePrivateKey` for an Ed25519 or ML-DSA file; `ParsePrivateKeyWithPassphrase` for any file | `ParsePrivateKey` for an RSA or ECDSA file |
 | `HMACInto`, `HKDFInto` and their SHA-256 forms | `Encapsulate768`, `Encapsulate1024` |
 | Argon2 and `BcryptPBKDFInto` | `WithAESGCM`, except under `fips140=only`, where Go refuses a caller-chosen nonce |
 
@@ -370,8 +370,14 @@ Ed25519. A signature over the wrong scheme is worse than no signature.
 not implement it. Signing is always hedged: deterministic ML-DSA is not
 offered, because a fault induced during a deterministic signature can give the
 key away. NIST approves all three parameter sets; CNSA 2.0 allows only
-ML-DSA-87. Parsing ML-DSA keys from PKCS#8 files is not implemented — a gap,
-not a decision; the 32-byte seed is the interchange form.
+ML-DSA-87.
+
+`ParsePrivateKey` and `ParsePrivateKeyWithPassphrase` open ML-DSA keys from
+PKCS#8 files (RFC 9881) that hold the 32-byte seed: alone, as Go writes them,
+or with the expanded key, as `openssl genpkey` does by default. The two are
+compared in locked memory, and a file whose halves are different keys is
+refused; `crypto/x509` refuses the second form altogether. A file with the
+expanded key alone is refused, because the seed cannot be recovered from it.
 
 ## What this will not support
 
