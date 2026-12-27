@@ -115,7 +115,7 @@ func signEd25519Direct(seed, message []byte) ([]byte, error) {
 	secmem.SecureWipe(nonceDigest[:])
 	if err != nil {
 		secmem.SecureWipe(h[:])
-		WipeEd25519Scalar(s)
+		wipeEd25519Scalar(s)
 		return nil, fmt.Errorf("nonce: %w", err)
 	}
 
@@ -137,8 +137,8 @@ func signEd25519Direct(seed, message []byte) ([]byte, error) {
 	secmem.SecureWipe(challengeDigest[:])
 	if err != nil {
 		secmem.SecureWipe(h[:])
-		WipeEd25519Scalar(s)
-		WipeEd25519Scalar(r)
+		wipeEd25519Scalar(s)
+		wipeEd25519Scalar(r)
 		return nil, fmt.Errorf("challenge: %w", err)
 	}
 
@@ -152,9 +152,9 @@ func signEd25519Direct(seed, message []byte) ([]byte, error) {
 
 	// Wipe all secret intermediates. Points (A, R) and S are public.
 	secmem.SecureWipe(h[:])
-	WipeEd25519Scalar(s)
-	WipeEd25519Scalar(r)
-	WipeEd25519Scalar(k)
+	wipeEd25519Scalar(s)
+	wipeEd25519Scalar(r)
+	wipeEd25519Scalar(k)
 
 	return sig, nil
 }
@@ -184,7 +184,7 @@ func deriveEd25519PublicKey(seed []byte) (ed25519.PublicKey, error) {
 	copy(pub, A.Bytes())
 
 	secmem.SecureWipe(h[:])
-	WipeEd25519Scalar(s)
+	wipeEd25519Scalar(s)
 
 	return ed25519.PublicKey(pub), nil
 }

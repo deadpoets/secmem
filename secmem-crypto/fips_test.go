@@ -203,7 +203,6 @@ var fipsNeither = map[string]string{
 	"OpenInto":               "uses the caller's AEAD",
 	"SealFrom":               "uses the caller's AEAD",
 	"AsSSH":                  "wraps a signer that was itself gated or not",
-	"WipeEd25519Scalar":      "erases a value",
 	"BufferOptions":          "an option",
 	"AllowHeapTransients":    "an option",
 	"AllowOutsideFIPSModule": "an option",
