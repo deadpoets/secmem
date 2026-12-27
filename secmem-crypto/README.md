@@ -17,9 +17,17 @@ go get github.com/deadpoets/secmem/secmem-crypto
 
 Requires Go 1.26 or later; `MLDSASigner` needs Go 1.27.
 
-This page describes the `main` branch. In no release yet: key files for ML-DSA,
-ML-KEM and X25519 (`ParseDecapsulationKey`, `ParseX25519Key`), and
-`MarshalPKCS8PrivateKey` and its passphrase forms. The rest is in v0.12.0.
+This page describes the `main` branch, which differs from v0.12.0, the newest
+release:
+
+- **Added:** key files for ML-DSA, ML-KEM and X25519 (`ParseDecapsulationKey`,
+  `ParseX25519Key`), `MarshalPKCS8PrivateKey` and its passphrase forms, and `Seal`
+  and `Unseal` on every key type (v0.12.0 has them on `MLDSASigner` only).
+- **Breaking:** `X25519Key.ConstantTimeEqual` also returns an error;
+  `NewX25519Key` refuses a sealed buffer; `WipeEd25519Scalar` is gone; and only
+  this module can implement `Signer`.
+- **Changed:** encrypted OpenSSH files are written with 24 bcrypt rounds instead
+  of 16.
 
 **Use something else when** the key can live in an HSM, a TPM or a cloud key
 service; when you need FIPS-validated cryptography, which this is not; or when you
@@ -76,7 +84,6 @@ The **class** says what an operation leaves behind:
 | `Argon2Workspace`, `Argon2Pool` | the same with the working memory locked, and reused | **contained** |
 | `BcryptPBKDFInto` | OpenSSH's bcrypt_pbkdf, for that format; for a new design use Argon2 | **contained** |
 | `GenerateDicewarePassphrase` | a random passphrase from the EFF long wordlist | **contained** |
-| `WipeEd25519Scalar` | zeroes a `filippo.io/edwards25519` scalar | — |
 
 ### Signing keys
 
@@ -86,8 +93,7 @@ The **class** says what an operation leaves behind:
 - **`MLDSASigner`** keeps the 32-byte seed in one buffer and the expanded key,
   about 88 KiB, in a second. The standard library's own `Sign` runs on it there.
   Its per-signature secrets reach 66 KiB down the stack, past the 32 KiB that
-  `Scrub` covers, so `Sign` wipes a 96 KiB band itself. `Seal` and `Unseal` cover
-  both buffers.
+  `Scrub` covers, so `Sign` wipes a 96 KiB band itself.
 - **`ECDSASigner` and `RSASigner`** wipe the copies they can reach: the
   `big.Int` limbs and, for RSA, the standard library's FIPS-form key. The rest
   are listed in the type documentation and in the [table
@@ -97,7 +103,7 @@ The **class** says what an operation leaves behind:
 
 - **`X25519Key`** runs the standard library's ladder, copied into
   `internal/x25519`, on the scalar in the buffer, and writes the shared secret
-  into the buffer it returns.
+  into the buffer it returns. Its public key is computed once, at construction.
 - **`MLKEM768Key` and `MLKEM1024Key`** hold the 64-byte seed and run a
   [modified copy](#a-copy-of-the-standard-librarys-ml-kem-decapsulation) of the
   standard library's expansion and decapsulation. **Decapsulation is therefore not
@@ -105,6 +111,21 @@ The **class** says what an operation leaves behind:
 - **`Encapsulate768` and `Encapsulate1024`** run the standard library's code and
   wipe the heap slice it returns, which holds both the shared key and the
   randomness that recovers it from the public ciphertext.
+
+### Sealing an idle key
+
+Every key type has `Seal` and `Unseal`, and so do the `Signer` and
+`DecapsulationKey` interfaces. A sealed key is unreadable to the process itself
+until `Unseal`: the page is no-access and a changed byte is refused. (Encryption
+of a sealed buffer outside Windows needs a core release after v1.0.0-rc.5.) The
+public half keeps working. Everything else returns an error wrapping
+`secmem.ErrSealed`. Both calls are idempotent, so there is no `IsSealed`: call
+`Unseal` before use.
+
+Seal a key that is idle for seconds or longer, not one in constant use. A pair
+costs about 0.06 ms, or 0.2 ms with the encryption, against 0.03 ms for an Ed25519
+signature. For ML-DSA-65, whose expanded key is large, it is 0.4 ms, or 2.5 ms.
+(Measured on a 2025 desktop.)
 
 ### AEAD
 
@@ -145,9 +166,10 @@ the derived one.
 | SEC 1 | ECDSA | none |
 | PKCS#1 | RSA | none |
 
-- **Cost limits.** The file names the cost of its own key derivation, so there are
-  caps: `MaxOpenSSHKDFRounds`, `MaxPBKDF2Iterations`, `MaxScryptMemory` (64 MiB)
-  and `MaxScryptWork`. A file over one is refused before any derivation.
+- **Cost limits.** The file names the cost of its own key derivation, so there
+  are caps: `MaxOpenSSHKDFRounds`, `MaxPBKDF2Iterations`, `MaxScryptMemory` (64
+  MiB) and `MaxScryptWork`. A file over one is refused before any derivation.
+  The limits may change in a minor release: use the constants, not their values.
 - **scrypt files lock memory**: the whole working set, 16 MiB at openssl's
   defaults, for the length of the call.
 - **Refused as unsupported**: the AES-GCM ciphers in both formats, and OpenSSH's
@@ -171,6 +193,9 @@ the derived one.
   noticed.
 - **OpenSSH**: Ed25519 only, unencrypted or under bcrypt_pbkdf. The `Params` form
   takes the cost (ssh-keygen's `-a`), capped where the readers cap it.
+- `PKCS8KDFIterations` and `OpenSSHKDFRounds` may be raised in a minor release. The
+  file names its own cost, so every version reads the others' files, up to the
+  limits above.
 
 The file is assembled and encrypted in locked memory and returned in a buffer.
 The AES key schedule is wiped as above.

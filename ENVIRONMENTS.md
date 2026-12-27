@@ -48,7 +48,7 @@ distro images), running the identical binary in three privilege contexts:
 |---|---|---|
 | **root** (or any `CAP_IPC_LOCK` holder) | allocation **succeeds** | `CAP_IPC_LOCK` lifts `RLIMIT_MEMLOCK` for `mlock`, and for `memfd_secret` on kernels that charge it at `mmap` (the others are described below). |
 | **non-root**, allocation within `RLIMIT_MEMLOCK` | allocation **succeeds** | small secrets fit the default per-user memlock budget. |
-| **non-root**, allocation exceeds `RLIMIT_MEMLOCK` (e.g. `ulimit -l 0`) | **fails closed** (the wrapped `mlock` error: `ENOMEM` over a non-zero limit, `EPERM` at a zero one) | the pages cannot be locked, so secmem refuses rather than leave the secret swappable. |
+| **non-root**, allocation exceeds `RLIMIT_MEMLOCK` (e.g. `ulimit -l 0`) | **fails closed** (the wrapped `mlock` error: `ENOMEM` over a non-zero limit, `EPERM` at a zero one; after `v1.0.0-rc.5` the message gives the limit and names `EnsureMemlockLimit`) | the pages cannot be locked, so secmem refuses rather than leave the secret swappable. |
 
 **Kernels that charge `memfd_secret` per fault** ("mm/secretmem: properly
 account locked pages": mainline since September 2026, and backported to stable
@@ -175,7 +175,9 @@ sudo reboot
 
 Confirm it from your program: `secmem.Probe().MemfdSecret` is true. If it is
 false, `Probe().Warnings()` has a line that begins "no kernel isolation
-(memfd_secret)".
+(memfd_secret)". After `v1.0.0-rc.5` it also names the boot option. It cannot
+tell whether that is the cause: the kernel gives the same answer when the feature
+is not compiled in.
 
 **A side effect:** the kernel refuses to hibernate while any process holds
 `memfd_secret` memory. On a laptop that uses hibernation, that is a change the

@@ -37,11 +37,9 @@ deployment has to plan for.
   in 2014](https://devblogs.microsoft.com/oldnewthing/20140207-00/?p=1833) that
   this holds when every thread is blocked. For a **suspended** process there is
   no such promise: he was told that locked pages stay locked there too, but not
-  whether that is contractual, and advised against relying on it.
-  `Capabilities.Warnings` still describes an older reading, that an idle
-  process's locked pages can be swapped out. Two things do put secrets on disk:
-  hibernation, which writes all of RAM, and a page that has lost its lock (the
-  two items on closed and sealed pages below).
+  whether that is contractual, and advised against relying on it. Two things do
+  put secrets on disk: hibernation, which writes all of RAM, and a page that has
+  lost its lock (the two items on closed and sealed pages below).
 - **The termination wipe exits the process itself.** Windows cannot
   re-raise a console signal (`os.Process.Signal` supports only `os.Kill`, and
   the console event has already been consumed), so after wiping,
@@ -65,8 +63,8 @@ deployment has to plan for.
   borrows, and for the reason in the next item that page is no longer locked.
   Unlike `Seal` it does not encrypt, so what can reach the pagefile is the
   secret itself. Each borrow locks the page again before the callback reads
-  it. On Linux and macOS the lock survives the protection change and the
-  option has no such cost.
+  it. `Warnings` on such a buffer says so. On Linux and macOS the lock survives the
+  protection change and the option has no such cost.
 - **A sealed page is not locked.** `PAGE_NOACCESS` takes the page out of the
   working set, and Windows drops its `VirtualLock` when it does. While sealed
   the page holds ciphertext (secmem's own cipher, then `CryptProtectMemory`) and

@@ -24,6 +24,9 @@ neither secmem module, so it never enters your library's dependency graph.
 go install github.com/deadpoets/secmem/secmem-lint/cmd/secmem-lint@latest
 ```
 
+This page describes the `main` branch. Rules L2 and E5 are in no release yet:
+v0.7.1, the newest, does not have them.
+
 ## Use
 
 ```sh
@@ -130,8 +133,10 @@ Default (always on):
 | E2 | `append(dst, tainted...)` or `append(dst, tainted)` where `dst` is memory outside the closure; `copy(dst, tainted)` likewise |
 | E3 | a tainted value assigned to a variable declared outside the closure, to a struct field, map or slice element, or pointer target whose storage is outside the closure (see the aggregate rule below) — by an assignment or by a `range` clause written with `=` (`for _, outer = range [][]byte{b}`); sent on a channel; returned from the closure, as a return operand (`return &myErr{b}`) or by being stored in one of the closure's **named results** (`err = &myErr{b}; return`, also from a deferred literal — reported at the store, and not cleared by a later overwrite); or handed to a goroutine (`go f(b)`, `go func() { ... b ... }()`); `panic(tainted)` |
 | E4 | a tainted value in **any** argument position of a known sink — or as the **receiver** of a sink method — see the table in [`sinks.go`](sinks.go): `fmt`'s print / format / append functions, `log`, `log/slog` (package functions including `slog.With`, `slog.Any` / `String` / `Group`, and `*Logger` methods including `With`), `testing.T` / `B` / `F` / `TB` log methods, `encoding/json` / `xml` / `gob` decoders, `json.Marshal` and the `Encoder.Encode` methods of all three, `encoding/hex` / `base64` / `base32` / `pem` encoders, the `bytes` / `slices` helpers that return a **heap copy** (`Clone`, `Concat`, `Join`, `Repeat`, `bytes.ToUpper` / `ToLower` / `ToTitle` / `Title` / `Map` / `Replace` / `ReplaceAll` / `ToValidUTF8` / `Runes`), `math/big.Int.SetBytes` / `SetString`, `os.WriteFile`, `Write` / `WriteString` on `*bytes.Buffer`, `*strings.Builder`, `*bufio.Writer` and `*os.File`, the retaining stores `sync.Map.Store` / `LoadOrStore` / `Swap` / `CompareAndSwap` and `Store` / `Swap` / `CompareAndSwap` on `atomic.Value` / `atomic.Pointer`, and the stdlib / `x/crypto` ciphers, key parsers and KDFs that copy the key into heap state (`aes.NewCipher`, `chacha20poly1305.New`, `hmac.New`, `ed25519.NewKeyFromSeed`, `ed25519.PrivateKey.Sign` / `Seed`, `x509.Parse*PrivateKey`, `ecdh.Curve.NewPrivateKey`, `hkdf` / `pbkdf2` / `scrypt` / `argon2` / `bcrypt`, …). A sink's result is not tainted again: one leak, one finding. Also, **anywhere** — no closure needed — `SecureBuffer.ExposeString`, called or taken as a method value or expression (also through an interface with its shape): it is the immutable heap string E1 reports, made inside the library. A deliberate egress is one `//nolint:secmem-lint` line at a reviewed boundary |
-| R1 | a lock-taking secmem or secmem-crypto method called on the **same** buffer or key inside its own closure, synchronously. The borrowing and mutating methods take the buffer lock and are not reentrant; the read-only inspectors (`Len`, `MappedLen`, `IsSealed`, `IsDestroyed`) deadlock too once a writer is queued, because the lock is writer-preferring. A secmem-crypto key borrows its own buffer for every operation that needs the private half, so inside `WithSeed` / `WithScalar` / `WithDER` the same key's `Sign`, `SignMessage`, `SharedSecret`, `PublicKey` (X25519 recomputes it), `ConstantTimeEqual`, `Decapsulate`, `MarshalOpenSSHPrivateKey*`, `MarshalPKCS8PrivateKey*` and `Destroy` are flagged; `Public`, `Equal` and `EncapsulationKeyBytes` read the public half captured at construction and are not. Methods are classified per type in [`reentrancy.go`](reentrancy.go) (a test fails for an exported method of these types that is not classified); through an interface value the method name decides. The receiver is matched by identity through field chains, embedded-field promotions (`e.Len()` and `e.SecureBuffer.Len()` name the same buffer), local aliases bound once (`b2 := buf`) and method values bound once (`l := buf.Len`) |
+| E5 | `CopyOut` into a slice or array that the same function made and never wipes. Wiping means `secmem.SecureWipe`, `clear`, a loop that stores zeros, a function whose name says wipe, zero, clear, scrub or erase, or handing the slice to `NewBuffer` or `NewSecret`, which wipe their input. A destination that came from elsewhere (a parameter, a field, a call result, another buffer's borrow) is not reported. `_test.go` files are covered only with `-strict` |
+| R1 | a lock-taking secmem or secmem-crypto method called on the **same** buffer or key inside its own closure, synchronously. The borrowing and mutating methods take the buffer lock and are not reentrant; the read-only inspectors (`Len`, `MappedLen`, `IsSealed`, `IsDestroyed`) deadlock too once a writer is queued, because the lock is writer-preferring. A secmem-crypto key borrows its own buffer for every operation that needs the private half, so inside `WithSeed` / `WithScalar` / `WithDER` the same key's `Sign`, `SignMessage`, `SharedSecret`, `ConstantTimeEqual`, `Decapsulate`, `Seal`, `Unseal`, `MarshalOpenSSHPrivateKey*`, `MarshalPKCS8PrivateKey*` and `Destroy` are flagged; `Public`, `PublicKey`, `Equal` and `EncapsulationKeyBytes` read the public half captured at construction and are not. Methods are classified per type in [`reentrancy.go`](reentrancy.go) (a test fails for an exported method of these types that is not classified); through an interface value the method name decides. The receiver is matched by identity through field chains, embedded-field promotions (`e.Len()` and `e.SecureBuffer.Len()` name the same buffer), local aliases bound once (`b2 := buf`) and method values bound once (`l := buf.Len`). The buffer `Secret.Buffer` returns counts as the Secret |
 | R2 | inside an `ArenaSlot` borrow: `Release` on the same slot, and `Destroy` / `ReadOnly` / `ReadWrite` on the slot's arena (they take the arena's exclusive lock, which the borrow holds for reading — a certain deadlock). The arena is known when the slot came from `slot, err := arena.Acquire()` in the same function; otherwise default mode is silent and `-strict` reports the call as unresolvable. `Acquire` and `LiveCount` take only the allocation mutex and are fine |
+| L2 | a call that ends the process while a deferred `Destroy`, `ArenaSlot.Release` or `WipeAllSecrets` is waiting to run: `os.Exit`, `syscall.Exit`, `log.Fatal*`, the fatal calls of logrus, zap and klog, and functions that always end in one, also in other packages. Deferred calls do not run then, so the secret is not wiped: it stays in RAM until the kernel clears the page to reuse it. Return an error and exit after the function has returned, or call `secmem.WipeAllSecrets` first (not inside a borrow, where it would deadlock). `t.Fatal` runs deferred calls and is not reported. Panics are not covered |
 
 What is deliberately **not** flagged, because it is the recommended idiom:
 
@@ -161,6 +166,8 @@ Strict (`-strict`, opt-in — heuristic and higher-noise):
 | # | Flags |
 |---|---|
 | L1 | a locally constructed secmem / secmem-crypto value that has a `Destroy` — a `SecureBuffer`, `SecureArena` or `Secret`, a key or signer, the `Signer` a parser returns, an Argon2 workspace or pool — bound by `x, err := secmem.NewBuffer(…)` or `var x, err = secmem.NewBuffer(…)`, that is never `Destroy`ed and never handed off (returned or passed on) — add a `defer x.Destroy()` |
+| L2 | also: an exit while a secret is live that has no deferred `Destroy`, and an exit in a goroutine or handler, where the order is unknown |
+| E5 | also in `_test.go` files |
 | N1 | a secret-named identifier (`password`, `token`, `apiKey`, …) held in a plain `string` rather than a `*secmem.SecureBuffer` |
 | — | a borrowing closure the analyzer cannot resolve, a closure passed through a variable that is only sometimes a borrowing method value (both above), and an arena method inside a slot borrow whose arena it cannot identify |
 
@@ -180,6 +187,21 @@ failed by the other. A list that names neither `secmem-lint` nor `all`
 buf.WithBytes(func(b []byte) {
     stored = string(b) //nolint:secmem-lint // deliberate egress; caller now owns and must wipe it
 })
+```
+
+## Why `json.Unmarshal` is reported
+
+`json.Unmarshal` on a borrowed document copies every plain `string` and `[]byte`
+field to the heap, where nothing wipes it. A field whose `UnmarshalJSON` calls
+`secmem.NewSecret` does not leave such a copy: it gets the document's own bytes,
+and `NewSecret` wipes them there. The linter reports the call even when the
+destination has such a field, because it cannot tell whether a plain field
+beside it holds a secret, and it does not read what `UnmarshalJSON` does. If
+every field that holds a secret has one, the finding is false for your type.
+Suppress it, and say so:
+
+```go
+//nolint:secmem-lint // Token takes its bytes into secure memory; User is not secret
 ```
 
 ## Scope and limits
@@ -216,6 +238,13 @@ silent — by default — wherever it cannot decide. Specifically it does **not*
   (`s.buf = make([]byte, n)`), not behind a pointer, slice or map
   (`p := &holder{…}`, `ss[0]`, `m["k"]`), in the aggregate that is written
   through, and not to take its address;
+- report every exit that skips a wipe: not when only a `defer
+  secmem.SecureWipe(b)` is waiting, not when the wipe is in a method of
+  another package's type, and not for a function of another package that only
+  sometimes exits;
+- report every heap copy the library makes for you: `WriteTo` into a
+  `bytes.Buffer`, and `CopyOut` into a slice the caller passed in, are not
+  covered;
 - cover reflection or unsafe beyond the shapes listed: `reflect.ValueOf(b)`,
   `unsafe.String` / `SliceData` / `Slice` / `Pointer` are tracked as aliases,
   but a value laundered through further reflection or an `unsafe` pointer

@@ -75,7 +75,7 @@ ordinary heap memory: an add's key is in it from arrival until the wipe, which
 includes any wait for the keyring lock behind another connection's Argon2
 derivation. Before that wipe, the seed/scalar has been copied into a
 `SecureBuffer` (off-heap, mlocked, guard-paged, canaried, dump-excluded), a
-`secmem-crypto` signer wraps it, and the buffer is **sealed**: `PROT_NONE`,
+`secmem-crypto` signer wraps it, and the signer is **sealed**: `PROT_NONE`,
 contents encrypted. It stays sealed, including while the agent is locked, except
 inside `Keyring.Sign`, which unseals, signs via `AsSSH` (SHA-1 `ssh-rsa`
 unreachable by construction), and reseals under the same mutex, including on
@@ -97,13 +97,14 @@ under the threat model).
   `x/crypto/ssh`. This suite has also been run end-to-end against OpenSSH's
   actual `ssh-add` (add / `-l` / `-T` / `-x` / `-X` / `-D`), which is the
   same wire format.
-- **Sealed-at-rest**: tests reach into the keyring and assert
-  `IsSealed() == true` after add, after every sign, and while locked.
+- **Sealed-at-rest**: tests reach into the keyring and check that the key
+  refuses to sign with `ErrSealed` after add, after every sign, and while locked.
 - **Lock discipline**: while locked, list is empty and sign/add fail
-  (OpenSSH-compatible); a wrong passphrase is refused. That the agent keeps only
-  a derivation, and not the passphrase, follows from the code and is not tested.
+  (OpenSSH-compatible); a wrong passphrase is refused. A test searches
+  everything the locked keyring holds for the passphrase and finds only the
+  derivation (`lock_test.go`).
 - **Lifetime enforcement**: a `-t`-constrained key is *destroyed* — its
-  SecureBuffer wiped and unmapped, asserted via `IsDestroyed()` — at the
+  SecureBuffer wiped and unmapped, asserted via `ErrDestroyed` — at the
   deadline, and signing with it then fails. Verified end-to-end against
   real `ssh-add -t`. The deadline is a wall-clock one: with the clock
   stood in for one that slept eight hours through a one-hour lifetime, the

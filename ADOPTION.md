@@ -5,9 +5,9 @@ finding every place a secret enters or leaves the process, and sizing the
 locked-memory budget so that no allocation is refused in production. This guide
 covers those steps, then the startup order and the CI checks. Read the
 [threat model](THREAT-MODEL.md) first: it says what secmem does and does not
-defend against. The function names are those of `v1.0.0-rc.5`; `v0.8` [differs in a
-few places](README.md#install), and the functions for ML-KEM and X25519 key files
-and for writing PKCS#8 are in no release yet.
+defend against. The function names are those of `v1.0.0-rc.5`; `v0.8` differs in a
+few places, and some functions named here are in no release yet. The README
+[lists both](README.md#install).
 
 ## 1. Inventory the secrets
 

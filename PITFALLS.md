@@ -113,7 +113,9 @@ any of these the bytes stay in RAM until the kernel clears the page to reuse it.
 Two of them you can avoid:
 
 - **`os.Exit` and `log.Fatal`:** return an error to `main` instead, or call
-  `secmem.WipeAllSecrets()` first.
+  `secmem.WipeAllSecrets()` first. This includes a `log.Fatal(err)` a few lines
+  below `defer key.Destroy()`. `secmem-lint` reports it (rule L2, in no release
+  yet).
 - **Closing the terminal**, which sends SIGHUP. A command-line program should ask
   for it: `secmem.InstallTerminationWipe(syscall.SIGINT, syscall.SIGTERM,
   syscall.SIGHUP)`. It is not a default, because services often reload on SIGHUP,
@@ -184,6 +186,23 @@ Why it matters: a KDF's output is as sensitive as the key it produces.
 `SecureBuffer` so it is never a heap `[]byte` you have to clean up by hand.
 See [`examples/password-login`](examples/password-login/) for the full flow.
 
+The same goes for copying a secret out of its buffer:
+
+```go
+// BAD — dst is ordinary memory, and nothing wipes it.
+dst := make([]byte, key.Len())
+_, err := key.CopyOut(dst, 0)
+```
+
+```go
+// GOOD — use the bytes where they are.
+err := key.WithBytesErr(func(b []byte) error { return use(b) })
+```
+
+If an API needs its own slice, add `defer secmem.SecureWipe(dst)` right after
+`make`. `secmem-lint` reports a `CopyOut` with no wipe (rule E5, in no release
+yet).
+
 ## 7. Comparing secrets with `==` or `bytes.Equal`
 
 ```go
@@ -199,7 +218,9 @@ ok, err := buf.ConstantTimeEqual(candidate)
 
 Why it matters: authentication comparisons on secret material must not reveal
 match length through timing. `SecureBuffer.ConstantTimeEqual` (and
-`Secret.ConstantTimeEqual`) compare in constant time.
+`Secret.ConstantTimeEqual`) compare in constant time. Check the error first: it
+means that nothing was compared, for example because the buffer is sealed. Up to
+`v1.0.0-rc.5` the `Secret` form returns only the bool, which is then false.
 
 ## 8. Handing a token to an HTTP client as a string
 
@@ -235,6 +256,11 @@ host fails with `ErrInsecureScheme` rather than sending the token in the
 clear — opt in per host with an `http://host` entry, or for all hosts with
 `WithInsecureHTTP`.
 
+List the port unless it is the default one. After `v1.0.0-rc.5`, a request to a
+listed host on another port fails with `ErrHostMismatch`, and the message says
+which entry to add; up to it, the request goes out without the credential. A token
+held in a `Secret` is passed as `token.Buffer()`, which is also in no release yet.
+
 On `v0.8` the call is `httpauth.NewBearer(buf, nil, "api.example.com")`, and
 leaving the host out is **not** an error: the credential then goes to every host.
 
@@ -253,15 +279,16 @@ json.Unmarshal(body, &cfg)
 ```go
 // GOOD — the field's type takes the raw token straight into secure memory,
 // and the document itself lives in a buffer, so no copy is left behind.
-type secretField struct{ *secmem.SecureBuffer }
+type secretField struct{ secmem.Secret }
 
 func (f *secretField) UnmarshalJSON(raw []byte) error {
     // raw is the quoted token, a sub-slice of the document being decoded.
     if len(raw) < 2 || raw[0] != '"' || bytes.IndexByte(raw, '\\') >= 0 {
         return errors.New("secret must be a plain JSON string")
     }
-    buf, err := secmem.NewBuffer(raw[1 : len(raw)-1]) // copies, then wipes its input in place
-    f.SecureBuffer = buf
+    _ = f.Destroy() // the key may occur twice; the last one counts
+    var err error
+    f.Secret, err = secmem.NewSecret(raw[1 : len(raw)-1]) // copies, then wipes its input in place
     return err
 }
 
@@ -285,7 +312,7 @@ that lands plaintext on the heap would be doing pitfall 2 for you, invisibly. A
 field type of your own makes the copy explicit and puts it where you want it.
 Two details carry the weight. `json.Unmarshal` hands an `Unmarshaler` a
 sub-slice of the input, so when the input is a buffer the token is read from
-locked memory and `NewBuffer` wipes that span in place; `json.NewDecoder`
+locked memory and `NewSecret` wipes that span in place; `json.NewDecoder`
 instead reads into an internal buffer you can neither reach nor wipe, so it is
 the wrong tool here. And `io.ReadAll` grows by doubling, leaving the abandoned
 halves on the heap; read up to a fixed bound into a buffer, or into a `[]byte`
@@ -294,6 +321,15 @@ needs an explicit unescape, which is a heap transient at that call site; and
 YAML and TOML decoders copy tokens internally, so a secret in those formats is a
 residual to record, or a reason to deliver it through a file or descriptor
 instead.
+
+`Len()` in the example is what arrived. Up to `v0.8.3` and `v1.0.0-rc.5`,
+`NewBufferFromReader` returns no error when the connection drops part-way. A
+JSON document cut short does not parse, but a bare key read this way comes back
+shortened: compare its length with what you expect.
+
+`secmem-lint` reports the `json.Unmarshal` above as well, because it cannot tell
+which plain fields are secret. Check that every secret field has its own
+`UnmarshalJSON`, then suppress that line with a reason.
 
 ## 10. Writing to globals or caches inside a Scrub window
 

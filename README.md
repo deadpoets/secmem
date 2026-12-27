@@ -82,7 +82,7 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.5
 ```
 
 **These documents describe the `main` branch.** Their examples compile against
-`v1.0.0-rc.5`. Three things differ in what you may have installed:
+`v1.0.0-rc.5` unless they say otherwise. What you may have installed differs:
 
 - **On `v0.8`** there is no `Capabilities.ProbeErr`, `WithClosedAtRest`,
   `WithoutMemfdSecret` or destroy quarantine; `HardenProcess` takes a context;
@@ -90,11 +90,24 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.5
   constructors take the hosts as plain arguments. **Always name the hosts there.**
   With none, `v0.8` sends the credential to every host the client contacts,
   including one a redirect points to.
-- **In no release yet:** `Seal` encrypting on every platform. `v0.8` and
-  `v1.0.0-rc.5` encrypt on Windows only; elsewhere they make the pages no-access
-  and detect changes.
-- **In no `secmem-crypto` release yet:** key files for ML-DSA, ML-KEM and X25519,
-  and writing PKCS#8 files.
+- **In no release yet, and can break a program that upgrades:**
+  - `Secret.ConstantTimeEqual` and `X25519Key.ConstantTimeEqual` return an error
+    as well as the result.
+  - `httpauth` refuses a request to a listed host on a port that is not listed, and
+    `WithHosts` refuses entries that could never match.
+  - `redact.NewSanitizer` panics on a rule without a pattern.
+  - In `secmem-crypto`, `WipeEd25519Scalar` is gone, `NewX25519Key` refuses a
+    sealed buffer, and only the module itself can implement `Signer`.
+  - Two new `secmem-lint` rules are on by default, so a clean run may now report.
+- **In no release yet, and only adds:**
+  - `Seal` encrypts on every platform. `v0.8` and `v1.0.0-rc.5` encrypt on Windows
+    only; elsewhere they make the pages no-access and detect changes.
+  - `Secret.Buffer` and `Secret.WithBytesErr`.
+  - In `secmem-crypto`: `Seal` and `Unseal` on every key type, key files for
+    ML-DSA, ML-KEM and X25519, and writing PKCS#8 files.
+- **In no release yet, and a fix you may need:** up to and including `v0.8.3` and
+  `v1.0.0-rc.5`, `ReadFrom` and `NewBufferFromReader` accept a secret cut short by
+  a dropped connection. Compare the length with what you expect.
 
 [CHANGELOG.md](CHANGELOG.md) says what is in which release, and lists the
 security fixes with the versions they affect.
@@ -125,9 +138,11 @@ operations that do not. [PITFALLS.md](PITFALLS.md) lists the common mistakes.
 
 For values you hold and might log, wrap them in a
 [`Secret`](https://pkg.go.dev/github.com/deadpoets/secmem#Secret): it renders as
-`[REDACTED]` through `fmt`, `encoding/json`, and `log/slog`. For scrubbing
-free-form log text, the [`redact`](https://pkg.go.dev/github.com/deadpoets/secmem/redact)
-subpackage provides a `slog.Handler` wrapper.
+`[REDACTED]` through `fmt`, `encoding/json`, and `log/slog`. `Secret.Buffer` (in
+no release yet) gives the buffer inside it to functions that take one. For
+scrubbing free-form log text, the
+[`redact`](https://pkg.go.dev/github.com/deadpoets/secmem/redact) subpackage
+provides a `slog.Handler` wrapper.
 
 ## The platform guarantee matrix
 
@@ -144,7 +159,7 @@ this protects against is in [THREAT-MODEL.md](THREAT-MODEL.md).
 | Excluded from crash dumps | ⚠ MADV_DONTDUMP | ⚠ MADV_DONTDUMP | ✗ | ⚠ WER exclusion (reported by the registration call, not verified by a dump) | ✗ |
 | Not inherited across fork | ⚠ MADV_DONTFORK | ⚠ MADV_DONTFORK | ✗ | n/a | ✗ |
 | No THP/KSM secret copies | ✓ madvise | ✓ madvise | n/a | n/a | ✗ |
-| Wiped on `Destroy` | ✓ asm + cache flush ([what is tested](TESTING.md#deliberately-not-proven--and-why)) | ✓ (amd64/arm64 asm; else ⚠ barriered store loop) | ✓ asm | ✓ asm (amd64; arm64 is built, never executed: see [WINDOWS.md](WINDOWS.md)) | ⚠ barriered store loop, no flush |
+| Wiped on `Destroy` | ✓ asm + cache flush (the wipe is tested, [the flush is not](TESTING.md#deliberately-not-proven--and-why)) | ✓ (amd64/arm64 asm; else ⚠ barriered store loop) | ✓ asm | ✓ asm (amd64; arm64 is built, never executed: see [WINDOWS.md](WINDOWS.md)) | ⚠ barriered store loop, no flush |
 | Guard pages + overflow canary | ✓ | ✓ | ✓ | ✓ | ✗ (heap fallback) |
 | Stack-frame scrub inside [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) | ✓ asm | ✓ asm on amd64/arm64; ✗ stub elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ stub |
 | Go's preemption cannot save registers during [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) (signal blocked) | ✓ SIGURG+SIGPROF | ✓ SIGURG+SIGPROF | ✗ no `pthread_sigmask` binding | ✗ unmaskable (`SetThreadContext`) | ✗ |
@@ -232,9 +247,10 @@ independently, so neither adds anything to the core's dependency graph:
   and its README explains why. Depends on the core,
   `filippo.io/edwards25519`, `golang.org/x/crypto` and `golang.org/x/sys`.
 - **[`secmem-lint`](secmem-lint/)** — a `go vet` tool that finds common ways the
-  slice handed to `WithBytes` escapes its callback, and every `ExposeString`
-  call. It detects a documented set of shapes, not every possible escape.
-  Depends only on `golang.org/x/tools`.
+  slice handed to `WithBytes` escapes its callback, every `ExposeString` call,
+  and exits such as `log.Fatal` that skip a deferred `Destroy`. It detects a
+  documented set of shapes, not every possible escape. Depends only on
+  `golang.org/x/tools`.
 
 ## Documentation
 

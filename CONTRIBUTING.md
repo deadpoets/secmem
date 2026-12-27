@@ -109,8 +109,7 @@ non-empty result is worth your attention.
 
 **Why Fork Watch reports instead of failing.** An upstream release is an
 event outside this repository; a required check for it would block unrelated
-work for a reason no pull request can fix — the same reason
-`.github/scripts/apicompat.sh` is report-only. It opens or updates one
+work for a reason no pull request can fix. It opens or updates one
 tracking issue. The deterministic checks above it stay inside `ci.yml`, where
 they are required.
 

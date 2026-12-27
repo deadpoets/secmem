@@ -31,6 +31,7 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem`
 
 | Affected | Fixed in | What was wrong | Advisory |
 |---|---|---|---|
+| 0.8.3 and before; 1.0.0-rc.1 to rc.5 | 0.8.4 and the next 1.0.0 release candidate; **not released yet** | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. Until the fix is out, compare the length with what you expect | |
 | before 0.8.3; 1.0.0-rc.1 to rc.4 | 0.8.3, 1.0.0-rc.5 | Legacy builds: a garbage collection inside `Scrub` could leave the key in freed stack memory | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
 | before 0.8.0 | 0.8.0 | Windows: after `Seal` and `Unseal` a buffer was no longer locked, and could be written to the pagefile | [GHSA-3r5h-2wp7-397v](https://github.com/deadpoets/secmem/security/advisories/GHSA-3r5h-2wp7-397v) |
 | before 0.8.0 | 0.8.0 | After `WipeAllSecrets`, reads succeeded and returned zeros, so a surviving process could sign or encrypt under an all-zero key | |
@@ -61,6 +62,8 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem`
 
 | Affected | Fixed in | What was wrong | Advisory |
 |---|---|---|---|
+| 0.12.0 and before | the next release; **not released yet** | `GenerateDicewarePassphrase` left the random bytes that chose each word on the heap, in builds without `GOEXPERIMENT=runtimesecret` | |
+| 0.7.0 to 0.12.0 | the next release; **not released yet** | `HMACInto` and `HKDFInto` could compute a wrong value, without an error, when given a hash constructor whose digest has input already absorbed. `sha256.New` and the like are not affected | |
 | before 0.12.0 | 0.12.0 | Legacy builds: the core's `Scrub` defect above, for every key type. A program that also requires core 0.8.3 has that part fixed. `Encapsulate` had the same defect on its own, and needs 0.12.0 | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
 | 0.8.0 to 0.9.0 | 0.10.0 | An error from a tampered PBES2 key file could contain bytes of the private key | [GHSA-wj7v-8x84-p8pp](https://github.com/deadpoets/secmem/security/advisories/GHSA-wj7v-8x84-p8pp) |
 | before 0.10.0 | 0.10.0 | `RSASigner` built from PKCS#8 left a copy of the whole key on the heap for every signature | |
@@ -265,12 +268,12 @@ These could end the process or refuse to work, and exposed nothing:
 - **`secmem-crypto`: `HMACInto` and `HKDFInto` could return the wrong value
   without an error** when the hash constructor returned a digest with input
   already absorbed, such as a restored midstate. The digest was checked only the
-  first time its type was seen, so after one ordinary call the absorbed input was
-  ignored. It is now checked on every call (0.05 to 0.25 µs) and such a digest
-  goes through `crypto/hmac`: right answer on a runtimesecret build or with
-  `AllowHeapTransients`, `ErrHeapTransients` otherwise. Callers passing
-  `sha256.New` and the like are not affected. Others should recompute what they
-  stored.
+  first time its type was seen, so after one ordinary call the absorbed input
+  was ignored. Affected: 0.7.0 to 0.12.0. It is now checked on every call (0.05
+  to 0.25 µs) and such a digest goes through `crypto/hmac`: right answer on a
+  runtimesecret build or with `AllowHeapTransients`, `ErrHeapTransients`
+  otherwise. Callers passing `sha256.New` and the like are not affected. Others
+  should recompute what they stored.
 - **`examples/password-login` could register a shortened password.** A read error
   part way through was treated as Enter. It now aborts and uses nothing. Input
   that ends without a newline is refused as well, for `register` and `login`,
