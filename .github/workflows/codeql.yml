@@ -2,9 +2,11 @@
 #
 # build-mode: manual, because Go's extractor supports only autobuild and
 # manual (build-mode: none is rejected at init), and autobuild stops at the
-# first go.mod — this repo has four. The traced build uses the same go.work
-# union as CI, so one `go build ./...` at the root covers core, crypto and
-# lint; examples builds separately under GOWORK=off, matching its own CI job.
+# first go.mod — this repo has four. Each module is built from its own
+# directory. That is not only because ./... stops at a module boundary: CodeQL
+# analyzes the packages a build names, and of their dependencies only those
+# below the directory of a named package or its module. examples building
+# secmem-crypto does not get secmem-crypto analyzed.
 #
 # Go's version comes from go.mod's `toolchain` line rather than a copy of CI's
 # GO_VERSION: go-current.sh holds that line equal to the pin, and a second
@@ -49,7 +51,9 @@ jobs:
       - name: build all modules (traced)
         run: |
           go build ./...
-          cd examples && GOWORK=off go build ./...
+          (cd secmem-crypto && go build ./...)
+          (cd secmem-lint && go build ./...)
+          (cd examples && GOWORK=off go build ./...)
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:go"
