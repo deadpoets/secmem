@@ -114,17 +114,6 @@ func memProfileByStack() map[[32]uintptr]runtime.MemProfileRecord {
 // allocates through sync (a lock's condition variable) and the profiler
 // names sync as the site.
 func parserOwnedAllocation(rec runtime.MemProfileRecord, objects int64) string {
-	// checkExpanded runs its comparison on another goroutine, and the closure
-	// it hands over is on the heap: a function pointer, the signer and a slice
-	// header, all addresses. Anything larger from there is a finding.
-	frames := runtime.CallersFrames(rec.Stack())
-	f, more := frames.Next()
-	for more && strings.HasPrefix(f.Function, "runtime.") {
-		f, more = frames.Next()
-	}
-	if strings.HasSuffix(f.Function, "(*MLDSASigner).checkExpanded") && rec.AllocBytes <= 48*rec.AllocObjects {
-		return ""
-	}
 	return ownedAllocation(rec, objects,
 		map[string]bool{"parse.go": true, "parse_mldsa.go": true, "parse_openssh.go": true},
 		[]string{
@@ -137,6 +126,18 @@ func parserOwnedAllocation(rec runtime.MemProfileRecord, objects int64) string {
 // any allowlist of function-name prefixes (parse_proof_encrypted_test.go
 // uses it for the passphrase paths).
 func ownedAllocation(rec runtime.MemProfileRecord, objects int64, files map[string]bool, allowedPrefixes []string) string {
+	// Both checkExpanded methods run their comparison on another goroutine, and
+	// the closure they hand over is on the heap: a function pointer, one or two
+	// more and a slice header, all addresses. Anything larger from there is a
+	// finding.
+	first := runtime.CallersFrames(rec.Stack())
+	f, more := first.Next()
+	for more && strings.HasPrefix(f.Function, "runtime.") {
+		f, more = first.Next()
+	}
+	if strings.HasSuffix(f.Function, ").checkExpanded") && rec.AllocBytes <= 48*rec.AllocObjects {
+		return ""
+	}
 	const pkg = "github.com/deadpoets/secmem/secmem-crypto."
 	var site, owner runtime.Frame
 	haveSite, haveOwner, allowed := false, false, false

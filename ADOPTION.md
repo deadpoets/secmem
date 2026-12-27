@@ -104,11 +104,12 @@ crossings this repository has a helper for:
 |---|---|
 | File or stream into a buffer | `NewBufferFromReader`, `SecureBuffer.ReadFrom` |
 | Key file into a signer | `ParsePrivateKey`, `ParsePrivateKeyWithPassphrase`; RSA and EC key files need `AllowHeapTransients()` on a build without `GOEXPERIMENT=runtimesecret`, and opting in is a residual to record |
+| ML-KEM key file into a key | `ParseDecapsulationKey`, `ParseDecapsulationKeyWithPassphrase` |
 | Terminal or form input that arrives as `[]byte` | `NewBuffer`, which wipes its input |
 | Decoded document field | a `json.Unmarshaler` on the field type; see pitfall 9 |
 | Password into a key | `Argon2Into` and the other `*Into` KDFs; `Argon2Workspace` for the working state; `BcryptPBKDFInto` only where a format names bcrypt_pbkdf |
 | Buffer into an HTTP header | `httpauth` |
-| Buffer into a key file | `MarshalOpenSSHPrivateKey`, `MarshalOpenSSHPrivateKeyWithPassphrase`, `…WithPassphraseParams` |
+| Buffer into a key file | `MarshalOpenSSHPrivateKey`, `MarshalOpenSSHPrivateKeyWithPassphrase`, `…WithPassphraseParams`; `MarshalPKCS8PrivateKey`, `MarshalPKCS8PrivateKeyWithPassphrase` |
 | Buffer into a socket or file | `SecureBuffer.WriteTo`, on the raw writer; a `bufio.Writer` in between keeps a copy |
 | Buffer into a log | never. `Secret` redacts itself; `redact` is the backstop for text that was assembled anyway |
 
@@ -198,16 +199,18 @@ where:
   `Argon2Into` without a workspace uses the heap for its working state, not
   the budget.
 - **Transients** are the buffers helpers allocate for one call. The
-  passphrase paths of `ParsePrivateKeyWithPassphrase` and
-  `MarshalOpenSSHPrivateKeyWithPassphrase` (and its `Params` form) take a
+  passphrase paths of `ParsePrivateKeyWithPassphrase`,
+  `ParseDecapsulationKeyWithPassphrase`,
+  `MarshalOpenSSHPrivateKeyWithPassphrase` (and its `Params` form) and
+  `MarshalPKCS8PrivateKeyWithPassphrase` take a
   scratch of a couple of pages plus the decoded key (for a PKCS#8 PBES2 file
   under PBKDF2, one page: the PBKDF2 region is under 1 KiB); `BcryptPBKDFInto`
   takes a workspace of a little over 4 KiB, which is two 4 KiB pages; the
   parsers allocate the decoded file and the key they return. Multiply by the
   peak number of concurrent calls.
 - **A scrypt PBES2 file is the exception among the transients.** The file
-  names its own memory, and `ParsePrivateKeyWithPassphrase` locks all of it
-  for the call: 128·r·(N + 2·p + 2) bytes, which is 16 MiB for what
+  names its own memory, and the call that opens it locks all of it for its
+  duration: 128·r·(N + 2·p + 2) bytes, which is 16 MiB for what
   `openssl pkcs8 -scrypt` writes by default and at most `MaxScryptMemory`
   (64 MiB) for any file it will open. Even the default is twice the 8 MiB
   systemd default and far over Windows' default quota, so a process that

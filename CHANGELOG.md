@@ -41,6 +41,21 @@ mark the stability commitment.
   halves are different keys is refused. A file with only the expanded key is
   `ErrUnsupportedKey`. A program that switches on the returned type may now see
   one it did not before.
+- **`secmem-crypto`: `ParseDecapsulationKey` and
+  `ParseDecapsulationKeyWithPassphrase` open ML-KEM-768 and ML-KEM-1024 keys**
+  from PKCS#8 files (RFC 9935), which `crypto/x509` does not read. The rules are
+  those for ML-DSA above: the seed must be there, and an expanded key beside it
+  must match. They return the new `DecapsulationKey` interface, holding an
+  `*MLKEM768Key` or `*MLKEM1024Key`. In FIPS 140-3 mode they are refused without
+  `AllowOutsideFIPSModule`, as those types are.
+- **`secmem-crypto`: `MarshalPKCS8PrivateKey` and
+  `MarshalPKCS8PrivateKeyWithPassphrase`** on `Ed25519Signer`, `MLDSASigner`,
+  `MLKEM768Key` and `MLKEM1024Key` write a PKCS#8 PEM file into a buffer, ML-DSA
+  and ML-KEM keys as the seed alone. The passphrase form is PBES2 with
+  PBKDF2-HMAC-SHA-256 at 600 000 iterations (`PKCS8KDFIterations`) and
+  AES-256-CBC, which openssl opens. There is still no export for RSA and ECDSA.
+- **`secmem-lint`: R1 covers the new `Marshal` methods**: calling one inside the
+  same key's `WithSeed` is reported.
 
 ## [secmem-crypto/v0.12.0] - 2026-12-26
 

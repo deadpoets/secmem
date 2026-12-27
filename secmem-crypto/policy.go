@@ -46,7 +46,8 @@ var ErrHeapTransients = errors.New("secmemcrypto: operation would leave key mate
 // Refused: every constructor and generator of [Ed25519Signer], [X25519Key],
 // [MLKEM768Key], [MLKEM1024Key] and MLDSASigner; [ParsePrivateKey] for an
 // Ed25519 or ML-DSA file; [ParsePrivateKeyWithPassphrase] for any file, since the
-// passphrase is stretched here; [HMACInto], [HKDFInto] and their SHA-256
+// passphrase is stretched here; [ParseDecapsulationKey] and
+// [ParseDecapsulationKeyWithPassphrase]; [HMACInto], [HKDFInto] and their SHA-256
 // forms; and the Argon2 and bcrypt_pbkdf functions. A buffer passed to a
 // refused constructor stays the caller's.
 //
@@ -93,7 +94,7 @@ func (b bufferOptions) newBuffer(raw []byte) (*secmem.SecureBuffer, error) {
 // BufferOptions passes core options to every [secmem.SecureBuffer] the call
 // allocates: the buffer a constructor or generator returns inside its key,
 // the outputs a key's methods return later ([X25519Key.SharedSecret],
-// [MLKEM768Key.Decapsulate], [MLKEM1024Key.Decapsulate], the Ed25519 Marshal
+// [MLKEM768Key.Decapsulate], [MLKEM1024Key.Decapsulate], the Marshal
 // forms — a key keeps the options it was built with), and the locked scratch a
 // derivation or a parser uses and frees within the call.
 //

@@ -71,6 +71,22 @@ var fipsGated = map[string]func(t *testing.T, opts ...Option) error{
 		s, err := ParsePrivateKeyWithPassphrase(fipsKeyFile(t, []byte("fips")), []byte("fips"), opts...)
 		return fipsClose(s, err)
 	},
+	"ParseDecapsulationKey": func(t *testing.T, opts ...Option) error {
+		data, _ := mlkemFixture(t, "mlkem768-both")
+		k, err := ParseDecapsulationKey(data, opts...)
+		if err != nil {
+			return err
+		}
+		return k.Destroy()
+	},
+	"ParseDecapsulationKeyWithPassphrase": func(t *testing.T, opts ...Option) error {
+		data, _ := mlkemFixture(t, "mlkem1024-both-encrypted")
+		k, err := ParseDecapsulationKeyWithPassphrase(data, []byte(testPassphrase), opts...)
+		if err != nil {
+			return err
+		}
+		return k.Destroy()
+	},
 	"HMACInto": func(t *testing.T, opts ...Option) error {
 		return fipsWrapOut(t, 32, func(b *secmem.SecureBuffer) error { return HMACInto(sha256.New, fipsBytes(32), nil, b, opts...) })
 	},

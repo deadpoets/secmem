@@ -29,7 +29,8 @@
 //   - SHA-3 and SHAKE come from crypto/sha3 through the shims in shims.go,
 //     since crypto/internal/fips140/sha3 is not importable. It is the same
 //     code.
-//   - Encapsulation and parsing of encoded keys are left out.
+//   - Encapsulation and parsing of encoded keys are left out. expanded.go, which is
+//     not from upstream, compares a key with its FIPS 203 encoding instead.
 //
 // The same changes are made to both parameter sets: mlkem768.go, and
 // mlkem1024.go, where upstream generates each name with a 1024 suffix.

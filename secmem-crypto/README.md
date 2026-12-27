@@ -65,6 +65,8 @@ So each function here derives, signs, or decrypts **into or out of** a
 | `OpenInto`, `SealFrom` | AEAD decrypt into / encrypt from secure memory; `OpenInto` errors rather than succeeding on an AEAD that did not write in place. `OpenInto` allocates nothing; `SealFrom` allocates the ciphertext unless `dst` has the capacity for it, as `cipher.AEAD.Seal` does. They keep the **plaintext** off the heap; the AEAD's key is wherever the caller's `cipher.AEAD` keeps it — on the heap, for as long as that object lives, unless it came from `WithAESGCM` | **contained** (plaintext) |
 | `WithAESGCM` | lends AES-GCM built from a key in a buffer to a callback, then wipes every copy of the key schedule — both round-key arrays of the `aes.Block`, their copy inside the GCM object, and its GHASH table — by reflection with a tripwire, on return, error or panic; the layout is checked before the key is expanded. The lent AEAD panics with `ErrAEADOutOfScope` if kept and used after the callback. Build it per use; sealing 1 KiB costs about 2.4 µs against 0.2 µs on a kept AEAD (`BenchmarkAESGCM`), mostly the cache-flushing wipe | **contained** (between uses) |
 | `X25519Key` | key agreement with the private scalar in a buffer, used in place: the RFC 7748 ladder (the standard library's own, copied into `internal/x25519` and pinned to the toolchain's source) runs over the borrowed scalar inside a Scrub window and writes the shared secret straight into the buffer it returns. Nothing is allocated beyond that buffer | **contained** |
+| `MarshalPKCS8PrivateKey`, `MarshalPKCS8PrivateKeyWithPassphrase` on `Ed25519Signer`, `MLDSASigner`, `MLKEM768Key`, `MLKEM1024Key` | export as a PKCS#8 PEM file, in a buffer. Unencrypted it is byte for byte what `crypto/x509` writes for Ed25519 and ML-DSA, and openssl's seed-only form for ML-DSA and ML-KEM. With a passphrase it is PBES2: PBKDF2-HMAC-SHA-256 at `PKCS8KDFIterations` (600 000), a fresh salt, AES-256-CBC. The file is assembled and encrypted in place in locked memory; the one heap object with key material, the AES key schedule, is wiped as above | **contained** (export) |
+| `ParseDecapsulationKey`, `ParseDecapsulationKeyWithPassphrase` | `ParsePrivateKey` for ML-KEM: a PKCS#8 file (RFC 9935), plain or under the PBES2 schemes above, opened into an `MLKEM768Key` or `MLKEM1024Key` by the same route | **contained** |
 | `MLKEM768Key`, `MLKEM1024Key` | ML-KEM (FIPS 203) with the 64-byte seed in a buffer; CNSA 2.0 specifies the 1024 set. The standard library's expansion and decapsulation are copied into `internal/mlkem`, changed to keep the recovered message on the stack, so nothing secret is put on the heap; the shared key is written straight into the buffer returned. The stack is wiped before and after, and the collector will not move it meanwhile. **Decapsulation is therefore not performed by Go's FIPS 140-3 module**; where that is required, use `crypto/mlkem` in a `GOFIPS140` build | **contained** |
 | `Encapsulate768`, `Encapsulate1024` | the sender side: the shared key crypto/mlkem returns shares a heap slice with the encryption randomness, which recovers it from the public ciphertext, and the whole slice is wiped; the message and the digest that absorbs it stay on the stack in the Scrub window | **contained** |
 | `MLDSASigner` (Go 1.27+) | an ML-DSA-44/65/87 (FIPS 204) `crypto.Signer` with the 32-byte seed in one buffer and the whole expanded key, about 88 KiB, in a second, where the standard library's own hedged `Sign` runs on it. The standard library's key expansion leaves a heap copy nothing can wipe, so it is copied into `internal/mldsa`, changed to write into the buffer, and checked against the standard library's in every process before a key is built. The per-signature secrets reach 66 KiB down the stack, past the core's 32 KiB legacy band, so `Sign` wipes a 96 KiB band of its own, on a stack the collector will not move meanwhile. `Seal` and `Unseal` cover both buffers. Absent from builds made with Go 1.26 | **contained** |
@@ -174,7 +176,7 @@ outside Go's module returns `ErrFIPSMode`. Go cannot report this itself:
 | Refused | Not refused: the standard library does the cryptography |
 |---|---|
 | `Ed25519Signer`, `X25519Key`, `MLKEM768Key`, `MLKEM1024Key`, `MLDSASigner`: every constructor and generator | `RSASigner`, `ECDSASigner` |
-| `ParsePrivateKey` for an Ed25519 or ML-DSA file; `ParsePrivateKeyWithPassphrase` for any file | `ParsePrivateKey` for an RSA or ECDSA file |
+| `ParsePrivateKey` for an Ed25519 or ML-DSA file; `ParsePrivateKeyWithPassphrase`, `ParseDecapsulationKey` and `ParseDecapsulationKeyWithPassphrase` for any file | `ParsePrivateKey` for an RSA or ECDSA file |
 | `HMACInto`, `HKDFInto` and their SHA-256 forms | `Encapsulate768`, `Encapsulate1024` |
 | Argon2 and `BcryptPBKDFInto` | `WithAESGCM`, except under `fips140=only`, where Go refuses a caller-chosen nonce |
 
@@ -199,7 +201,7 @@ stack) — takes `...Option`. There are three:
 - `BufferOptions(opts ...secmem.Option)` passes core options to every buffer
   the call allocates. A key remembers the ones it was built with, so the
   buffers its methods return later — `X25519Key.SharedSecret`,
-  `MLKEM768Key.Decapsulate`, `MLKEM1024Key.Decapsulate`, the Ed25519 `MarshalOpenSSHPrivateKey` forms —
+  `MLKEM768Key.Decapsulate`, `MLKEM1024Key.Decapsulate`, the `Marshal…PrivateKey` forms —
   are allocated the same way, with no option at that call.
 
 Any core option passes through — for example `secmem.WithInsecureFallback()`
@@ -378,6 +380,13 @@ or with the expanded key, as `openssl genpkey` does by default. The two are
 compared in locked memory, and a file whose halves are different keys is
 refused; `crypto/x509` refuses the second form altogether. A file with the
 expanded key alone is refused, because the seed cannot be recovered from it.
+`ParseDecapsulationKey` and `ParseDecapsulationKeyWithPassphrase` do the same
+for ML-KEM-768 and ML-KEM-1024 (RFC 9935), which `crypto/x509` does not read at
+all. They are separate functions because an ML-KEM key does not sign.
+
+`MarshalPKCS8PrivateKey` writes either kind of key back as its seed alone.
+OpenSSL 3.5 and later reads that. A program that can only read the expanded form
+cannot, and there is no option to write it.
 
 ## What this will not support
 
@@ -438,13 +447,10 @@ but not indefinitely: NIST IR 8547 deprecates RSA, ECDSA, Ed25519 and X25519
 after 2030 and disallows them after 2035, at every size, because a quantum
 computer breaks them all.
 
-**Private-key export stays Ed25519-only.** `MarshalOpenSSHPrivateKey` and its
-passphrase forms exist for `Ed25519Signer`, and ECDSA and RSA equivalents will
-not be added: those types are refused by default on a build that cannot erase
+**There is no export for ECDSA and RSA keys**, and none will be added: those types are refused by default on a build that cannot erase
 the copies each operation makes (above), so an export path for them would be a
 way to write out a key this module declines to operate on in the first place.
-A second export format for Ed25519 — PKCS#8 — is not there either, but that
-one is a gap rather than a decision.
+The types that are stored as a seed all have one.
 
 **A non-standard AES block makes the passphrase paths refuse.** The round-key
 wipe resolves the unexported schedule inside `crypto/aes`'s concrete block
@@ -455,8 +461,8 @@ the alternative is proceeding with a key schedule on the heap that this module
 cannot wipe, which is the exact thing these paths exist to prevent. A build
 that needs those paths needs the standard library's AES.
 
-What is **not** in either category, and may yet arrive: PKCS#8 export for
-Ed25519. That is work, not a judgement.
+What is **not** in either category, and may yet arrive: PKCS#8 files for X25519.
+That is work, not a judgement.
 
 ## Versioning
 

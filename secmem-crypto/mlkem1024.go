@@ -36,7 +36,8 @@ type MLKEM1024Key struct {
 // [crypto/rand.Reader] the seed is never materialized on the Go heap; see
 // [GenerateEd25519Signer] for the caveat about a replaced Reader.
 //
-// To persist the generated key, use [MLKEM1024Key.WithSeed]. opts may carry
+// To persist the generated key, use [MLKEM1024Key.MarshalPKCS8PrivateKey] or
+// [MLKEM1024Key.WithSeed]. opts may carry
 // [BufferOptions] for the seed's buffer and those Decapsulate returns.
 func GenerateMLKEM1024Key(opts ...Option) (*MLKEM1024Key, error) {
 	o := resolveOptions(opts)
@@ -143,8 +144,13 @@ func (k *MLKEM1024Key) Destroy() error {
 var mlkem1024 = mlkemSet{
 	ekSize: kem.EncapsulationKeySize1024,
 	ctSize: kem.CiphertextSize1024,
+	dkSize: kem.ExpandedSize1024,
 	expand: expandMLKEM1024,
 	decap:  decapMLKEM1024,
+	match:  matchMLKEM1024,
+	wrap: func(seedBuf *secmem.SecureBuffer, ek []byte, b bufferOptions) DecapsulationKey {
+		return &MLKEM1024Key{seedBuf: seedBuf, ek: ek, buf: b}
+	},
 }
 
 //go:noinline

@@ -87,13 +87,16 @@ var errLegacyPEM = fmt.Errorf("%w: legacy PEM encryption (Proc-Type / DEK-Info h
 // ErrUnsupportedKey is returned by [ParsePrivateKey] and
 // [ParsePrivateKeyWithPassphrase] for a well-formed key of a kind this
 // package has no signer for: DSA, FIDO (sk-*) keys, certificates,
-// X25519/X448 (agreement keys, not signers — see [NewX25519Key]), RSA-PSS
+// X25519/X448 (agreement keys, not signers — see [NewX25519Key]), ML-KEM (see
+// [ParseDecapsulationKey]), RSA-PSS
 // parameterised PKCS#8, ML-DSA files without the seed (any ML-DSA file in a
 // build made with Go 1.26), RSA under 2048 bits, and curves other
 // than P-256/384/521 (P-224 and small RSA also wrap [ErrRetiredAlgorithm],
 // except from an encrypted PKCS#8 file, whose refusals say less).
 // [ParsePrivateKeyWithPassphrase] also returns it for a protection scheme it
-// does not run, as its documentation lists.
+// does not run, as its documentation lists. [ParseDecapsulationKey] and
+// [ParseDecapsulationKeyWithPassphrase] return it for every key that is not
+// ML-KEM-768 or ML-KEM-1024 with its seed.
 var ErrUnsupportedKey = errors.New("secmemcrypto: unsupported private key type")
 
 // errMalformed is the inner error for every structural failure. It carries no
@@ -213,6 +216,9 @@ var (
 	oidMLDSA44     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 17}
 	oidMLDSA65     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 18}
 	oidMLDSA87     = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 3, 19}
+	oidMLKEM512    = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 1}
+	oidMLKEM768    = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 2}
+	oidMLKEM1024   = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 4, 3}
 	oidP224        = asn1.ObjectIdentifier{1, 3, 132, 0, 33}
 	oidP256        = asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7}
 	oidP384        = asn1.ObjectIdentifier{1, 3, 132, 0, 34}
@@ -252,14 +258,14 @@ func parsePrivateKey(data []byte, o options) (Signer, error) {
 		switch string(typ) { // comparison only: no string is allocated
 		case "OPENSSH PRIVATE KEY":
 			return parseOpenSSH(blob, o)
-		case "PRIVATE KEY":
+		case pkcs8PEMType:
 			return parsePKCS8(blob, o)
 		case "EC PRIVATE KEY":
 			return parseSEC1(blob, o)
 		case "RSA PRIVATE KEY":
 			return rsaFromDER(blob, o)
-		case "ENCRYPTED PRIVATE KEY":
-			err := blob.WithBytesErr(func(der []byte) error { return encryptedPKCS8Error(der) })
+		case encryptedPKCS8PEMType:
+			err := blob.WithBytesErr(encryptedPKCS8Error)
 			_ = blob.Destroy()
 			return nil, err
 		default:
@@ -471,11 +477,29 @@ func copyToBuffer(data []byte, b bufferOptions) (*secmem.SecureBuffer, error) {
 	return blob, nil
 }
 
-// parseDER tells the three bare-DER shapes apart by the element that follows
+// parseDER dispatches on the kind of bare DER in blob.
+func parseDER(blob *secmem.SecureBuffer, o options) (Signer, error) {
+	kind, err := derKind(blob)
+	if err != nil {
+		_ = blob.Destroy()
+		return nil, err
+	}
+	switch kind {
+	case cbasn1.OCTET_STRING:
+		return parseSEC1(blob, o)
+	case cbasn1.INTEGER:
+		return rsaFromDER(blob, o)
+	default:
+		return parsePKCS8(blob, o)
+	}
+}
+
+// derKind tells the three bare-DER shapes apart by the element that follows
 // the version integer — SEQUENCE (AlgorithmIdentifier) for PKCS#8, OCTET
 // STRING (the scalar) for SEC 1, INTEGER (the modulus) for PKCS#1 — and
-// dispatches. The version alone cannot: PKCS#8 v2 and SEC 1 both use 1.
-func parseDER(blob *secmem.SecureBuffer, o options) (Signer, error) {
+// returns its tag, or an error for anything else. The version alone cannot:
+// PKCS#8 v2 and SEC 1 both use 1.
+func derKind(blob *secmem.SecureBuffer) (cbasn1.Tag, error) {
 	var next cbasn1.Tag
 	err := blob.WithBytesErr(func(der []byte) error {
 		in := cryptobyte.String(der)
@@ -504,23 +528,13 @@ func parseDER(blob *secmem.SecureBuffer, o options) (Signer, error) {
 		if !seq.ReadAnyASN1Element(&elem, &next) {
 			return errMalformed
 		}
-		return nil
+		switch next {
+		case cbasn1.SEQUENCE, cbasn1.OCTET_STRING, cbasn1.INTEGER:
+			return nil
+		}
+		return fmt.Errorf("%w: unrecognised DER structure", errMalformed)
 	})
-	if err != nil {
-		_ = blob.Destroy()
-		return nil, err
-	}
-	switch next {
-	case cbasn1.SEQUENCE:
-		return parsePKCS8(blob, o)
-	case cbasn1.OCTET_STRING:
-		return parseSEC1(blob, o)
-	case cbasn1.INTEGER:
-		return rsaFromDER(blob, o)
-	default:
-		_ = blob.Destroy()
-		return nil, fmt.Errorf("%w: unrecognised DER structure", errMalformed)
-	}
+	return next, err
 }
 
 // isEncryptedPrivateKeyInfo reports whether der has the shape of RFC 5958's
@@ -547,97 +561,111 @@ func rsaFromDER(blob *secmem.SecureBuffer, o options) (Signer, error) {
 	return s, nil
 }
 
-// parsePKCS8 reads a PKCS#8 PrivateKeyInfo (RFC 5208, v2 per RFC 5958) in
-// place. RSA keys keep the whole buffer (NewRSASigner wants the DER); EC,
-// Ed25519 and ML-DSA keys have their scalar or seed copied into a fresh buffer
-// and the structure is then destroyed.
+// pkcs8Info is what readPKCS8 takes from a PrivateKeyInfo. Every slice aliases
+// the structure and lives only as long as its borrow.
+type pkcs8Info struct {
+	oid    asn1.ObjectIdentifier
+	params cryptobyte.String // what follows the OID in the AlgorithmIdentifier
+	priv   cryptobyte.String // the contents of the privateKey field
+	pub    []byte            // the v2 public key, or nil
+}
+
+// readPKCS8 reads the outer structure of a PKCS#8 PrivateKeyInfo (RFC 5208, v2
+// per RFC 5958) in place. The key inside is for the caller to read.
+func readPKCS8(der []byte) (pkcs8Info, error) {
+	var f pkcs8Info
+	in := cryptobyte.String(der)
+	var seq cryptobyte.String
+	if !in.ReadASN1(&seq, cbasn1.SEQUENCE) || !in.Empty() {
+		return f, errMalformed
+	}
+	var version int64
+	if !seq.ReadASN1Integer(&version) || version < 0 || version > 1 {
+		return f, errMalformed
+	}
+	if !seq.ReadASN1(&f.params, cbasn1.SEQUENCE) || !f.params.ReadASN1ObjectIdentifier(&f.oid) {
+		return f, errMalformed
+	}
+	if !seq.ReadASN1(&f.priv, cbasn1.OCTET_STRING) {
+		return f, errMalformed
+	}
+	// attributes [0] IMPLICIT Attributes OPTIONAL — skipped.
+	if !seq.SkipOptionalASN1(cbasn1.Tag(0).ContextSpecific().Constructed()) {
+		return f, errMalformed
+	}
+	// publicKey [1] IMPLICIT BIT STRING OPTIONAL (v2 only).
+	var pubBits cryptobyte.String
+	var havePub bool
+	if !seq.ReadOptionalASN1(&pubBits, &havePub, cbasn1.Tag(1).ContextSpecific()) {
+		return f, errMalformed
+	}
+	if havePub {
+		if version != 1 {
+			return f, errMalformed
+		}
+		var padBits uint8
+		if !pubBits.ReadUint8(&padBits) || padBits != 0 {
+			return f, errMalformed
+		}
+		f.pub = pubBits
+	}
+	if !seq.Empty() {
+		// attributes and publicKey are OPTIONAL: a damaged tag reads
+		// as "absent" and would otherwise leave the element unread.
+		return f, errMalformed
+	}
+	return f, nil
+}
+
+// parsePKCS8 builds the signer in a PKCS#8 PrivateKeyInfo. RSA keys keep the
+// whole buffer (NewRSASigner wants the DER); EC, Ed25519 and ML-DSA keys have
+// their scalar or seed copied into a fresh buffer and the structure is then
+// destroyed.
 func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 	var (
 		s     Signer
 		isRSA bool
 	)
 	err := blob.WithBytesErr(func(der []byte) error {
-		in := cryptobyte.String(der)
-		var seq cryptobyte.String
-		if !in.ReadASN1(&seq, cbasn1.SEQUENCE) || !in.Empty() {
-			return errMalformed
+		f, err := readPKCS8(der)
+		if err != nil {
+			return err
 		}
-		var version int64
-		if !seq.ReadASN1Integer(&version) || version < 0 || version > 1 {
-			return errMalformed
-		}
-		var alg cryptobyte.String
-		var oid asn1.ObjectIdentifier
-		if !seq.ReadASN1(&alg, cbasn1.SEQUENCE) || !alg.ReadASN1ObjectIdentifier(&oid) {
-			return errMalformed
-		}
-		var priv cryptobyte.String
-		if !seq.ReadASN1(&priv, cbasn1.OCTET_STRING) {
-			return errMalformed
-		}
-		// attributes [0] IMPLICIT Attributes OPTIONAL — skipped.
-		if !seq.SkipOptionalASN1(cbasn1.Tag(0).ContextSpecific().Constructed()) {
-			return errMalformed
-		}
-		// publicKey [1] IMPLICIT BIT STRING OPTIONAL (v2 only).
-		var pub []byte
-		var pubBits cryptobyte.String
-		var havePub bool
-		if !seq.ReadOptionalASN1(&pubBits, &havePub, cbasn1.Tag(1).ContextSpecific()) {
-			return errMalformed
-		}
-		if havePub {
-			if version != 1 {
-				return errMalformed
-			}
-			var padBits uint8
-			if !pubBits.ReadUint8(&padBits) || padBits != 0 {
-				return errMalformed
-			}
-			pub = pubBits
-		}
-		if !seq.Empty() {
-			// attributes and publicKey are OPTIONAL: a damaged tag reads
-			// as "absent" and would otherwise leave the element unread.
-			return errMalformed
-		}
-
 		switch {
-		case oid.Equal(oidRSA):
+		case f.oid.Equal(oidRSA):
 			isRSA = true
 			return nil
-		case oid.Equal(oidECPublicKey):
+		case f.oid.Equal(oidECPublicKey):
 			var curveOID asn1.ObjectIdentifier
-			if !alg.ReadASN1ObjectIdentifier(&curveOID) {
+			if !f.params.ReadASN1ObjectIdentifier(&curveOID) {
 				return fmt.Errorf("%w: EC key without a named curve", ErrUnsupportedKey)
 			}
 			curve := curveFromOID(curveOID)
 			if curve == nil {
 				return unsupportedCurve(curveOID)
 			}
-			var err error
-			s, err = ecdsaFromSEC1(priv, curve, pub, o)
+			s, err = ecdsaFromSEC1(f.priv, curve, f.pub, o)
 			return err
-		case oid.Equal(oidEd25519):
+		case f.oid.Equal(oidEd25519):
 			// CurvePrivateKey ::= OCTET STRING — the seed, wrapped once more.
 			var seed cryptobyte.String
-			if !priv.ReadASN1(&seed, cbasn1.OCTET_STRING) || !priv.Empty() {
+			if !f.priv.ReadASN1(&seed, cbasn1.OCTET_STRING) || !f.priv.Empty() {
 				return errMalformed
 			}
-			var err error
-			s, err = ed25519FromSeed(seed, pub, o)
+			s, err = ed25519FromSeed(seed, f.pub, o)
 			return err
-		case oid.Equal(oidMLDSA44), oid.Equal(oidMLDSA65), oid.Equal(oidMLDSA87):
-			if !alg.Empty() { // RFC 9881: parameters MUST be absent
+		case f.oid.Equal(oidMLDSA44), f.oid.Equal(oidMLDSA65), f.oid.Equal(oidMLDSA87):
+			if !f.params.Empty() { // RFC 9881: parameters MUST be absent
 				return errMalformed
 			}
-			var err error
-			s, err = mldsaFromPKCS8(oid, priv, pub, o)
+			s, err = mldsaFromPKCS8(f, o)
 			return err
-		case oid.Equal(oidX25519):
+		case f.oid.Equal(oidX25519):
 			return fmt.Errorf("%w: X25519 is an agreement key, not a signer (use NewX25519Key)", ErrUnsupportedKey)
+		case f.oid.Equal(oidMLKEM512), f.oid.Equal(oidMLKEM768), f.oid.Equal(oidMLKEM1024):
+			return fmt.Errorf("%w: ML-KEM is a decapsulation key, not a signer (use ParseDecapsulationKey)", ErrUnsupportedKey)
 		default:
-			return fmt.Errorf("%w: PKCS#8 algorithm %s", ErrUnsupportedKey, oidForError(oid))
+			return fmt.Errorf("%w: PKCS#8 algorithm %s", ErrUnsupportedKey, oidForError(f.oid))
 		}
 	})
 	if err != nil {

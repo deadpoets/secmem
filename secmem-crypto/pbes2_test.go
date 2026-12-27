@@ -31,8 +31,6 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-const pkcs8PEMType = "ENCRYPTED PRIVATE KEY"
-
 // pkcs8Fixture loads a PBES2 fixture from testdata/pkcs8-encrypted: the
 // PEM form (armour restored), the raw DER, and the public key from the
 // matching .pub, so a parsed signer can be checked against what openssl
@@ -65,7 +63,7 @@ func pkcs8Fixture(t testing.TB, name string) (pemBytes, raw []byte, pub crypto.P
 		skipIfLockRefused(t, err)
 		t.Fatal(err)
 	}
-	return pemArmour(pkcs8PEMType, body), raw, pub
+	return pemArmour(encryptedPKCS8PEMType, body), raw, pub
 }
 
 // pemArmour puts the header and footer back on a fixture body.
@@ -133,7 +131,7 @@ func pkcs8RefusedFixture(t testing.TB, name string) (pemBytes, raw []byte) {
 		skipIfLockRefused(t, err)
 		t.Fatal(err)
 	}
-	return pemArmour(pkcs8PEMType, body), raw
+	return pemArmour(encryptedPKCS8PEMType, body), raw
 }
 
 // TestParsePrivateKeyWithPassphrase_PKCS8Fixtures opens files a real
@@ -574,7 +572,7 @@ func TestParsePrivateKeyWithPassphrase_PKCS8Encoder(t *testing.T) {
 			}
 			data := encryptPKCS8(t, p8, spec)
 			pkcs8LockBudget(t, data)
-			for form, d := range map[string][]byte{"raw": data, "pem": pemArmour(pkcs8PEMType, []byte(base64.StdEncoding.EncodeToString(data)))} {
+			for form, d := range map[string][]byte{"raw": data, "pem": pemArmour(encryptedPKCS8PEMType, []byte(base64.StdEncoding.EncodeToString(data)))} {
 				s, err := ParsePrivateKeyWithPassphrase(d, []byte(testPassphrase))
 				if err != nil {
 					skipIfLockRefused(t, err)

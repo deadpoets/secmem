@@ -7,8 +7,6 @@ import (
 	"crypto"
 	"crypto/mldsa"
 	"crypto/x509"
-	"encoding/asn1"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -74,19 +72,7 @@ func init() {
 func mldsaFixture(t testing.TB, name string) (pemBytes, raw []byte) {
 	t.Helper()
 	mldsaBudget()
-	body, err := os.ReadFile(filepath.Join("testdata", "pkcs8-mldsa", name+".b64"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err = base64.StdEncoding.DecodeString(strings.Join(strings.Fields(string(body)), ""))
-	if err != nil {
-		t.Fatal(err)
-	}
-	typ := "PRIVATE KEY"
-	if strings.HasSuffix(name, "-encrypted") {
-		typ = pkcs8PEMType
-	}
-	return pemArmour(typ, body), raw
+	return seedKeyFixture(t, "pkcs8-mldsa", name)
 }
 
 // mldsaFixturePub is the public key openssl derived for the named fixture.
@@ -109,53 +95,12 @@ func mldsaFixturePub(t testing.TB, name string) *mldsa.PublicKey {
 	return pub.(*mldsa.PublicKey)
 }
 
-// pkcs8MLDSA assembles a PKCS#8 file around priv, the contents of the
-// privateKey field, with pub as its v2 public key unless it is nil.
-func pkcs8MLDSA(oid asn1.ObjectIdentifier, priv, pub []byte) []byte {
-	var b cryptobyte.Builder
-	b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
-		if pub == nil {
-			b.AddASN1Int64(0)
-		} else {
-			b.AddASN1Int64(1)
-		}
-		b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) { b.AddASN1ObjectIdentifier(oid) })
-		b.AddASN1OctetString(priv)
-		if pub != nil {
-			b.AddASN1(cbasn1.Tag(1).ContextSpecific(), func(b *cryptobyte.Builder) {
-				b.AddUint8(0)
-				b.AddBytes(pub)
-			})
-		}
-	})
-	return b.BytesOrPanic()
-}
-
 // mldsaBothOf splits a "both" fixture into its seed and expanded key.
 func mldsaBothOf(t testing.TB, name string) (seed, expanded []byte) {
 	t.Helper()
 	_, raw := mldsaFixture(t, name)
-	in := cryptobyte.String(raw)
-	var seq, alg, priv, both, s, e cryptobyte.String
-	var version int64
-	if !in.ReadASN1(&seq, cbasn1.SEQUENCE) || !seq.ReadASN1Integer(&version) || !seq.ReadASN1(&alg, cbasn1.SEQUENCE) ||
-		!seq.ReadASN1(&priv, cbasn1.OCTET_STRING) || !priv.ReadASN1(&both, cbasn1.SEQUENCE) ||
-		!both.ReadASN1(&s, cbasn1.OCTET_STRING) || !both.ReadASN1(&e, cbasn1.OCTET_STRING) {
-		t.Fatalf("%s is not in the form its name says", name)
-	}
-	return s, e
+	return splitBothForm(t, raw)
 }
-
-func mldsaBoth(seed, expanded []byte) []byte {
-	var b cryptobyte.Builder
-	b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
-		b.AddASN1OctetString(seed)
-		b.AddASN1OctetString(expanded)
-	})
-	return b.BytesOrPanic()
-}
-
-func mldsaSeedOnly(seed []byte) []byte { return append([]byte{0x80, byte(len(seed))}, seed...) }
 
 // TestParsePrivateKey_MLDSAFixtures opens what openssl writes, in each form
 // that carries the seed, and proves the signer is the key openssl derived.
@@ -219,7 +164,7 @@ func TestParsePrivateKey_MLDSARejects(t *testing.T) {
 				b.AddASN1ObjectIdentifier(oidMLDSA44)
 				b.AddASN1NULL()
 			})
-			b.AddASN1OctetString(mldsaSeedOnly(seed))
+			b.AddASN1OctetString(seedForm(seed))
 		})
 		return b.BytesOrPanic()
 	}
@@ -229,27 +174,27 @@ func TestParsePrivateKey_MLDSARejects(t *testing.T) {
 		data []byte
 		want error // nil: must open
 	}{
-		{"control: seed", pkcs8MLDSA(oidMLDSA44, mldsaSeedOnly(seed), nil), nil},
-		{"control: both", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, expanded), nil), nil},
-		{"control: v2 public key", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, expanded), pub), nil},
-		{"v2 public key of another key", pkcs8MLDSA(oidMLDSA44, mldsaSeedOnly(seed), badPub), errMalformed},
-		{"v2 public key truncated", pkcs8MLDSA(oidMLDSA44, mldsaSeedOnly(seed), pub[:32]), errMalformed},
-		{"halves: another seed", pkcs8MLDSA(oidMLDSA44, mldsaBoth(otherSeed, expanded), nil), errMLDSAHalves},
-		{"halves: rho", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, flip(0)), nil), errMLDSAHalves},
-		{"halves: K", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, flip(32)), nil), errMLDSAHalves},
-		{"halves: tr", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, flip(64)), nil), errMLDSAHalves},
-		{"halves: last byte of t0", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, flip(len(expanded)-1)), nil), errMLDSAHalves},
-		{"another parameter set's identifier", pkcs8MLDSA(oidMLDSA65, mldsaBoth(seed, expanded), nil), errMalformed},
+		{"control: seed", pkcs8Around(oidMLDSA44, seedForm(seed), nil), nil},
+		{"control: both", pkcs8Around(oidMLDSA44, bothForm(seed, expanded), nil), nil},
+		{"control: v2 public key", pkcs8Around(oidMLDSA44, bothForm(seed, expanded), pub), nil},
+		{"v2 public key of another key", pkcs8Around(oidMLDSA44, seedForm(seed), badPub), errMalformed},
+		{"v2 public key truncated", pkcs8Around(oidMLDSA44, seedForm(seed), pub[:32]), errMalformed},
+		{"halves: another seed", pkcs8Around(oidMLDSA44, bothForm(otherSeed, expanded), nil), errMLDSAHalves},
+		{"halves: rho", pkcs8Around(oidMLDSA44, bothForm(seed, flip(0)), nil), errMLDSAHalves},
+		{"halves: K", pkcs8Around(oidMLDSA44, bothForm(seed, flip(32)), nil), errMLDSAHalves},
+		{"halves: tr", pkcs8Around(oidMLDSA44, bothForm(seed, flip(64)), nil), errMLDSAHalves},
+		{"halves: last byte of t0", pkcs8Around(oidMLDSA44, bothForm(seed, flip(len(expanded)-1)), nil), errMLDSAHalves},
+		{"another parameter set's identifier", pkcs8Around(oidMLDSA65, bothForm(seed, expanded), nil), errMalformed},
 		{"algorithm parameters present", withParams(), errMalformed},
-		{"seed short", pkcs8MLDSA(oidMLDSA44, mldsaSeedOnly(seed[:31]), nil), ErrBadSeedLength},
-		{"seed long", pkcs8MLDSA(oidMLDSA44, mldsaSeedOnly(append(bytes.Clone(seed), 0)), nil), ErrBadSeedLength},
-		{"seed empty", pkcs8MLDSA(oidMLDSA44, mldsaSeedOnly(nil), nil), ErrBadSeedLength},
-		{"seed without its tag", pkcs8MLDSA(oidMLDSA44, seed, nil), errMalformed},
-		{"no key", pkcs8MLDSA(oidMLDSA44, nil, nil), errMalformed},
-		{"both: expanded short", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, expanded[1:]), nil), errMalformed},
-		{"both: expanded empty", pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, nil), nil), errMalformed},
-		{"after the seed", pkcs8MLDSA(oidMLDSA44, append(mldsaSeedOnly(seed), 5, 0), nil), errMalformed},
-		{"after both", pkcs8MLDSA(oidMLDSA44, append(mldsaBoth(seed, expanded), 5, 0), nil), errMalformed},
+		{"seed short", pkcs8Around(oidMLDSA44, seedForm(seed[:31]), nil), ErrBadSeedLength},
+		{"seed long", pkcs8Around(oidMLDSA44, seedForm(append(bytes.Clone(seed), 0)), nil), ErrBadSeedLength},
+		{"seed empty", pkcs8Around(oidMLDSA44, seedForm(nil), nil), ErrBadSeedLength},
+		{"seed without its tag", pkcs8Around(oidMLDSA44, seed, nil), errMalformed},
+		{"no key", pkcs8Around(oidMLDSA44, nil, nil), errMalformed},
+		{"both: expanded short", pkcs8Around(oidMLDSA44, bothForm(seed, expanded[1:]), nil), errMalformed},
+		{"both: expanded empty", pkcs8Around(oidMLDSA44, bothForm(seed, nil), nil), errMalformed},
+		{"after the seed", pkcs8Around(oidMLDSA44, append(seedForm(seed), 5, 0), nil), errMalformed},
+		{"after both", pkcs8Around(oidMLDSA44, append(bothForm(seed, expanded), 5, 0), nil), errMalformed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := ParsePrivateKey(tc.data)
@@ -315,7 +260,7 @@ func TestMLDSAMatchesExpanded_EveryBit(t *testing.T) {
 func TestParsePrivateKey_MLDSAFailuresReleaseBuffers(t *testing.T) {
 	seed, expanded := mldsaBothOf(t, "mldsa44-both")
 	expanded[len(expanded)-1] ^= 1
-	bad := pkcs8MLDSA(oidMLDSA44, mldsaBoth(seed, expanded), nil)
+	bad := pkcs8Around(oidMLDSA44, bothForm(seed, expanded), nil)
 	for i := range 1000 {
 		if _, err := ParsePrivateKey(bad); !errors.Is(err, errMLDSAHalves) {
 			if i == 0 {
