@@ -160,7 +160,7 @@ func allocMapAnonGuarded(pageSize, rounded, total int) (secRegion, allocInfo, er
 	}
 	if err := unix.Mlock(inner); err != nil {
 		unmapOnError(outer)
-		return secRegion{}, allocInfo{}, fmt.Errorf("mlock: %w", err)
+		return secRegion{}, allocInfo{}, lockRefused(err)
 	}
 
 	// Best-effort — not all kernels support both flags. The outcome is not

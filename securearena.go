@@ -357,7 +357,8 @@ type ArenaSlot struct {
 //
 // slotSize and count must both be > 0, and count must be <= math.MaxInt32.
 //
-// Common errors: EPERM / ENOMEM from mlock (RLIMIT_MEMLOCK exceeded). On
+// Common errors: the operating system refuses the lock because the process is
+// over its lock budget; see [NewBuffer]. On
 // platforms with no lockable off-heap memory the error is [ErrNoSecureMemory]
 // unless [WithInsecureFallback] is passed.
 //

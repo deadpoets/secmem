@@ -40,11 +40,12 @@
 //     Windows), outside the heap the garbage collector scans and recycles
 //     without zeroing, on pages that can be locked, guarded and protected.
 //
-//   - No swap. Pages are locked with mlock so they are not written to the
-//     swap device. On Windows the mechanism is VirtualLock, which is weaker:
-//     it pins the pages into the process working set, and when the memory
-//     manager outswaps an idle process's working set as a whole, locked pages
-//     go to the pagefile with it. Capabilities.Warnings says so on Windows.
+//   - No swap. Pages are locked with mlock (VirtualLock on Windows) so they
+//     are not written to the swap device or pagefile. On Windows a page made
+//     inaccessible loses its lock, so a sealed buffer's page is pageable, as
+//     ciphertext, and so is a WithClosedAtRest buffer's page while it is
+//     closed, as plaintext. No page lock stops hibernation or a virtual
+//     machine snapshot from copying RAM to disk.
 //
 //   - Kernel isolation. On Linux amd64/arm64 (kernel 5.14+ with
 //     CONFIG_SECRETMEM; on arm64 also rodata=full or equivalent, see
