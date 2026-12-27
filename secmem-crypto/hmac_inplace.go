@@ -23,6 +23,7 @@ import (
 	"errors"
 	"hash"
 	"reflect"
+	"sync"
 	"sync/atomic"
 
 	"github.com/deadpoets/secmem"
@@ -161,13 +162,28 @@ var (
 )
 
 type inPlaceHashEntry struct {
-	typ  reflect.Type
-	size int
-	id   inPlaceHash
+	typ   reflect.Type
+	size  int
+	id    inPlaceHash
+	empty [maxHashSize]byte // the hash of no input
+}
+
+// digestScratch lends isEmptyDigest the array it reads a digest into. An array
+// of its own would be an allocation per call, because a slice passed to an
+// interface method escapes.
+var digestScratch = sync.Pool{New: func() any { return new([maxHashSize]byte) }}
+
+// isEmptyDigest reports whether d, a digest of e's type and size, has absorbed
+// nothing yet: its sum is the hash of no input.
+func (e *inPlaceHashEntry) isEmptyDigest(d hash.Hash) bool {
+	buf := digestScratch.Get().(*[maxHashSize]byte)
+	defer digestScratch.Put(buf)
+	defer clear(buf[:])
+	return bytes.Equal(d.Sum(buf[:0]), e.empty[:e.size])
 }
 
 // inPlaceHashSeen caches the positive verdicts per dynamic type and size, so
-// the verification below runs once per hash, not once per call. Only
+// the comparison with the one-shot runs once per hash, not once per call. Only
 // positive ones: a constructor that fails verification says nothing about
 // the next constructor of the same type, and remembering its failure would
 // take the in-place path away from the real one for the life of the process.
@@ -186,19 +202,20 @@ var inPlaceHashProbe = []byte("secmem-crypto: is this constructor the one-shot i
 // first, so a constructor that hands out a standard digest with input
 // already absorbed fails here and is not computed as the plain hash.
 //
-// The limit of that: the check runs when a type and size are first seen. A
-// pre-seeded constructor of a type whose plain constructor has already been
-// verified is answered from the cache, and its prefix is ignored. Closing
-// that takes a verification per call, which costs the in-place paths an
-// allocation they are pinned not to make.
+// That comparison is made once per type and size. A later constructor can
+// return the same type with input absorbed, so on every later call the probe
+// must still be empty; type, size and an empty state are all that a digest is.
 func inPlaceHashOf(probe hash.Hash) inPlaceHash {
 	if probe == nil {
 		return hashNone
 	}
 	typ, size := reflect.TypeOf(probe), probe.Size()
 	if seen := inPlaceHashSeen.Load(); seen != nil {
-		for _, e := range *seen {
-			if e.typ == typ && e.size == size {
+		for i := range *seen {
+			if e := &(*seen)[i]; e.typ == typ && e.size == size {
+				if !e.isEmptyDigest(probe) {
+					return hashNone
+				}
 				return e.id
 			}
 		}
@@ -237,13 +254,15 @@ func inPlaceHashOf(probe hash.Hash) inPlaceHash {
 	if !ok {
 		return hashNone
 	}
+	entry := inPlaceHashEntry{typ: typ, size: size, id: id}
+	id.sum(entry.empty[:], nil)
 	for {
 		old := inPlaceHashSeen.Load()
 		var next []inPlaceHashEntry
 		if old != nil {
 			next = append(next, *old...)
 		}
-		next = append(next, inPlaceHashEntry{typ, size, id})
+		next = append(next, entry)
 		if inPlaceHashSeen.CompareAndSwap(old, &next) {
 			return id
 		}

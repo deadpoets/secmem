@@ -136,6 +136,21 @@ func TestWithHosts_InvalidEntriesRefused(t *testing.T) {
 		"api .example.com",
 		"api.example.com\t",
 		"api.example.com\n",
+		"*.example.com",
+		"api.example.com:",
+		"api.example.com:https",
+		"api.example.com:0",
+		"api.example.com:65536",
+		":8443",
+		"::1", // is that port 1?
+		"https://::1",
+		"2001:db8::1:8443",
+		"[::1",
+		"[::1]8443",
+		"[::1]:",
+		"[api.example.com]",
+		"[127.0.0.1]:8443",
+		"api].example.com",
 	} {
 		for name, mk := range constructors(tok) {
 			tr, err := mk(httpauth.WithHosts("ok.example.com", e))
@@ -149,6 +164,11 @@ func TestWithHosts_InvalidEntriesRefused(t *testing.T) {
 		"HTTPS://api.example.com",
 		"Http://localhost:8080/",
 		"[::1]:8080",
+		"[::1]",
+		"https://[2001:db8::1]",
+		"[fe80::1%eth0]:8080",
+		"127.0.0.1",
+		"api.example.com.",
 	} {
 		if _, err := httpauth.NewBearer(tok, httpauth.WithHosts(e)); err != nil {
 			skipIfLockRefused(t, err)
@@ -241,15 +261,16 @@ func TestRoundTrip_ConcurrentMixedHosts(t *testing.T) {
 	tok := newToken(t, []byte("pw"))
 	listed, cl := newServer(t)
 	unlisted, cu := newServer(t)
-	bearer := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(listed.Client().Transport), httpauth.WithHosts(hostOf(t, listed))))
-	basic := mustNew(t)(httpauth.NewBasic("alice", tok, httpauth.WithBase(listed.Client().Transport), httpauth.WithHosts("https://"+hostOf(t, listed))))
+	base := anyName(listed)
+	bearer := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(base), httpauth.WithHosts(hostOf(t, listed))))
+	basic := mustNew(t)(httpauth.NewBasic("alice", tok, httpauth.WithBase(base), httpauth.WithHosts("https://"+hostOf(t, listed))))
 
 	const n = 8
 	var wg sync.WaitGroup
 	errs := make(chan error, 4*n)
 	for range n {
 		for _, tr := range []*httpauth.Transport{bearer, basic} {
-			for _, u := range []string{listed.URL, unlisted.URL} {
+			for _, u := range []string{listed.URL, withName(unlisted, "other.example")} {
 				wg.Add(1)
 				go func() {
 					defer wg.Done()

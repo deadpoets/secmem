@@ -459,10 +459,9 @@ jobs:
         with:
           version: v2.14.0
           working-directory: examples
-      # Built from .github/tools/staticcheck, not the staticcheck action: see
-      # that module's README for why and when to go back.
-      - name: build staticcheck
-        run: go build -C .github/tools/staticcheck -o "$RUNNER_TEMP/staticcheck" honnef.co/go/tools/cmd/staticcheck
+      # The same version as the lint job's; see the note there.
+      - name: install staticcheck
+        run: GOBIN="$RUNNER_TEMP" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
       - name: staticcheck (examples)
         working-directory: examples
         run: '"$RUNNER_TEMP/staticcheck" ./...'
@@ -618,13 +617,14 @@ jobs:
         with:
           version: v2.14.0
           working-directory: secmem-crypto
-      # Built from .github/tools/staticcheck, not the staticcheck action: see
-      # that module's README for why and when to go back. GOWORK is off for
-      # the build only; the tool module is not part of the workspace.
-      - name: build staticcheck
+      # v0.8.2 is Staticcheck 2026.2.2. Staticcheck reads the compiler's export
+      # data, so it must be built by the Go that wrote it and know its format: a
+      # new Go minor can need a newer Staticcheck. Bump it here and in the
+      # examples job together.
+      - name: install staticcheck
         env:
-          GOWORK: "off"
-        run: go build -C .github/tools/staticcheck -o "$RUNNER_TEMP/staticcheck" honnef.co/go/tools/cmd/staticcheck
+          GOWORK: "off" # tool install, not a workspace build
+        run: GOBIN="$RUNNER_TEMP" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
       - name: staticcheck (core)
         run: '"$RUNNER_TEMP/staticcheck" ./...'
       - name: staticcheck (secmem-crypto)
@@ -677,11 +677,10 @@ jobs:
           # on redact's synthetic corpus again. See .gitleaks.toml.
           GITLEAKS_CONFIG: ${{ github.workspace }}/.gitleaks.toml
 
-  # API-compatibility radar: gorelease diffs each module's exported API against
-  # its latest published tag and posts the report to the job summary, so an
-  # unintended breaking change is a reviewed decision instead of a silent ship.
-  # Report-only while the modules are 0.x (see the script's header for why a
-  # hard gate would deadlock) — flip to a required, failing check at v1.0.
+  # gorelease compares each module's exported API with its newest release and
+  # posts the report to the job summary. A break against a stable v1 release
+  # fails; against a 0.x version or a release candidate it is a warning. The
+  # script's header says why, and how an intended v2 goes ahead.
   apicompat:
     runs-on: ubuntu-latest
     steps:
@@ -699,8 +698,8 @@ jobs:
       # rots invisibly is worse than an honest float: it looks like a control
       # while being an unmaintained constant. The exposure it buys back is small
       # and bounded — this job holds a read-only GITHUB_TOKEN on a public repo
-      # with zero repository secrets, and apicompat is report-only. Revisit if
-      # x/exp ever starts tagging.
+      # with zero repository secrets, and a broken gorelease fails this job loudly
+      # (see the script). Revisit if x/exp ever starts tagging.
       - run: go install golang.org/x/exp/cmd/gorelease@latest
       - name: core
         run: bash .github/scripts/apicompat.sh . ''

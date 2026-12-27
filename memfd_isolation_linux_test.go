@@ -66,7 +66,7 @@ func TestMemfdIsolation_HoldsOnSecretMapping(t *testing.T) {
 	n, err := mem.ReadAt(leak, addr)
 	if err == nil && n > 0 {
 		skipIfLockRefused(t, err)
-		t.Fatalf("read %d bytes of a memfd_secret mapping via /proc/self/mem — kernel isolation is NOT in force after MAP_FIXED", n)
+		t.Fatalf("read %d bytes of a memfd_secret mapping via /proc/self/mem — kernel isolation is NOT in force", n)
 	}
 	if bytes.Contains(leak[:n], pattern[:8]) {
 		t.Fatal("secret pattern visible through /proc/self/mem — isolation lost")

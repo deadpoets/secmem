@@ -19,16 +19,16 @@ func TestWipeEd25519Scalar_ZeroesValue(t *testing.T) {
 	}
 	zeroScalar := edwards25519.NewScalar()
 	if s.Equal(zeroScalar) == 1 {
-		t.Fatal("scalar is already zero before WipeEd25519Scalar")
+		t.Fatal("scalar is already zero before wipeEd25519Scalar")
 	}
 
-	WipeEd25519Scalar(s)
+	wipeEd25519Scalar(s)
 	if s.Equal(zeroScalar) != 1 {
-		t.Error("WipeEd25519Scalar did not zero the scalar")
+		t.Error("wipeEd25519Scalar did not zero the scalar")
 	}
 }
 
 func TestWipeEd25519Scalar_NilSafe(t *testing.T) {
 	t.Parallel()
-	WipeEd25519Scalar(nil) // must not panic
+	wipeEd25519Scalar(nil) // must not panic
 }

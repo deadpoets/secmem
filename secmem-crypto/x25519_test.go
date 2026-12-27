@@ -133,8 +133,8 @@ func TestX25519Key_GenerateAndAgree(t *testing.T) {
 	if !bytes.Equal(kaBytes, kbBytes) {
 		t.Error("independently derived shared secrets disagree")
 	}
-	if a.ConstantTimeEqual(b) {
-		t.Error("two independently generated keys compared equal")
+	if eq, err := a.ConstantTimeEqual(b); err != nil || eq {
+		t.Errorf("two independently generated keys: equal=%v, err=%v, want false, nil", eq, err)
 	}
 }
 
@@ -214,8 +214,8 @@ func TestX25519Key_WithScalar_Persist(t *testing.T) {
 		t.Fatalf("NewX25519Key: %v", err)
 	}
 	defer restored.Destroy()
-	if !restored.ConstantTimeEqual(k) {
-		t.Error("key restored from WithScalar-persisted bytes is not equal")
+	if eq, err := restored.ConstantTimeEqual(k); err != nil || !eq {
+		t.Errorf("key restored from WithScalar-persisted bytes: equal=%v, err=%v, want true, nil", eq, err)
 	}
 }
 
@@ -234,8 +234,8 @@ func TestX25519Key_NilAndDestroyed(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Errorf("nil.WithScalar error = %v", err)
 	}
-	if k.ConstantTimeEqual(nil) {
-		t.Error("nil.ConstantTimeEqual(nil) = true")
+	if eq, err := k.ConstantTimeEqual(nil); eq || !errors.Is(err, secmem.ErrDestroyed) {
+		t.Errorf("nil.ConstantTimeEqual(nil) = %v, %v, want false, ErrDestroyed", eq, err)
 	}
 	if err := k.Destroy(); err != nil {
 		skipIfLockRefused(t, err)
@@ -247,9 +247,16 @@ func TestX25519Key_NilAndDestroyed(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatalf("GenerateX25519Key: %v", err)
 	}
+	before, err := live.PublicKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	_ = live.Destroy()
-	if _, err := live.PublicKey(); err == nil {
-		t.Error("PublicKey after Destroy should error")
+	if after, err := live.PublicKey(); err != nil || after != before {
+		t.Errorf("PublicKey after Destroy = %x, %v, want %x: it is not secret", after, err, before)
+	}
+	if _, err := live.SharedSecret(before); !errors.Is(err, secmem.ErrDestroyed) {
+		t.Errorf("SharedSecret after Destroy: %v, want ErrDestroyed", err)
 	}
 	if err := live.Destroy(); err != nil {
 		skipIfLockRefused(t, err)
@@ -277,7 +284,6 @@ func TestX25519Key_TruncatedBuffer(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, use := range map[string]func() error{
-		"PublicKey": func() error { _, err := k.PublicKey(); return err },
 		"SharedSecret": func() error {
 			ss, err := k.SharedSecret([32]byte{9})
 			if err == nil {
@@ -318,4 +324,49 @@ func TestX25519Key_LowOrderPointIsASentinel(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Fatalf("%v, want an error wrapping ErrLowOrderPoint", err)
 	}
+}
+
+// TestX25519Key_ConstantTimeEqual_SaysWhyItCannotCompare: two copies of one
+// key, one of them unreadable, are not "different". The caller must get the
+// reason, whichever side it is on and whichever buffer comes first in lock
+// order.
+func TestX25519Key_ConstantTimeEqual_SaysWhyItCannotCompare(t *testing.T) {
+	t.Parallel()
+	mk := func() *X25519Key {
+		k, err := NewX25519Key(mustBuffer(t, bytes.Repeat([]byte{7}, 32)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = k.Destroy() })
+		return k
+	}
+	a, b := mk(), mk()
+	check := func(state string, want error) {
+		t.Helper()
+		for name, pair := range map[string][2]*X25519Key{"a, b": {a, b}, "b, a": {b, a}, "b, b": {b, b}} {
+			eq, err := pair[0].ConstantTimeEqual(pair[1])
+			if !errors.Is(err, want) || eq != (want == nil) {
+				t.Errorf("%s (%s) = %v, %v, want %v, %v", state, name, eq, err, want == nil, want)
+			}
+		}
+	}
+	check("live", nil)
+	if err := b.scalarBuf.Seal(); err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatal(err)
+	}
+	check("b sealed", secmem.ErrSealed)
+	if err := b.scalarBuf.Unseal(); err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatal(err)
+	}
+	check("b unsealed", nil)
+	if err := b.scalarBuf.Truncate(16); err != nil {
+		t.Fatal(err)
+	}
+	check("b truncated", ErrBadScalarLength)
+	if err := b.Destroy(); err != nil {
+		t.Fatal(err)
+	}
+	check("b destroyed", secmem.ErrDestroyed)
 }

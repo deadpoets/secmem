@@ -189,8 +189,11 @@ type bufferState struct {
 // not need one: that error depends only on the platform and on
 // [WithInsecureFallback], both knowable before the call — see [Probe].
 //
-// Common errors: EPERM / ENOMEM from mlock (RLIMIT_MEMLOCK exceeded — check
-// `ulimit -l` or systemd LimitMEMLOCK=). On platforms with no lockable
+// Common errors: the operating system refuses the lock because the process is
+// over its lock budget (mlock: EPERM or ENOMEM; VirtualLock:
+// ERROR_WORKING_SET_QUOTA). The message then gives the budget; raise it with
+// [EnsureMemlockLimit] at startup, or with `ulimit -l` or systemd
+// LimitMEMLOCK=. On platforms with no lockable
 // off-heap memory the error is [ErrNoSecureMemory] unless
 // [WithInsecureFallback] is passed.
 func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {

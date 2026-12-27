@@ -25,7 +25,6 @@ package main
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -50,22 +49,12 @@ var (
 	errShuttingDown = errors.New("keyring: shutting down")
 )
 
-// secureSigner is what both secmemcrypto signers provide: standard
-// crypto.Signer signing plus explicit key destruction.
-type secureSigner interface {
-	crypto.Signer
-	Destroy() error
-}
-
 // record is one held identity.
 type record struct {
-	// keyBuf is the SecureBuffer holding the seed (Ed25519) or scalar
-	// (ECDSA). The signer OWNS it — record.destroy releases it through
-	// signer.Destroy, never keyBuf.Destroy — but we retain the pointer
-	// because Seal/Unseal are the holder's calls in the dormant-key
-	// pattern: sealed at rest, unsealed only inside Keyring.Sign.
-	keyBuf  *secmem.SecureBuffer
-	signer  secureSigner
+	// signer owns the SecureBuffer with the seed (Ed25519) or scalar (ECDSA).
+	// The dormant-key pattern is its Seal and Unseal: sealed at rest,
+	// unsealed only inside Keyring.Sign.
+	signer  secmemcrypto.Signer
 	ssh     ssh.Signer
 	blob    []byte // wire-format public key; the protocol's identity handle
 	comment string
@@ -214,7 +203,7 @@ func buildEd25519Record(req *addIdentityRequest) (*record, error) {
 		return nil, errKeyMismatch
 	}
 
-	return finishRecord(seedBuf, signer, req.comment)
+	return finishRecord(signer, req.comment)
 }
 
 func buildECDSARecord(req *addIdentityRequest, allowHeapTransients bool) (*record, error) {
@@ -270,25 +259,24 @@ func buildECDSARecord(req *addIdentityRequest, allowHeapTransients bool) (*recor
 		return nil, errors.New("keyring: unexpected public key type")
 	}
 
-	return finishRecord(scalarBuf, signer, req.comment)
+	return finishRecord(signer, req.comment)
 }
 
 // finishRecord wraps the signer for SSH, records the public blob, and —
-// the load-bearing line — seals the key buffer before the record becomes
-// visible to anything.
-func finishRecord(keyBuf *secmem.SecureBuffer, signer secureSigner, comment string) (*record, error) {
+// the load-bearing line — seals the key before the record becomes visible to
+// anything.
+func finishRecord(signer secmemcrypto.Signer, comment string) (*record, error) {
 	sshSigner, err := secmemcrypto.AsSSH(signer)
 	if err != nil {
 		_ = signer.Destroy()
 		return nil, fmt.Errorf("keyring: wrapping for ssh: %w", err)
 	}
 
-	if err := keyBuf.Seal(); err != nil {
+	if err := signer.Seal(); err != nil {
 		_ = signer.Destroy()
 		return nil, fmt.Errorf("keyring: sealing key: %w", err)
 	}
 	return &record{
-		keyBuf:  keyBuf,
 		signer:  signer,
 		ssh:     sshSigner,
 		blob:    sshSigner.PublicKey().Marshal(),
@@ -370,14 +358,14 @@ func (k *Keyring) Sign(keyBlob, data []byte) (*ssh.Signature, error) {
 		return nil, errKeyNotFound
 	}
 
-	if err := rec.keyBuf.Unseal(); err != nil {
+	if err := rec.signer.Unseal(); err != nil {
 		return nil, fmt.Errorf("keyring: unsealing key: %w", err)
 	}
 	defer func() {
 		// Reseal unconditionally. If sealing itself failed the key would
 		// remain resident-but-unsealed; treat that as fatal-for-this-key
 		// rather than a silent downgrade.
-		if err := rec.keyBuf.Seal(); err != nil {
+		if err := rec.signer.Seal(); err != nil {
 			rec.destroy()
 			k.removeRecordLocked(rec)
 		}

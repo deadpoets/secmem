@@ -53,6 +53,9 @@ import (
 // under HMAC-SHA1 — each one-shot hash wipes its digest with the core's
 // fenced, cache-flushing wipe, which is most of the cost — so a file at the
 // cap takes one to two seconds to open, or to refuse a wrong passphrase.
+//
+// This limit, [MaxScryptMemory] and [MaxScryptWork] may change in a minor
+// release: use the constants, not their values.
 const MaxPBKDF2Iterations = 2_000_000
 
 // MaxScryptMemory is the most working memory, in bytes, that

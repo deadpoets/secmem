@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"os"
 	"testing"
 
 	"golang.org/x/crypto/curve25519"
@@ -37,16 +38,23 @@ func TestScalarMult_RFC7748Vectors(t *testing.T) {
 }
 
 // RFC 7748 §5.2, the iterated vector: k, u = X25519(k, u), k each round,
-// starting from k = u = 9. One million iterations only with -long.
+// starting from k = u = 9. The RFC's value after a million rounds takes half a
+// minute, so it is checked only when SECMEMCRYPTO_X25519_MILLION is set, as
+// the weekly workflow forks.yml does. That workflow looks for the count logged
+// at the end.
 func TestScalarMult_RFC7748Iterated(t *testing.T) {
 	var k, u [32]byte
 	k[0], u[0] = 9, 9
 	check := map[int]string{
-		1:    "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079",
-		1000: "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51",
+		1:         "422c8e7a6227d7bca1350b3e2bb7279f7897b87bb6854b783c60e80311ae3079",
+		1000:      "684cf59ba83309552800ef566f2f4d3c1c3887c49360e3875f2eb94d99532c51",
+		1_000_000: "7c3911e0ab2586fd864497297e575e6f3bc601c0883c30df5f4dd2d24f665424",
 	}
 	n := 1000
-	if testing.Short() {
+	switch {
+	case os.Getenv("SECMEMCRYPTO_X25519_MILLION") != "":
+		n = 1_000_000
+	case testing.Short():
 		n = 1
 	}
 	for i := 1; i <= n; i++ {
@@ -57,6 +65,7 @@ func TestScalarMult_RFC7748Iterated(t *testing.T) {
 			t.Fatalf("after %d iterations k = %x, want %s", i, k, want)
 		}
 	}
+	t.Logf("checked %d rounds", n)
 }
 
 // Differential against x/crypto/curve25519 (crypto/ecdh underneath) over

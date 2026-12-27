@@ -30,6 +30,76 @@ mark the stability commitment.
   - A buffer that is sealed when `WipeAllSecrets` wipes it, or when the garbage
     collector frees it, no longer has its overflow canary checked, as was
     already so on Windows. `Destroy` still checks it.
+- **`Secret.ConstantTimeEqual` returns `(bool, error)`**, like
+  `SecureBuffer.ConstantTimeEqual`. It returned `false` for a destroyed, wiped or
+  sealed `Secret`, which reads as "wrong password". Everyone who calls it has to
+  take the second result, and check it first: `ErrDestroyed`, `ErrWiped` and
+  `ErrSealed` mean that nothing was compared.
+- **`httpauth`: a request to a listed host on a port that no entry admits fails
+  with `ErrHostMismatch`.** It went out without the credential and came back as a
+  401. The same now holds for a listed name with a trailing dot, a listed address
+  written another way, and an https request to a host listed only as `http://`
+  (that one was `ErrInsecureScheme`). The error names the request, the entries,
+  and the entry to add. Hosts that no entry names still pass through without the
+  credential. If you use one client for two ports of one host and want the
+  credential on only one, use a second client for the other.
+- **`httpauth`: the default port matches whether or not it is written.**
+  `api.example.com` and `api.example.com:443` admit the same https requests, and
+  likewise port 80 for http. Nothing else gets the credential that did not
+  before.
+- **`httpauth`: `WithHosts` refuses entries that could never match**: an IPv6
+  address without brackets, a port that is not a number from 1 to 65535, and
+  wildcards. The constructor returns `ErrInvalidConfig` and says what to write.
+- **`Capabilities.Warnings` has other text.** The Windows line about an idle
+  process being paged out is gone, because Microsoft documents that locked pages
+  stay out of the pagefile. A `WithClosedAtRest` buffer on Windows gets a line,
+  because its page is unlocked, and in plaintext, between uses. The "no kernel
+  isolation" line now says that hibernation writes the memory to disk, and on
+  linux/amd64 and arm64 that `memfd_secret` needs the boot option
+  `secretmem.enable=y` before Linux 6.5. Do not match these strings in code; use
+  the fields.
+- **`redact`: a rule or an allowlist entry with a nil pattern panics when the
+  `Sanitizer` is built**, and the message says which one. It used to panic in the
+  first call that logged something.
+- **`redact` redacts four more keys by default**: `secretkey`, `secretaccess`,
+  `secretaccesskey` and `signingkey`, written as one word. The text rules knew
+  them and the key list did not. The documentation now says what v1 freezes: the
+  API, not the set of strings that get redacted.
+- **`secmem-crypto`: every key type has `Seal` and `Unseal`**, and so do the
+  `Signer` and `DecapsulationKey` interfaces. Until now only `MLDSASigner` had
+  them, so a key returned by `ParsePrivateKey` could not be sealed while idle.
+  `Seal` waits for operations in progress; the public half keeps working; any
+  other use returns an error wrapping `secmem.ErrSealed`. Sealing is for idle
+  keys: a `Seal` and `Unseal` pair costs more than an Ed25519 signature.
+- **`secmem-crypto`: only this module can implement `Signer` and
+  `DecapsulationKey`.** Both have an unexported method now, so a later minor
+  release can add methods to them. **Breaking** for a type outside this module
+  that implements one, such as a test fake: embed the interface in the struct
+  and define the methods the test needs. The `Signer` documentation shows how.
+- **`secmem-crypto`: `X25519Key` computes its public key once, at
+  construction.** `PublicKey` no longer borrows the scalar, so it works while
+  the key is sealed and after `Destroy`, as `Public` does on the signers. It
+  returns an error only for a nil or zero-value key. Building a key costs about
+  36 µs more, and `NewX25519Key` now refuses a sealed buffer with `ErrSealed`
+  where it used to accept one. Unseal the buffer first.
+- **`secmem-crypto`: `X25519Key.ConstantTimeEqual` returns `(bool, error)`**.
+  It returned false for a destroyed or sealed key, which reads as "different
+  key". **Breaking**: take the second result and check it.
+- **`secmem-crypto`: encrypted OpenSSH files are written with 24 bcrypt rounds**
+  (`OpenSSHKDFRounds`), up from 16. This is what ssh-keygen has written since
+  OpenSSH 9.4. Existing files still open, here and in OpenSSH, which reads
+  the count from the file. Writing or opening one takes half as long again
+  (about 80 to 120 ms on a 2025 desktop). To keep 16, pass
+  `OpenSSHPassphraseParams{Rounds: 16}`.
+- **`secmem-crypto`: the documentation says which constants may change in a
+  minor release.** They are the costs written into key files
+  (`OpenSSHKDFRounds`, `PKCS8KDFIterations`) and the limits on reading them
+  (`MaxOpenSSHKDFRounds`, `MaxPBKDF2Iterations`, `MaxScryptMemory`,
+  `MaxScryptWork`). Use the constants, not their values. The Argon2 defaults
+  never change, because a derived key depends on them.
+- **`secmem-lint`: the `json.Unmarshal` finding says what to do.** Plain `string` and
+  `[]byte` fields are heap copies. Give each secret field an `UnmarshalJSON` that
+  calls `secmem.NewSecret`, then suppress the line. What is reported is the same.
 
 ### Added
 
@@ -64,6 +134,36 @@ mark the stability commitment.
   that is refused the call fails and does not use PBKDF2.
 - **`secmem-lint`: R1 covers the new `Marshal` methods**: calling one inside the
   same key's `WithSeed` is reported.
+- **`Secret.Buffer`** returns the `*SecureBuffer` behind a `Secret`, for
+  `httpauth` and `secmem-crypto`, which take one. It is the same buffer, not a
+  copy: destroying either destroys both. For the zero `Secret` it is a destroyed
+  buffer, never nil.
+- **`Secret.WithBytesErr`**, like the method of `SecureBuffer`.
+- **`Secret.Format`**, so that verbs such as `%d` print `[REDACTED]`. They
+  printed the address of the buffer, never its contents.
+- **`httpauth.ErrHostMismatch`**; see above.
+- **An example of how to take a token out of a JSON document** without leaving
+  it in the document. The `Secret` documentation told you to decode it into a
+  `[]byte`, which `encoding/json` treats as base64.
+- **`secmem-lint`: L2 reports an exit that skips a deferred `Destroy`.** `os.Exit`,
+  `log.Fatal` and the fatal calls of logrus, zap and klog end the process without
+  running deferred calls, so the secret is not wiped. On by default, so a lint run
+  that passed may now fail. Return an error and exit afterwards, or call
+  `secmem.WipeAllSecrets()` first. `t.Fatal` is not reported.
+- **`secmem-lint`: E5 reports `CopyOut` into a slice or array that the same
+  function made and never wipes.** On by default outside `_test.go` files; `-strict`
+  covers those too. Borrow the secret with `WithBytes`, or add
+  `defer secmem.SecureWipe(dst)`.
+- **`secmem-lint`: the rules know `Secret.Buffer`, `Secret.WithBytesErr`, and
+  `Seal` and `Unseal` on every key type.** Calling one that takes the lock inside
+  the same key's borrow is reported. `X25519Key.PublicKey` no longer is, because
+  it no longer takes the lock.
+
+### Removed
+
+- **`secmem-crypto`: `WipeEd25519Scalar`.** It put a type of
+  `filippo.io/edwards25519` in this module's API. **Breaking**: a caller can do
+  the same with `s.Set(edwards25519.NewScalar())`.
 
 ### Fixed
 
@@ -72,6 +172,58 @@ mark the stability commitment.
   `GOEXPERIMENT=runtimesecret`. `crypto/rand.Int` reads them into a slice of its
   own. They are now read into the locked buffer and wiped with its tail; the same
   random bytes still give the same passphrase. Affected: every earlier release.
+- **A secret read from a source that failed part-way was accepted as complete.**
+  `SecureBuffer.ReadFrom` and `NewBufferFromReader` treated `io.ErrUnexpectedEOF`
+  from the source as the end of the data. `net/http` returns that error when a
+  connection drops in the middle of a response, so a key fetched over HTTP could
+  come back shortened, with a nil error. An error returned together with the last
+  bytes was lost too. Both functions now return every error but `io.EOF`, and
+  store nothing. Every release since `v0.1.0` is affected. If you fill a buffer
+  from a network source, upgrade, or compare the length with what you expect. A
+  source that ends early with a plain `io.EOF` is still not an error.
+- **`ArenaSlot.IsLive` returned true after the arena was destroyed or wiped.** It
+  returns false now. No access was possible either way: every method already
+  returned an error.
+- **The termination wipe did not report its own errors.** An overwritten canary
+  that it found was dropped. It is logged with `slog.Error` before the process
+  ends.
+- **A refused lock now says what to do.** The error gives the lock budget and
+  names `EnsureMemlockLimit`, when the budget can be the cause. `errors.Is`
+  still finds the system's error.
+- **`redact`: a nil option is ignored** by `NewSanitizer` and `NewHandler`; it
+  was a nil dereference.
+- **`secmem-crypto`: `HMACInto` and `HKDFInto` could return the wrong value
+  without an error** when the hash constructor returned a digest with input
+  already absorbed, such as a restored midstate. The digest was checked only the
+  first time its type was seen, so after one ordinary call the absorbed input was
+  ignored. It is now checked on every call (0.05 to 0.25 µs) and such a digest
+  goes through `crypto/hmac`: right answer on a runtimesecret build or with
+  `AllowHeapTransients`, `ErrHeapTransients` otherwise. Callers passing
+  `sha256.New` and the like are not affected. Others should recompute what they
+  stored.
+- **`examples/password-login` could register a shortened password.** A read error
+  part way through was treated as Enter. It now aborts and uses nothing. Input
+  that ends without a newline is refused as well, for `register` and `login`,
+  because a pipe whose writer died looks the same. `printf secret |` needs a
+  `\n`; `echo secret |` works.
+
+### Repository
+
+No effect on users of the modules.
+
+- **CI fails a change that breaks the API of a stable v1 release.** For 0.x and
+  pre-releases it still only warns. A v2 changes the module path to `/v2` in the
+  same pull request, which the check accepts.
+- **CodeQL analyzes `secmem-crypto` and `secmem-lint`.** Neither had been analyzed
+  before: the job passed while extracting no file of either.
+- **`make fuzz` works**, for every fuzz target in the core and `secmem-crypto`.
+  `make fuzz FUZZTIME=5s` sets the time per target. The nightly job uses the same
+  script.
+- **The pre-push check looks at every commit**, so a key file added in one commit
+  and removed in a later one is found. Contributors: run
+  `bash .github/scripts/install-hooks.sh` again.
+- **Staticcheck is 2026.2.2**, installed as released. The separate tool module is
+  gone.
 
 ## [secmem-crypto/v0.12.0] - 2026-12-26
 

@@ -214,3 +214,30 @@ func retainingStores(buf *secmem.SecureBuffer) {
 		syncMap.Store("n", len(b))                                     // ok: a length
 	})
 }
+
+// secretField moves its value into secure memory while the document is decoded.
+type secretField struct{ buf *secmem.SecureBuffer }
+
+func (f *secretField) UnmarshalJSON(raw []byte) (err error) {
+	f.buf, err = secmem.NewBuffer(raw)
+	return err
+}
+
+// jsonDestinations: a field that takes its value into secure memory does not
+// excuse the call, because the fields beside it may be secret too.
+func jsonDestinations(doc *secmem.SecureBuffer) {
+	var leaks struct {
+		Token    secretField
+		Password string // the leak an exemption for Token would hide
+	}
+	var reviewed struct {
+		Token secretField
+		User  string
+	}
+	_ = doc.WithBytesErr(func(b []byte) error {
+		return json.Unmarshal(b, &leaks) // want `encoding/json.Unmarshal; it copies plain string and \[\]byte fields to the heap; give each secret field an UnmarshalJSON`
+	})
+	_ = doc.WithBytesErr(func(b []byte) error {
+		return json.Unmarshal(b, &reviewed) //nolint:secmem-lint // Token goes to secure memory; User is not secret
+	})
+}

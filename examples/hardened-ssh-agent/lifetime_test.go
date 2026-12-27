@@ -5,6 +5,7 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +13,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/deadpoets/secmem"
 )
 
 // afterSuspend returns now as a clock reads it once the machine has slept
@@ -74,7 +77,7 @@ func TestConstraint_Lifetime_IsWallClockAcrossSuspend(t *testing.T) {
 		keyring.mu.Unlock()
 		t.Fatalf("expected 1 key, got %d", len(keyring.keys))
 	}
-	buf := keyring.keys[0].keyBuf
+	signer := keyring.keys[0].signer
 	keyring.mu.Unlock()
 
 	// Control: awake and inside the hour, the key signs.
@@ -88,7 +91,7 @@ func TestConstraint_Lifetime_IsWallClockAcrossSuspend(t *testing.T) {
 	if _, err := client.Sign(pub, []byte("after resume")); err == nil {
 		t.Error("signed with a key whose deadline passed 7h ago on the wall clock")
 	}
-	if !buf.IsDestroyed() {
-		t.Error("the expired key's SecureBuffer was not destroyed at the first request after resume")
+	if err := signerErr(signer); !errors.Is(err, secmem.ErrDestroyed) {
+		t.Errorf("at the first request after resume the expired key answers %v, want ErrDestroyed", err)
 	}
 }

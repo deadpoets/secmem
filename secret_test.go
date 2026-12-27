@@ -19,6 +19,7 @@ import (
 var (
 	_ fmt.Stringer           = Secret{}
 	_ fmt.GoStringer         = Secret{}
+	_ fmt.Formatter          = Secret{}
 	_ encoding.TextMarshaler = Secret{}
 	_ json.Marshaler         = Secret{}
 	_ slog.LogValuer         = Secret{}
@@ -103,6 +104,17 @@ func TestSecret_NeverLeaksThroughFormatting(t *testing.T) {
 		"%#v struct":    sf("%#v", w),
 		"Sprint":        fmt.Sprint(any(s)),
 		"string concat": s.String(),
+	}
+	// Every verb, not only the ones for strings. fmt does not ask the value for
+	// %T and %p, and %w is only for Errorf; none of them reaches the contents.
+	for _, verb := range "vtbcdoOqxXUeEfFgGs" {
+		for _, flag := range []string{"", "+", "#", " ", "0", "-20", ".3"} {
+			f := "%" + flag + string(verb)
+			outputs[f+" direct"] = sf(f, s)
+			outputs[f+" struct"] = sf(f, struct{ Token Secret }{s})
+			outputs[f+" slice"] = sf(f, []Secret{s})
+			outputs[f+" pointer"] = sf(f, &s)
+		}
 	}
 	for name, out := range outputs {
 		if strings.Contains(out, secretPlaintext) {
@@ -222,41 +234,137 @@ func TestSecret_Equal(t *testing.T) {
 	}
 	defer func() { _ = short.Destroy() }()
 
-	if !a.ConstantTimeEqual(b) {
-		t.Error("Equal(same contents, distinct backings) = false, want true")
-	}
-	if !a.ConstantTimeEqual(a) {
-		t.Error("Equal(self) = false, want true")
-	}
 	copyOfA := a // value copy shares the backing store
-	if !a.ConstantTimeEqual(copyOfA) {
-		t.Error("Equal(shared backing copy) = false, want true")
-	}
-	if a.ConstantTimeEqual(other) {
-		t.Error("Equal(different contents) = true, want false")
-	}
-	if a.ConstantTimeEqual(short) {
-		t.Error("Equal(different lengths) = true, want false")
-	}
-	if a.ConstantTimeEqual(Secret{}) || (Secret{}).ConstantTimeEqual(a) || (Secret{}).ConstantTimeEqual(Secret{}) {
-		t.Error("zero-value Secret compared equal to something")
+	for _, tc := range []struct {
+		name  string
+		other Secret
+		want  bool
+	}{
+		{"same contents, distinct backings", b, true},
+		{"itself", a, true},
+		{"a copy sharing the backing", copyOfA, true},
+		{"different contents", other, false},
+		{"different lengths", short, false},
+	} {
+		for _, pair := range [][2]Secret{{a, tc.other}, {tc.other, a}} {
+			if got, err := pair[0].ConstantTimeEqual(pair[1]); got != tc.want || err != nil {
+				t.Errorf("%s: ConstantTimeEqual = (%v, %v), want (%v, nil)", tc.name, got, err, tc.want)
+			}
+		}
 	}
 }
 
-// TestSecret_Equal_Destroyed verifies a destroyed Secret is equal to nothing,
-// including itself.
-func TestSecret_Equal_Destroyed(t *testing.T) {
+// TestSecret_Equal_Inaccessible: a Secret whose contents cannot be read must
+// say so, whichever side of the comparison it is on. A bare false would tell
+// a caller that the password was wrong.
+func TestSecret_Equal_Inaccessible(t *testing.T) {
 	t.Parallel()
-	a := mustSecret(t)
-	b := mustSecret(t)
-	defer func() { _ = b.Destroy() }()
-
-	if err := a.Destroy(); err != nil {
-		skipIfLockRefused(t, err)
+	live := mustSecret(t)
+	defer func() { _ = live.Destroy() }()
+	destroyed := mustSecret(t)
+	if err := destroyed.Destroy(); err != nil {
 		t.Fatalf("Destroy: %v", err)
 	}
-	if a.ConstantTimeEqual(b) || b.ConstantTimeEqual(a) || a.ConstantTimeEqual(a) {
-		t.Error("destroyed Secret compared equal to something")
+	sealed := mustSecret(t)
+	defer func() { _ = sealed.Destroy() }()
+	if err := sealed.Buffer().Seal(); err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("Seal: %v", err)
+	}
+	for _, tc := range []struct {
+		name string
+		s    Secret
+		want error
+	}{
+		{"zero value", Secret{}, ErrDestroyed},
+		{"destroyed", destroyed, ErrDestroyed},
+		{"sealed", sealed, ErrSealed},
+	} {
+		for _, pair := range [][2]Secret{{live, tc.s}, {tc.s, live}, {tc.s, tc.s}} {
+			if got, err := pair[0].ConstantTimeEqual(pair[1]); got || !errors.Is(err, tc.want) {
+				t.Errorf("%s: ConstantTimeEqual = (%v, %v), want (false, %v)", tc.name, got, err, tc.want)
+			}
+		}
+	}
+}
+
+// TestSecret_WithBytesErr verifies that fn sees the contents, that its error
+// comes back, and that fn does not run on a Secret with nothing to show.
+func TestSecret_WithBytesErr(t *testing.T) {
+	t.Parallel()
+	s := mustSecret(t)
+	defer func() { _ = s.Destroy() }()
+	errFn := errors.New("fn failed")
+	err := s.WithBytesErr(func(b []byte) error {
+		if !bytes.Equal(b, []byte(secretPlaintext)) {
+			t.Error("fn did not see the contents")
+		}
+		return errFn
+	})
+	if !errors.Is(err, errFn) {
+		t.Errorf("WithBytesErr = %v, want fn's error", err)
+	}
+	if err := (Secret{}).WithBytesErr(func([]byte) error { t.Error("fn ran on the zero value"); return nil }); !errors.Is(err, ErrDestroyed) {
+		t.Errorf("zero value: WithBytesErr = %v, want ErrDestroyed", err)
+	}
+}
+
+// TestSecret_BufferIsShared pins the ownership rule: Buffer is the Secret's
+// own buffer, so a change or a Destroy through one is seen through the other.
+func TestSecret_BufferIsShared(t *testing.T) {
+	t.Parallel()
+	s := mustSecret(t)
+	defer func() { _ = s.Destroy() }()
+	buf := s.Buffer()
+	if s.Buffer() != buf {
+		t.Error("two calls of Buffer return different buffers")
+	}
+	if err := buf.SetByteAt(0, 'H'); err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("SetByteAt: %v", err)
+	}
+	if err := s.WithBytes(func(b []byte) {
+		if b[0] != 'H' {
+			t.Error("a write through Buffer is not seen through the Secret")
+		}
+	}); err != nil {
+		t.Fatalf("WithBytes: %v", err)
+	}
+	if err := buf.Destroy(); err != nil {
+		t.Fatalf("Destroy: %v", err)
+	}
+	if err := s.WithBytes(func([]byte) {}); !errors.Is(err, ErrDestroyed) {
+		t.Errorf("after Buffer().Destroy(): WithBytes = %v, want ErrDestroyed", err)
+	}
+	if err := s.Destroy(); err != nil {
+		t.Errorf("second Destroy, through the Secret = %v, want nil", err)
+	}
+}
+
+// TestSecret_BufferOfTheZeroValue: Buffer of the zero Secret has to be safe
+// wherever a *SecureBuffer is, printing included, which a nil one is not.
+func TestSecret_BufferOfTheZeroValue(t *testing.T) {
+	t.Parallel()
+	buf := (Secret{}).Buffer()
+	if buf == nil {
+		t.Fatal("Buffer of the zero Secret is nil")
+	}
+	if !buf.IsDestroyed() || buf.Len() != 0 {
+		t.Errorf("IsDestroyed = %v, Len = %d; want a destroyed buffer", buf.IsDestroyed(), buf.Len())
+	}
+	if got := buf.String(); got != redacted {
+		t.Errorf("String = %q", got)
+	}
+	_, copyErr := buf.CopyOut(make([]byte, 1), 0)
+	for name, err := range map[string]error{
+		"WithBytes": buf.WithBytes(func([]byte) {}), "CopyOut": copyErr, "Seal": buf.Seal(), "Truncate": buf.Truncate(0),
+	} {
+		if !errors.Is(err, ErrDestroyed) {
+			t.Errorf("%s = %v, want ErrDestroyed", name, err)
+		}
+	}
+	if err := buf.Destroy(); err != nil {
+		t.Errorf("Destroy = %v, want nil", err)
 	}
 }
 
@@ -401,7 +509,7 @@ func TestSecret_ConstantTimeEqual_AcquiresInKeyOrder(t *testing.T) {
 	returned := make(chan struct{})
 	go func() {
 		close(started)
-		_ = hi.ConstantTimeEqual(lo) // receiver is the HIGHER key
+		_, _ = hi.ConstantTimeEqual(lo) // receiver is the HIGHER key
 		close(returned)
 	}()
 	<-started

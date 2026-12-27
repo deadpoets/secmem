@@ -9,7 +9,7 @@ name: Fork Watch
 #
 # It reports; it does not gate. An upstream release is an event outside this
 # repository, so a required check for it would block unrelated work for a
-# reason no PR can fix — the same argument apicompat.sh is report-only for. The
+# reason no PR can fix. The
 # deterministic half (each fork's upstream_identity_test.go, forks_test.go)
 # stays inside ci.yml where it is required. When something here finds a change,
 # it opens or updates ONE tracking issue, so a missed week cannot bury the
@@ -127,6 +127,33 @@ jobs:
           else
             gh issue create --title "$TITLE" --body-file "$body" --label maintenance || \
               gh issue create --title "$TITLE" --body-file "$body"
+          fi
+
+  # RFC 7748's value after a million rounds of X25519, against the copied
+  # ladder. It takes about half a minute, too long for every pull request.
+  x25519-million:
+    name: X25519, a million rounds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: check the RFC's value
+        working-directory: secmem-crypto
+        env:
+          GOWORK: "off"
+          SECMEMCRYPTO_X25519_MILLION: "1"
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/x25519.txt"
+          go test -count=1 -v -run '^TestScalarMult_RFC7748Iterated$' ./internal/x25519 | tee "$out"
+          # go test also passes when the test is skipped, renamed, or no longer
+          # reads the variable. Only this pair of lines means it ran in full.
+          if ! grep -q '^--- PASS: TestScalarMult_RFC7748Iterated ' "$out" ||
+             ! grep -q 'checked 1000000 rounds$' "$out"; then
+            echo "::error::the million-round check did not run"
+            exit 1
           fi
 
   canary:

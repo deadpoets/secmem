@@ -40,6 +40,26 @@ func probeWrite(addr uintptr, v byte) {
 	*(*byte)(unsafe.Pointer(addr)) = v //nolint:govet // unsafeptr: intentional canary corruption
 }
 
+// TestScope_BothErrors_JoinedInNamedReturn: Scope must report what Destroy
+// found, alone or together with fn's own error. An overrun canary makes
+// Destroy return an error without disturbing anything else.
+func TestScope_BothErrors_JoinedInNamedReturn(t *testing.T) {
+	errFn := errors.New("fn failed")
+	for _, fnErr := range []error{nil, errFn} {
+		err := Scope(16, func(buf *SecureBuffer) error {
+			corruptCanary(uintptr(unsafe.Pointer(&buf.data[0])) + uintptr(cap(buf.data)))
+			return fnErr
+		})
+		skipIfLockRefused(t, err)
+		if !errors.Is(err, ErrCanaryViolation) {
+			t.Errorf("fn returned %v: Scope = %v, want it to report ErrCanaryViolation from Destroy", fnErr, err)
+		}
+		if fnErr != nil && !errors.Is(err, fnErr) {
+			t.Errorf("Scope = %v, want it to report fn's error too", err)
+		}
+	}
+}
+
 // corruptCanary flips the byte at addr so it can no longer match the canary
 // pattern, whatever that random process-global byte happens to be. Writing a
 // fixed value (e.g. 0x00) would silently no-op on the ~1/256 of runs where the

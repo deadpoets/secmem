@@ -20,7 +20,8 @@ import (
 
 // MaxBcryptPBKDFKeyLen is the largest output bcrypt_pbkdf produces, and so
 // the largest out this package will derive into. It is upstream's limit,
-// stated once in the fork and only named here.
+// stated once in the fork and only named here. It is part of the algorithm and
+// does not change.
 const MaxBcryptPBKDFKeyLen = bcryptpbkdf.MaxKeyLen
 
 // BcryptPBKDFInto computes bcrypt_pbkdf(password, salt, rounds) into out,

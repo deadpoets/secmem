@@ -57,6 +57,34 @@ func init() {
 
 func init() {
 	residueScenarios = append(residueScenarios, residueScenario{
+		// The signer's scenario, sealed between signatures.
+		name: "MLDSASigner/sealed-between-uses", class: residueContained, heldStack: true, nOps: 8,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			for range 100 { // as above
+				seed := residueRandom(t, mldsa.PrivateKeySize)
+				pats := mldsaResiduePatterns(t, mldsa.MLDSA65(), seed)
+				if _, err := residueWindows(pats); err == nil {
+					return seed, nil, pats
+				}
+			}
+			t.Fatal("no searchable key in 100 draws")
+			return nil, nil, nil
+		},
+		victim: func(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
+			s, err := NewMLDSASigner(mldsa.MLDSA65(), buf)
+			if err != nil {
+				return nil, nil, err
+			}
+			return sealedBetween(s, func() error {
+				_, err := s.Sign(nil, []byte(residueMessage), nil)
+				return err
+			})
+		},
+	})
+}
+
+func init() {
+	residueScenarios = append(residueScenarios, residueScenario{
 		// A file in openssl's default form: the seed and the expanded key. The
 		// second is searched for as the file has it, K and then every packed
 		// polynomial of s1, s2 and t0, besides what the signer scenarios hunt.

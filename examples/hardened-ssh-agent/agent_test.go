@@ -14,10 +14,12 @@
 package main
 
 import (
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"errors"
 	"testing"
 	"time"
 
@@ -25,6 +27,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/deadpoets/secmem"
+	secmemcrypto "github.com/deadpoets/secmem/secmem-crypto"
 )
 
 // startAgent runs a fresh keyring on a unix socket and returns a connected
@@ -45,14 +48,22 @@ func startAgentWith(t *testing.T, allowHeapTransients bool) (agent.Agent, *Keyri
 	return agent.NewClient(dialAgent(t, sock)), keyring
 }
 
-// allSealed reports whether every held key buffer is sealed. This reaches
+// signerErr is what signer answers when asked to sign behind the keyring's
+// back: secmem.ErrSealed for a sealed key, secmem.ErrDestroyed for one that is
+// gone, nil for one that is open.
+func signerErr(signer secmemcrypto.Signer) error {
+	_, err := signer.Sign(rand.Reader, make([]byte, 32), crypto.Hash(0))
+	return err
+}
+
+// allSealed reports whether every held key is sealed. This reaches
 // into the keyring deliberately: the dormant-key claim should be checkable,
 // not taken on faith.
 func allSealed(k *Keyring) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	for _, r := range k.keys {
-		if !r.keyBuf.IsSealed() {
+		if !errors.Is(signerErr(r.signer), secmem.ErrSealed) {
 			return false
 		}
 	}
@@ -301,22 +312,22 @@ func TestConstraint_Lifetime_DestroysKey(t *testing.T) {
 		t.Fatalf("constrained Add: %v", err)
 	}
 
-	// Capture the underlying buffer so we can assert it is destroyed, not
-	// merely delisted.
+	// Capture the signer so we can assert its key is destroyed, not merely
+	// delisted.
 	keyring.mu.Lock()
 	if len(keyring.keys) != 1 {
 		keyring.mu.Unlock()
 		t.Fatalf("expected 1 key, got %d", len(keyring.keys))
 	}
-	buf := keyring.keys[0].keyBuf
+	signer := keyring.keys[0].signer
 	keyring.mu.Unlock()
 
 	// Before expiry: usable.
 	if _, err := client.Sign(pub, []byte("still valid")); err != nil {
 		t.Fatalf("sign before expiry: %v", err)
 	}
-	if buf.IsDestroyed() {
-		t.Fatal("buffer destroyed before its lifetime elapsed")
+	if err := signerErr(signer); !errors.Is(err, secmem.ErrSealed) {
+		t.Fatalf("before its lifetime elapsed the key answers %v, want ErrSealed", err)
 	}
 
 	// Wait past the deadline, then force the lazy sweep via List.
@@ -326,8 +337,8 @@ func TestConstraint_Lifetime_DestroysKey(t *testing.T) {
 	}
 
 	// PROPERTY: enforcement was destruction.
-	if !buf.IsDestroyed() {
-		t.Fatal("expired key's SecureBuffer was not destroyed")
+	if err := signerErr(signer); !errors.Is(err, secmem.ErrDestroyed) {
+		t.Fatalf("the expired key answers %v, want ErrDestroyed", err)
 	}
 	if _, err := client.Sign(pub, []byte("too late")); err == nil {
 		t.Fatal("signed with an expired key")

@@ -95,7 +95,7 @@ func TestMarshalOpenSSHPrivateKeyWithPassphrase_RoundTrip(t *testing.T) {
 
 // TestMarshalOpenSSHPrivateKey_ContainerLayout decodes what both marshal
 // forms write and checks the header fields OpenSSH will read: cipher and
-// KDF names, a 16-byte salt and 16 rounds for the protected form, "none"
+// KDF names, a 16-byte salt and 24 rounds for the protected form, "none"
 // and empty options for the plain one, one key, and a public block that is
 // the signer's key.
 func TestMarshalOpenSSHPrivateKey_ContainerLayout(t *testing.T) {
@@ -147,7 +147,7 @@ func TestMarshalOpenSSHPrivateKey_ContainerLayout(t *testing.T) {
 	if string(e.cipher) != "aes256-ctr" || string(e.kdf) != "bcrypt" || e.numKeys != 1 {
 		t.Errorf("encrypted header: cipher %q kdf %q keys %d", e.cipher, e.kdf, e.numKeys)
 	}
-	if salt, rounds, ok := kdfOptsIn(e); !ok || len(salt) != 16 || rounds != 16 {
+	if salt, rounds, ok := kdfOptsIn(e); !ok || len(salt) != 16 || rounds != 24 {
 		t.Errorf("encrypted KDF options: salt %d bytes, %d rounds", len(salt), rounds)
 	}
 	if len(e.privBlock)%16 != 0 {
@@ -283,6 +283,26 @@ func TestMarshalOpenSSHPrivateKeyWithPassphrase_WipesAESBlock(t *testing.T) {
 // "type base64" from its output, or skips when the tool is not installed.
 func sshKeygenPublicKey(t *testing.T, pemBytes []byte, passphrase string) string {
 	t.Helper()
+	fields := strings.Fields(sshKeygenY(t, pemBytes, passphrase))
+	if len(fields) < 2 {
+		t.Fatalf("ssh-keygen -y printed %q", fields)
+	}
+	return fields[0] + " " + fields[1]
+}
+
+// sshKeygenComment is the comment in the same output.
+func sshKeygenComment(t *testing.T, pemBytes []byte, passphrase string) string {
+	t.Helper()
+	fields := strings.SplitN(strings.TrimRight(sshKeygenY(t, pemBytes, passphrase), "\r\n"), " ", 3)
+	if len(fields) < 3 {
+		return ""
+	}
+	return fields[2]
+}
+
+// sshKeygenY returns the output of `ssh-keygen -y`.
+func sshKeygenY(t *testing.T, pemBytes []byte, passphrase string) string {
+	t.Helper()
 	bin, err := exec.LookPath("ssh-keygen")
 	if err != nil {
 		t.Skip("ssh-keygen not installed")
@@ -297,11 +317,7 @@ func sshKeygenPublicKey(t *testing.T, pemBytes []byte, passphrase string) string
 		skipIfLockRefused(t, err)
 		t.Fatalf("ssh-keygen -y: %v\n%s", err, out)
 	}
-	fields := strings.Fields(string(out))
-	if len(fields) < 2 {
-		t.Fatalf("ssh-keygen -y printed %q", out)
-	}
-	return fields[0] + " " + fields[1]
+	return string(out)
 }
 
 // TestMarshalOpenSSHPrivateKey_SSHKeygenOpensBothForms is the interop

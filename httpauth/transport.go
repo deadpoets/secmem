@@ -4,10 +4,11 @@
 //
 // Every cloud SDK and API client takes its token as a string and keeps it for
 // the client's lifetime. That string sits on the garbage-collected heap —
-// unlocked, unwiped, movable, in every core dump — for as long as the client
-// lives, which is usually the life of the process. A [Transport] keeps the
-// credential in a SecureBuffer instead and builds the header value per
-// request, which bounds the string's lifetime to one request.
+// unlocked, unwiped, in every core dump — for as long as the client lives,
+// which is usually the life of the process. A [Transport] keeps the credential
+// in a SecureBuffer instead and builds the header value per request, so that no
+// string is held between requests. The per-request copies still exist, and
+// some outlive the request: see below.
 //
 // Usage:
 //
@@ -99,7 +100,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -124,6 +128,13 @@ var ErrBasicUsername = errors.New("httpauth: basic username must not contain ':'
 // for a host the credential is meant for but its URL scheme is not https and
 // nothing opted in to cleartext. The request is not sent.
 var ErrInsecureScheme = errors.New("httpauth: refusing to send the credential over cleartext http (use WithInsecureHTTP, or list the host as \"http://host\" to opt in)")
+
+// ErrHostMismatch is returned, wrapped with the detail, by
+// [Transport.RoundTrip] when the request goes to a host that [WithHosts] names,
+// but not as any entry lists it: another port, another scheme, or the same name
+// or address spelled another way. The request is not sent. The message gives
+// the entry that would admit it.
+var ErrHostMismatch = errors.New("httpauth: refusing a request whose host is listed with another port, scheme or spelling")
 
 // ErrNoHosts is returned by [NewBearer], [NewHeader] and [NewBasic] when
 // neither [WithHosts] (with at least one entry) nor [WithAnyHost] was given.
@@ -166,12 +177,18 @@ type Transport struct {
 	// base64(basicUser + ":" + token) rather than prefix + token.
 	basic     bool
 	basicUser string
+
+	// scratchHook, set only by tests, sees every scratch slice that a header
+	// value is assembled in, before it is filled.
+	scratchHook func([]byte)
 }
 
 // hostEntry is one parsed WithHosts entry. scheme is "", "http" or "https".
 type hostEntry struct {
 	scheme string
-	host   string
+	name   string // host name or IP address, without brackets
+	port   string // as written; "" means the default for the request's scheme
+	raw    string // the whole entry as written, for error messages
 }
 
 // config collects the options before a constructor validates them.
@@ -185,21 +202,34 @@ type config struct {
 // Option configures a [Transport] at construction. A nil Option is ignored.
 type Option func(*config)
 
-// WithHosts restricts injection to requests whose URL host is listed. The
-// host is compared with req.URL.Host case-insensitively, port included as
-// written: "api.example.com" does not match "api.example.com:8443".
+// WithHosts restricts injection to requests whose URL host is listed. An entry
+// is a host name or IP address, with a port unless the scheme's default (443
+// for https, 80 for http) is meant. "api.example.com" and
+// "api.example.com:443" admit the same https requests, and neither admits
+// "https://api.example.com:8443": list "api.example.com:8443" for that. An IPv6
+// address needs brackets, as in a URL: "[::1]:8443". Names are compared
+// case-insensitively and otherwise as written; there are no wildcards, and an
+// entry does not cover subdomains.
+//
+// A request to a host that no entry names is forwarded to the base transport
+// without the credential, and the token is not read. A request to a host that
+// is named, but on a port that no entry for it admits, fails with
+// [ErrHostMismatch] instead of going out without the credential, which would
+// look like a rejected one. The same holds for a listed name written with a
+// trailing dot, and a listed address written another way. To send requests to
+// another port of a listed host without the credential, use another client.
 //
 // An entry may carry a scheme. "https://api.example.com" admits only https
 // requests to that host; "http://localhost:8080" admits only cleartext ones,
 // and is the per-host opt-in for them. A bare "api.example.com" admits https,
 // and http only with [WithInsecureHTTP]. A single trailing "/" is tolerated.
-// A request to a listed host whose scheme no entry admits fails with
-// [ErrInsecureScheme]; a request to an unlisted host is forwarded to the base
-// transport untouched, and the token is not read.
+// A cleartext request to a listed host fails with [ErrInsecureScheme] if no
+// entry for that host admits cleartext.
 //
-// An entry that is empty, carries a scheme other than http or https, or
-// contains a path, query, fragment, userinfo or whitespace makes the
-// constructor fail with [ErrInvalidConfig]. WithHosts may be given more than
+// An entry that is empty, carries a scheme other than http or https, contains
+// a path, query, fragment, userinfo, wildcard or whitespace, has a port that is
+// not a number from 1 to 65535, or is an IPv6 address without brackets makes
+// the constructor fail with [ErrInvalidConfig]. WithHosts may be given more than
 // once; the entries accumulate. WithHosts with no entries adds nothing, and
 // on its own leaves the constructor failing with [ErrNoHosts]. The entries
 // are copied: changing the caller's slice afterwards has no effect.
@@ -342,8 +372,67 @@ func parseHostEntry(entry string) (hostEntry, error) {
 	if strings.ContainsAny(rest, "/?#@") || strings.ContainsFunc(rest, unicode.IsSpace) {
 		return hostEntry{}, fmt.Errorf("%w: host entry %q: want host or host:port, optionally with an http:// or https:// scheme", ErrInvalidConfig, entry)
 	}
-	e.host = rest
+	if strings.Contains(rest, "*") {
+		return hostEntry{}, fmt.Errorf("%w: host entry %q: wildcards are not supported, list each host", ErrInvalidConfig, entry)
+	}
+
+	// Split off the port. An IPv6 address is only told apart from one by its
+	// brackets.
+	port, hasPort := "", false
+	if after, ok := strings.CutPrefix(rest, "["); ok {
+		name, tail, closed := strings.Cut(after, "]")
+		if addr, err := netip.ParseAddr(name); !closed || err != nil || !addr.Is6() {
+			return hostEntry{}, fmt.Errorf("%w: host entry %q: no IPv6 address in the brackets", ErrInvalidConfig, entry)
+		}
+		e.name = name
+		if tail != "" {
+			if port, hasPort = strings.CutPrefix(tail, ":"); !hasPort {
+				return hostEntry{}, fmt.Errorf("%w: host entry %q: want [address] or [address]:port", ErrInvalidConfig, entry)
+			}
+		}
+	} else {
+		if strings.Count(rest, ":") > 1 {
+			return hostEntry{}, fmt.Errorf("%w: host entry %q: write an IPv6 address in brackets, as in [::1] or [::1]:8443", ErrInvalidConfig, entry)
+		}
+		e.name, port, hasPort = strings.Cut(rest, ":")
+	}
+	if e.name == "" || strings.ContainsAny(e.name, "[]") {
+		return hostEntry{}, fmt.Errorf("%w: host entry %q: no host name", ErrInvalidConfig, entry)
+	}
+	if hasPort {
+		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
+			return hostEntry{}, fmt.Errorf("%w: host entry %q: the port must be a number from 1 to 65535", ErrInvalidConfig, entry)
+		}
+	}
+	e.port = port
+	e.raw = entry
 	return e, nil
+}
+
+// effectivePort is the port a request with the given scheme goes to when its
+// URL, or a host entry, has port written in it.
+func effectivePort(scheme, port string) string {
+	if port == "" {
+		switch scheme {
+		case "https":
+			return "443"
+		case "http":
+			return "80"
+		}
+	}
+	return port
+}
+
+// sameHost reports whether two names mean the same host however they are
+// spelled: a trailing dot, or another form of the same IP address. It decides
+// only whether to refuse a request, never whether to inject.
+func sameHost(a, b string) bool {
+	if strings.EqualFold(strings.TrimSuffix(a, "."), strings.TrimSuffix(b, ".")) {
+		return true
+	}
+	x, errX := netip.ParseAddr(a)
+	y, errY := netip.ParseAddr(b)
+	return errX == nil && errY == nil && x.Unmap() == y.Unmap()
 }
 
 // validFieldName reports whether name is an RFC 7230 token: one or more
@@ -417,15 +506,17 @@ func ForceHTTP1(base *http.Transport) *http.Transport {
 // RoundTrip sets the response's Request field to req, which never carried
 // the credential.
 //
-// A request whose host [WithHosts] does not list is forwarded to the base
-// transport unchanged and the token is not touched. A request for an
-// admitted host over a scheme other than https fails with
-// [ErrInsecureScheme] unless [WithInsecureHTTP] or an "http://" host entry
-// opted in; it is not sent. The request body is closed on every path,
+// A request whose host [WithHosts] does not name is forwarded to the base
+// transport unchanged and the token is not touched. A request for a listed
+// host over a scheme other than https fails with [ErrInsecureScheme] unless
+// [WithInsecureHTTP] or an "http://" host entry opted in. A request for a
+// listed host that no entry admits for another reason, such as its port, fails
+// with [ErrHostMismatch]. Neither is sent. The request body is closed on every path,
 // including the ones that fail before the base transport is called.
 //
 // Errors: a non-sentinel error for a nil *Transport; [ErrNilRequest];
-// [ErrNoToken] for the zero Transport; [ErrInsecureScheme]; an error
+// [ErrNoToken] for the zero Transport; [ErrInsecureScheme]; an error wrapping
+// [ErrHostMismatch]; an error
 // wrapping [secmem.ErrDestroyed] (or [secmem.ErrWiped], which wraps it) or
 // [secmem.ErrSealed] for a token in that state; a "token is empty" error for
 // a live token of length zero (after Truncate(0)); a "token changed length
@@ -447,12 +538,12 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		closeBody(req)
 		return nil, ErrNoToken
 	}
-	switch t.decide(req) {
-	case forward:
-		return t.baseRT().RoundTrip(req)
-	case refuse:
+	switch admitted, err := t.admit(req); {
+	case err != nil:
 		closeBody(req)
-		return nil, ErrInsecureScheme
+		return nil, err
+	case !admitted:
+		return t.baseRT().RoundTrip(req)
 	}
 
 	// Never mutate the caller's request: the RoundTripper contract forbids it,
@@ -509,55 +600,50 @@ func closeBody(req *http.Request) {
 	}
 }
 
-// decision is what RoundTrip does with a request.
-type decision int
-
-const (
-	inject  decision = iota // admitted host, acceptable scheme
-	forward                 // host not listed: pass through untouched
-	refuse                  // admitted host, cleartext scheme, no opt-in
-)
-
-// decide applies the host filter and the scheme rule. With WithAnyHost every
-// host is admitted and only the scheme is checked. Otherwise every entry
-// whose host matches gets to admit the request's scheme; if none does but at
-// least one matched the host, the request is refused rather than forwarded
-// bare, so a downgrade fails loudly.
-func (t *Transport) decide(req *http.Request) decision {
-	var scheme, host string
+// admit applies the host filter and the scheme rule. It returns true for a
+// request to inject the credential into, false for one to forward untouched,
+// and an error for one to refuse.
+//
+// A host that an entry names is refused when no entry admits the request,
+// rather than forwarded bare: a request that goes out without its credential
+// comes back as a puzzling 401, and a downgrade should fail loudly.
+func (t *Transport) admit(req *http.Request) (bool, error) {
+	var u url.URL
 	if req.URL != nil {
-		scheme = strings.ToLower(req.URL.Scheme)
-		host = req.URL.Host
+		u = *req.URL
 	}
+	scheme := strings.ToLower(u.Scheme)
 	secure := scheme == "https"
 	if t.anyHost {
-		if secure || t.insecure {
-			return inject
+		if !secure && !t.insecure {
+			return false, ErrInsecureScheme
 		}
-		return refuse
+		return true, nil
 	}
-	if req.URL == nil {
-		return forward
-	}
-	matched := false
+
+	name, port := u.Hostname(), effectivePort(scheme, u.Port())
+	var named []string       // the entries that name this host
+	schemeAdmitted := secure // or some entry for the host opted in to this scheme
 	for _, e := range t.hosts {
-		if !strings.EqualFold(host, e.host) {
+		if !sameHost(e.name, name) {
 			continue
 		}
-		matched = true
-		switch e.scheme {
-		case "":
-			if secure || t.insecure {
-				return inject
-			}
-		case scheme:
-			return inject
+		named = append(named, strconv.Quote(e.raw))
+		admitsScheme := e.scheme == scheme || (e.scheme == "" && (secure || t.insecure))
+		if admitsScheme && strings.EqualFold(e.name, name) && effectivePort(scheme, e.port) == port {
+			return true, nil
 		}
+		schemeAdmitted = schemeAdmitted || admitsScheme
 	}
-	if matched {
-		return refuse
+	switch {
+	case len(named) == 0:
+		return false, nil
+	case !schemeAdmitted:
+		return false, ErrInsecureScheme
 	}
-	return forward
+	target := scheme + "://" + u.Host
+	return false, fmt.Errorf("%w: it is for %s and WithHosts has only %s; add WithHosts(%q) to send the credential there",
+		ErrHostMismatch, target, strings.Join(named, ", "), target)
 }
 
 // baseRT returns the RoundTripper that performs requests.
@@ -568,12 +654,22 @@ func (t *Transport) baseRT() http.RoundTripper {
 	return t.base
 }
 
+// scratch returns a slice that will hold the credential in plain text. The
+// caller must defer its wipe.
+func (t *Transport) scratch(n int) []byte {
+	b := make([]byte, n)
+	if t.scratchHook != nil {
+		t.scratchHook(b)
+	}
+	return b
+}
+
 // headerValue builds prefix + token inside a scrub window.
 func (t *Transport) headerValue() (string, error) {
 	var value string
 	err := secmem.ScrubErr(func() error {
 		n := t.token.Len()
-		buf := make([]byte, len(t.prefix)+n)
+		buf := t.scratch(len(t.prefix) + n)
 		// Deferred so the scratch is wiped on the error paths too.
 		defer secmem.SecureWipe(buf)
 		copy(buf, t.prefix)
@@ -599,14 +695,14 @@ func (t *Transport) basicValue() (string, error) {
 	var value string
 	err := secmem.ScrubErr(func() error {
 		n := t.token.Len()
-		raw := make([]byte, len(t.basicUser)+1+n)
+		raw := t.scratch(len(t.basicUser) + 1 + n)
 		defer secmem.SecureWipe(raw)
 		copy(raw, t.basicUser)
 		raw[len(t.basicUser)] = ':'
 		if err := t.copyToken(raw[len(t.basicUser)+1:], n); err != nil {
 			return err
 		}
-		enc := make([]byte, len(prefix)+base64.StdEncoding.EncodedLen(len(raw)))
+		enc := t.scratch(len(prefix) + base64.StdEncoding.EncodedLen(len(raw)))
 		defer secmem.SecureWipe(enc)
 		copy(enc, prefix)
 		base64.StdEncoding.Encode(enc[len(prefix):], raw)

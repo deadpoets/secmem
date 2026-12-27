@@ -72,8 +72,8 @@ func TestWipe_CacheLineNotSmallerThanFlushStride(t *testing.T) {
 
 		if size < wipeFlushStride {
 			t.Errorf("L%s %s cache line is %d bytes, smaller than the %d-byte flush stride: "+
-				"the wipe's flush loop steps over %d of every %d bytes, so a wiped region can "+
-				"retain secret bytes in cache. Fix the stride in wipe_amd64.s / wipe_arm64.s.",
+				"the wipe's flush loop steps over %d of every %d bytes, so the zeros of a wipe "+
+				"can stay in the cache while main memory still holds the secret. Fix the stride in wipe_amd64.s / wipe_arm64.s.",
 				level, kind, size, wipeFlushStride, wipeFlushStride-size, wipeFlushStride)
 		}
 		t.Logf("L%s %s line=%d bytes (flush stride %d)", level, kind, size, wipeFlushStride)

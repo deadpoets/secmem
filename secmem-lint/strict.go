@@ -17,6 +17,8 @@ import (
 // (go vet forwards flags it does not own to the vettool) and `secmem-lint
 // -strict ./...` when the binary is run directly.
 //
+// L2 (exit.go) and E5 (copyout.go) are on by default; strict mode widens both.
+//
 // Besides N1 and L1 below, strict mode also reports the cases the default
 // checks stay silent on because they cannot decide them: a borrowing closure
 // the analyzer cannot resolve to a body, a closure passed through a variable
@@ -26,7 +28,7 @@ var strict bool //nolint:gochecknoglobals // go/analysis flag state is package-l
 
 func init() { //nolint:gochecknoinits // registers the analyzer's -strict flag.
 	Analyzer.Flags.BoolVar(&strict, "strict", false,
-		"enable opt-in checks: N1 secret-named strings, L1 missing defer Destroy, and diagnostics for borrowing closures or arenas the analyzer cannot resolve")
+		"enable opt-in checks: N1 secret-named strings, L1 missing defer Destroy, L2 exits with a live secret and no deferred Destroy, E5 in test files, and diagnostics for borrowing closures or arenas the analyzer cannot resolve")
 }
 
 // secretNameRE matches identifier names that are high-confidence secrets — names
@@ -193,6 +195,7 @@ func isErrorType(t types.Type) bool {
 
 // isLibraryCall reports whether call resolves to a function declared in secmem or
 // secmem-crypto — so we know the returned resource is freshly owned by the caller.
+// Secret.Buffer is the exception: the Secret still owns what it returns.
 func isLibraryCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 	var id *ast.Ident
 	switch fun := call.Fun.(type) {
@@ -204,7 +207,7 @@ func isLibraryCall(pass *analysis.Pass, call *ast.CallExpr) bool {
 		return false
 	}
 	fn, ok := pass.TypesInfo.Uses[id].(*types.Func)
-	if !ok || fn.Pkg() == nil {
+	if !ok || fn.Pkg() == nil || isSecretBuffer(pass, call) {
 		return false
 	}
 	pkg := fn.Pkg().Path()

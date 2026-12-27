@@ -264,9 +264,9 @@ func otherKeysInsideOwnBorrow(e *secmemcrypto.ECDSASigner, r *secmemcrypto.RSASi
 		return nil
 	})
 	_ = x.WithScalar(func([]byte) error {
-		_, _ = x.PublicKey()                                                                           // want `secmem-lint: PublicKey called on the same key`
+		_, _ = x.PublicKey()                                                                           // ok: captured at construction
 		_, _ = x.SharedSecret([32]byte{})                                                              // want `secmem-lint: SharedSecret called on the same key`
-		_ = x.ConstantTimeEqual(x)                                                                     // want `secmem-lint: ConstantTimeEqual called on the same key`
+		_, _ = x.ConstantTimeEqual(x)                                                                  // want `secmem-lint: ConstantTimeEqual called on the same key`
 		_, _ = x.MarshalPKCS8PrivateKey()                                                              // want `secmem-lint: MarshalPKCS8PrivateKey called on the same key`
 		_, _ = x.MarshalPKCS8PrivateKeyWithPassphraseParams(nil, secmemcrypto.PKCS8PassphraseParams{}) // want `secmem-lint: MarshalPKCS8PrivateKeyWithPassphraseParams called on the same key`
 		return nil
@@ -337,5 +337,28 @@ func mlkem1024InsideOwnBorrow(k *secmemcrypto.MLKEM1024Key, ct []byte) {
 		_ = k.Destroy()                  // want `secmem-lint: Destroy called on the same key`
 		_, _ = k.EncapsulationKeyBytes() // ok: captured at construction
 		return nil
+	})
+}
+
+// sealInsideOwnBorrow: Seal and Unseal take the key's lock exclusively, on
+// every key type.
+func sealInsideOwnBorrow(e *secmemcrypto.ECDSASigner, r *secmemcrypto.RSASigner, x *secmemcrypto.X25519Key) {
+	_ = e.WithScalar(func([]byte) error { return e.Seal() }) // want `secmem-lint: Seal called on the same key`
+	_ = r.WithDER(func([]byte) error { return r.Unseal() })  // want `secmem-lint: Unseal called on the same key`
+	_ = x.WithScalar(func([]byte) error { return x.Seal() }) // want `secmem-lint: Seal called on the same key`
+}
+
+// secretBuffer: Secret.Buffer returns the buffer the Secret is made of, so a
+// borrow of one is a borrow of the other.
+func secretBuffer(s, other secmem.Secret) {
+	_ = s.WithBytesErr(func([]byte) error {
+		_ = s.Buffer()           // ok: only the pointer
+		_ = s.Buffer().Len()     // want `secmem-lint: Len called on the same buffer`
+		_ = other.Buffer().Len() // ok: another secret
+		return s.Buffer().Seal() // want `secmem-lint: Seal called on the same buffer`
+	})
+	buf := s.Buffer()
+	_ = buf.WithBytes(func([]byte) {
+		_ = s.Destroy() // want `secmem-lint: Destroy called on the same buffer`
 	})
 }

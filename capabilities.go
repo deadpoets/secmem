@@ -4,7 +4,7 @@
 //
 // Probe() reports what THIS platform can do; the per-object methods report
 // what a specific allocation ACTUALLY got. The two can differ: memfd_secret
-// can fail per-call (ENOSYS, EPERM under kernel lockdown, RLIMIT) and fall
+// can fail for one allocation (over the lock budget, for example) and fall
 // through to mmap+mlock, so the per-buffer value is the honest one.
 
 package secmem
@@ -33,20 +33,24 @@ type Capabilities struct {
 
 	// Mlocked reports that the pages are locked against paging: mlock, or
 	// memfd_secret's kernel-enforced equivalent, keeps them off the swap
-	// device. On Windows the mechanism is VirtualLock, which is weaker than
-	// the name suggests: it pins the pages into the process WORKING SET, not
-	// into physical memory. They stay resident and exempt from working-set
-	// trimming while the process runs, but when the memory manager outswaps
-	// an idle process's working set as a whole, locked pages go to the
-	// pagefile with it, and no user-mode setting prevents that. Warnings
-	// reports this on Windows.
+	// device. On Windows the mechanism is VirtualLock, which Microsoft
+	// documents as keeping the pages out of the pagefile while they are
+	// locked, including when every thread of the process is blocked; it makes
+	// no such promise for a suspended process.
+	//
+	// This describes a buffer that is in use. On Windows a page made
+	// inaccessible loses its lock: a sealed buffer's page is then pageable
+	// ciphertext, and a [WithClosedAtRest] buffer's page, while closed, is
+	// pageable PLAINTEXT, which Warnings reports. And no lock prevents
+	// hibernation or a virtual machine snapshot from copying RAM to disk.
 	Mlocked bool
 
 	// MemfdSecret reports kernel isolation: the pages are invisible to
 	// /proc/<pid>/mem, ptrace, and other readers of process memory.
-	// Linux amd64/arm64 only, kernel 5.14+ with CONFIG_SECRETMEM; on arm64 the
-	// kernel also needs rodata=full or equivalent (see KERNELS.md). It can
-	// fail per-allocation.
+	// Linux amd64/arm64 only, kernel 5.14+ with CONFIG_SECRETMEM; before 6.5
+	// it also has to be switched on with the boot option secretmem.enable=y,
+	// and on arm64 the kernel needs rodata=full or equivalent (see
+	// KERNELS.md). It can fail per-allocation.
 	MemfdSecret bool
 
 	// NoDump reports the allocation is excluded from crash dumps: on Linux,
@@ -266,7 +270,7 @@ func (c Capabilities) Warnings() []string {
 	if c.ProbeErr != nil {
 		// Nothing was allocated, so there is no allocation to find wanting:
 		// say that, and below only what holds for the process as a whole.
-		w = append(w, "REFUSED: no secure memory could be allocated ("+c.ProbeErr.Error()+") — constructors return this error and place nothing on unprotected memory; on Linux raise RLIMIT_MEMLOCK, on Windows the working-set minimum")
+		w = append(w, "REFUSED: no secure memory could be allocated ("+c.ProbeErr.Error()+") — constructors return this error and place nothing on unprotected memory")
 	}
 	alloc := c.ProbeErr == nil // the per-allocation fields describe something
 	if c.Insecure {
@@ -279,11 +283,22 @@ func (c Capabilities) Warnings() []string {
 		// no pages to lock or leave unlocked
 	} else if !c.Mlocked {
 		w = append(w, "pages are not locked — secrets may be written to the swap device")
-	} else if c.GOOS == "windows" {
-		w = append(w, "VirtualLock pins pages into the working set only — when an idle process is outswapped, locked pages go to the pagefile with it")
+	} else if c.ClosedAtRest && c.GOOS == "windows" {
+		// The lock is lost with the access (see Mlocked). A sealed buffer
+		// loses it too, but its page holds ciphertext.
+		w = append(w, "closed at rest on Windows — the page is unlocked between uses, so its plaintext may be written to the pagefile")
 	}
 	if alloc && !c.MemfdSecret {
-		w = append(w, "no kernel isolation (memfd_secret) — a sufficiently privileged process or debugger can read the memory")
+		// Hibernation shares this line because it shares the cause: Linux
+		// refuses to hibernate while memfd_secret memory exists, and nothing
+		// refuses it for any other memory.
+		line, hint := "no kernel isolation", ""
+		if c.GOOS == "linux" && (c.GOARCH == "amd64" || c.GOARCH == "arm64") {
+			// ENOSYS is the same for "compiled out" and "switched off", so
+			// this states the requirement and does not name a cause.
+			line, hint = "no kernel isolation (memfd_secret)", "; before Linux 6.5 memfd_secret needs the boot option secretmem.enable=y"
+		}
+		w = append(w, line+" — a sufficiently privileged process or debugger can read the memory, and hibernation writes it to disk"+hint)
 	}
 	if alloc && !c.NoDump {
 		w = append(w, "not excluded from core dumps")
@@ -302,7 +317,7 @@ func (c Capabilities) Warnings() []string {
 		w = append(w, "no stack scrub on this architecture — Scrub does not erase stack residue at all")
 	}
 	if !c.AsyncPreemptSuppressed {
-		w = append(w, "async preemption not suppressed — the runtime may spill the register file to the stack inside a Scrub window")
+		w = append(w, "async preemption not suppressed — the runtime may save the registers to ordinary memory inside a Scrub window")
 	}
 	if !c.VectorRegisterClear && !c.RuntimeSecret {
 		w = append(w, "vector registers not cleared after a Scrub window — residue from vectorised crypto survives on this architecture")

@@ -357,7 +357,8 @@ type ArenaSlot struct {
 //
 // slotSize and count must both be > 0, and count must be <= math.MaxInt32.
 //
-// Common errors: EPERM / ENOMEM from mlock (RLIMIT_MEMLOCK exceeded). On
+// Common errors: the operating system refuses the lock because the process is
+// over its lock budget; see [NewBuffer]. On
 // platforms with no lockable off-heap memory the error is [ErrNoSecureMemory]
 // unless [WithInsecureFallback] is passed.
 //
@@ -954,18 +955,17 @@ func (s *ArenaSlot) Index() int {
 	return int(s.idx)
 }
 
-// IsLive reports whether THIS HANDLE is still usable — its slot is acquired and
-// has not been released and handed out again since.
-//
-// The generation carries the whole answer: an earlier version tested an in-use
-// flag alone, which answers a different question — "is this index in use by
-// anybody" — so a stale handle whose slot had since been re-acquired by another
-// caller reported live, and was then refused by [ArenaSlot.WithBytes] with
-// [ErrSlotReleased] on the very next line. The parity-encoded generation makes
-// the correct answer one atomic load: released flips it even, recycling makes
-// it a different odd, and either way it no longer equals the handle's.
+// IsLive reports whether this handle can still be used. It is false once the
+// handle has been released, even if the slot has since been acquired by someone
+// else, once [SecureArena.Destroy] has been called, and after [WipeAllSecrets]
+// has wiped the arena. It takes no lock, so another goroutine can end the slot's
+// life right after it returns true; the error from [ArenaSlot.WithBytes] is
+// what decides. A handle that is not live must still be released if nobody has.
 func (s *ArenaSlot) IsLive() bool {
 	if s == nil || s.arena == nil {
+		return false
+	}
+	if s.arena.destroyed.Load() || s.arena.wiped.Load() {
 		return false
 	}
 	return s.arena.slots[s.idx].generation.Load() == s.generation

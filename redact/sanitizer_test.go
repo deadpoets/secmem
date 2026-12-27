@@ -136,20 +136,29 @@ func TestSanitize_Truncation(t *testing.T) {
 	}
 }
 
-func TestDefaultRules_NoProviderTokensByDefault(t *testing.T) {
+// TestDefaultRules_HaveNoProviderRule: DefaultRules knows no vendor's format.
+// A real GitHub token is still redacted, as a random-looking run, but not by
+// name; one that does not look random is not redacted at all.
+// CommonProviderRules catches both, and names the vendor.
+func TestDefaultRules_HaveNoProviderRule(t *testing.T) {
 	t.Parallel()
-	// A GitHub PAT must pass through DefaultRules untouched — provider rules
-	// are opt-in.
-	pat := "ghp_" + strings.Repeat("a", 36)
+	random := "ghp_" + "R7k2Vq9ZxW4bN1mT8sYc3LdF6hJp0GtKaQeU"
+	uniform := "ghp_" + strings.Repeat("a", 36)
+
 	def := redact.NewDefaultSanitizer()
-	if got := def.Sanitize("auth " + pat); !strings.Contains(got, pat) {
-		t.Errorf("DefaultRules redacted a provider token it should not know: %q", got)
+	if got := def.Sanitize("saw " + random); got != "saw [REDACTED:base64_secret]" {
+		t.Errorf("DefaultRules on a random token = %q, want it tagged as an entropy match", got)
 	}
-	// With CommonProviderRules bolted on, it IS redacted.
-	rules := append(redact.DefaultRules(), redact.CommonProviderRules()...)
-	withProviders := redact.NewSanitizer(rules, redact.WithAllowlist(redact.DefaultAllowlist()))
-	if got := withProviders.Sanitize("auth " + pat); strings.Contains(got, pat) {
-		t.Errorf("CommonProviderRules did not redact the PAT: %q", got)
+	if got := def.Sanitize("saw " + uniform); got != "saw "+uniform {
+		t.Errorf("DefaultRules has a rule for a vendor's prefix: %q", got)
+	}
+
+	// Provider rules first: the first rule to match gives the tag.
+	withProviders := redact.NewSanitizer(append(redact.CommonProviderRules(), redact.DefaultRules()...))
+	for _, pat := range []string{random, uniform} {
+		if got := withProviders.Sanitize("saw " + pat); strings.Contains(got, pat) || !strings.Contains(got, "github") {
+			t.Errorf("CommonProviderRules did not redact the token by name: %q", got)
+		}
 	}
 }
 

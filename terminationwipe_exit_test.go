@@ -22,7 +22,8 @@ import (
 //
 // The hooks are injected because a test that really re-raised would kill the
 // test binary and one that really exited would take the suite with it. Live
-// delivery of a genuine console Ctrl-C is covered by a separate manual harness.
+// delivery of a console event is covered by
+// TestInstallTerminationWipe_ExitsAfterCtrlBreak.
 func TestCompleteTermination_ExitsWhenReraiseImpossible(t *testing.T) {
 	t.Parallel()
 	notSupported := errors.New("not supported by windows")

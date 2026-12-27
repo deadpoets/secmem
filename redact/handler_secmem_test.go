@@ -28,16 +28,19 @@ func TestHandler_SecmemTypesInUnexportedFieldsNeverReachTheSink(t *testing.T) {
 
 	buf, err := secmem.NewBuffer(append([]byte(nil), secret...), secmem.WithInsecureFallback())
 	if err != nil {
+		skipIfLockRefused(t, err)
 		t.Fatalf("NewBuffer: %v", err)
 	}
 	defer func() { _ = buf.Destroy() }()
 	tok, err := secmem.NewSecret(append([]byte(nil), secret...), secmem.WithInsecureFallback())
 	if err != nil {
+		skipIfLockRefused(t, err)
 		t.Fatalf("NewSecret: %v", err)
 	}
 	defer func() { _ = tok.Destroy() }()
 	arena, err := secmem.NewArena(len(secret), 2, secmem.WithInsecureFallback())
 	if err != nil {
+		skipIfLockRefused(t, err)
 		t.Fatalf("NewArena: %v", err)
 	}
 	defer func() { _ = arena.Destroy() }()

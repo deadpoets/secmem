@@ -1,7 +1,11 @@
 package secmem_test
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/deadpoets/secmem"
 )
@@ -75,6 +79,65 @@ func ExampleSecret() {
 	// Formatting the whole struct cannot leak the token.
 	fmt.Printf("%v\n", cfg)
 	// Output: {svc-account [REDACTED]}
+}
+
+// tokenField is a field of a decoded document that takes its value into secure
+// memory. It prints and marshals as "[REDACTED]", because Secret does.
+type tokenField struct{ secmem.Secret }
+
+// UnmarshalJSON gets the token as it stands in the document, quotes included.
+// That is a part of the document's own memory, so NewSecret, which wipes what
+// it is given, removes the token from the document as well.
+func (f *tokenField) UnmarshalJSON(raw []byte) error {
+	if len(raw) < 2 || raw[0] != '"' || bytes.IndexByte(raw, '\\') >= 0 {
+		return errors.New("the token must be a JSON string without escapes")
+	}
+	_ = f.Destroy() // the key may occur twice; the last one counts
+	var err error
+	f.Secret, err = secmem.NewSecret(raw[1 : len(raw)-1])
+	return err
+}
+
+// A token in a JSON document: the document is read into a buffer and decoded
+// there with json.Unmarshal. A json.Decoder would copy the document into
+// memory of its own, which nothing can wipe.
+func ExampleNewSecret_json() {
+	source := strings.NewReader(`{"user":"svc-account","token":"ghp_realtokenvalue"}`)
+
+	const maxDoc = 64 << 10
+	doc, err := secmem.NewBufferFromReader(source, maxDoc+1)
+	if err != nil {
+		fmt.Println("read:", err)
+		return
+	}
+	defer func() { _ = doc.Destroy() }()
+	if doc.Len() > maxDoc {
+		fmt.Println("the document is too large")
+		return
+	}
+
+	var cfg struct {
+		User  string     `json:"user"`
+		Token tokenField `json:"token"`
+	}
+	err = doc.WithBytesErr(func(b []byte) error {
+		if err := json.Unmarshal(b, &cfg); err != nil { //nolint:secmem-lint // tokenField moves the token into secure memory
+			return err
+		}
+		fmt.Println("token still in the document:", bytes.Contains(b, []byte("ghp_")))
+		return nil
+	})
+	defer func() { _ = cfg.Token.Destroy() }()
+	if err != nil {
+		fmt.Println("decode:", err)
+		return
+	}
+	fmt.Printf("%+v\n", cfg)
+	fmt.Println("token length:", cfg.Token.Buffer().Len())
+	// Output:
+	// token still in the document: false
+	// {User:svc-account Token:[REDACTED]}
+	// token length: 18
 }
 
 // Probe reports what the running platform can do; use it once at startup to

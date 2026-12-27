@@ -15,7 +15,8 @@
 #
 #   paths       agent-tooling and credential-shaped files (pre-commit's list,
 #               applied again because a commit made with --no-verify, or in a
-#               clone without the hooks, never met it)
+#               clone without the hooks, never met it), in every commit of
+#               the range: a file added and removed again is still published
 #   secrets     gitleaks over every commit in the range — CI scans per commit
 #               too, so a later commit that removes a finding does not clear it
 #   trailers    AI attribution in a commit message (commit-msg's rule)
@@ -35,21 +36,35 @@ say() { printf 'check-commits: %s\n' "$*" >&2; }
 # advisory fork, a mirror). Only what origin has not seen is checked.
 published="--not --remotes=origin"
 # shellcheck disable=SC2086 # $published is two words on purpose
+all=$(git rev-list "$range" $published) || exit 2
+[ -n "$all" ] || exit 0
+# shellcheck disable=SC2086
 commits=$(git rev-list --no-merges "$range" $published) || exit 2
-[ -n "$commits" ] || exit 0
 
 # --- paths -------------------------------------------------------------------
-blocked=$(git diff --name-only --diff-filter=ACMR "$range" | grep -E \
+# Commit by commit, not the net difference of the range. For a merge, -c lists
+# only the paths that differ from every parent: what the merge itself brought
+# in, not the branch it merged. One git process reads them all.
+blocked=$(printf '%s\n' "$all" |
+  git diff-tree --stdin --root -r -c --no-commit-id --name-only --no-renames --diff-filter=ACMR -z |
+  tr '\0' '\n' | sort -u | grep -E \
   '(^|/)\.(claude|codex|continue|cursor|opencode)/|(^|/)\.mcp\.json$|(^|/)(CLAUDE|AGENT|AGENTS|GEMINI)\.md$|(^|/)\.(cursorrules|clinerules|windsurfrules|roomodes)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_ecdsa|id_ed25519)|\.(pem|key|p12|pfx)$|(^|/)(credentials|kubeconfig|\.netrc)$' \
   || true)
 if [ -n "$blocked" ]; then
   say "agent-tooling or credential paths in the range:"
-  printf '%s\n' "$blocked" | sed 's/^/  /' >&2
+  while IFS= read -r path; do
+    printf '  %s\n' "$path" >&2
+    # shellcheck disable=SC2086
+    git log -c --no-renames --diff-filter=ACMR --format='      in %h %s' "$range" $published -- ":(literal)$path" >&2
+  done <<<"$blocked"
+  say "every commit in the range is published: rewrite the commit that adds the file, a later commit that removes it does not help"
   fail=1
 fi
 
 # --- secrets -----------------------------------------------------------------
-if command -v gitleaks >/dev/null 2>&1; then
+if [ -z "$commits" ]; then
+  : # only merges; gitleaks reads ordinary commits
+elif command -v gitleaks >/dev/null 2>&1; then
   if ! gitleaks detect --redact --no-banner --log-level=warn \
       --log-opts="--no-merges $range $published" >&2; then
     say "gitleaks found something in the range (it scans each commit: fix the commit that introduced it, a follow-up commit does not clear it)"

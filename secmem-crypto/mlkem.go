@@ -252,6 +252,28 @@ func (k *MLKEM768Key) WithSeed(fn func(seed []byte) error) error {
 	return k.seedBuf.WithBytesErr(fn)
 }
 
+// Seal closes the key while it is idle, as [secmem.SecureBuffer.Seal] does a
+// buffer: until [MLKEM768Key.Unseal], Decapsulate, WithSeed and the Marshal
+// methods return an error wrapping [secmem.ErrSealed]. EncapsulationKeyBytes
+// keeps working. It waits for an operation in progress. Idempotent. See
+// [Signer], "Sealing an idle key".
+func (k *MLKEM768Key) Seal() error {
+	if k == nil {
+		return sealKey(nil)
+	}
+	return sealKey(k.seedBuf)
+}
+
+// Unseal reverses [MLKEM768Key.Seal]. On an error the key stays sealed; a key
+// whose contents changed while it was sealed fails with [secmem.ErrIntegrity].
+// Idempotent.
+func (k *MLKEM768Key) Unseal() error {
+	if k == nil {
+		return unsealKey(nil)
+	}
+	return unsealKey(k.seedBuf)
+}
+
 // Destroy wipes and releases the underlying seed buffer. Destroy is
 // idempotent and nil-receiver safe. EncapsulationKeyBytes keeps working
 // afterwards, since the encapsulation key is not secret.

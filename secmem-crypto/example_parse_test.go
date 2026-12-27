@@ -2,11 +2,13 @@ package secmemcrypto_test
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"fmt"
-	"log"
+	"sync"
 
 	"golang.org/x/crypto/ssh"
 
@@ -24,22 +26,26 @@ func ExampleParsePrivateKey() {
 	// Stand-in for the file on disk: an ssh-keygen-style OpenSSH key.
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	block, err := ssh.MarshalPrivateKey(priv, "")
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	file := pem.EncodeToMemory(block)
 
 	// Read the file into locked memory rather than os.ReadFile's heap slice.
 	buf, err := secmem.NewEmptyBuffer(len(file))
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer buf.Destroy()
 	if _, err := buf.ReadFrom(bytes.NewReader(file)); err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 
 	var signer secmemcrypto.Signer
@@ -48,13 +54,15 @@ func ExampleParsePrivateKey() {
 		signer, perr = secmemcrypto.ParsePrivateKey(b)
 		return perr
 	}); err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer signer.Destroy()
 
 	sshSigner, err := secmemcrypto.AsSSH(signer)
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	fmt.Println(sshSigner.PublicKey().Type())
 	// Output: ssh-ed25519
@@ -67,13 +75,15 @@ func ExampleParsePrivateKey() {
 func ExampleParsePrivateKeyWithPassphrase() {
 	signer, err := secmemcrypto.GenerateEd25519Signer()
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer signer.Destroy()
 
 	passphrase, err := secmem.NewBuffer([]byte("correct horse battery staple"))
 	if err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer passphrase.Destroy()
 
@@ -84,7 +94,8 @@ func ExampleParsePrivateKeyWithPassphrase() {
 		file, merr = signer.MarshalOpenSSHPrivateKeyWithPassphrase("laptop", p)
 		return merr
 	}); err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer file.Destroy()
 
@@ -96,10 +107,51 @@ func ExampleParsePrivateKeyWithPassphrase() {
 			return perr
 		})
 	}); err != nil {
-		log.Fatal(err)
+		fmt.Println(err)
+		return
 	}
 	defer loaded.Destroy()
 
 	fmt.Println(loaded.Public().(ed25519.PublicKey).Equal(signer.Public()))
 	// Output: true
+}
+
+// ExampleSigner keeps a key that is seldom used sealed between signatures. The
+// mutex is held from Unseal to Seal, so that no goroutine seals the key while
+// another is about to use it.
+func ExampleSigner() {
+	key, err := secmemcrypto.GenerateEd25519Signer() // or ParsePrivateKey
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer key.Destroy() // works on a sealed key
+
+	var mu sync.Mutex
+	sign := func(msg []byte) (sig []byte, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if err := key.Unseal(); err != nil {
+			return nil, err
+		}
+		defer func() { err = errors.Join(err, key.Seal()) }()
+		return key.Sign(nil, msg, crypto.Hash(0))
+	}
+
+	if err := key.Seal(); err != nil {
+		fmt.Println(err)
+		return
+	}
+	_, err = key.Sign(nil, []byte("hello"), crypto.Hash(0))
+	fmt.Println(errors.Is(err, secmem.ErrSealed))
+
+	sig, err := sign([]byte("hello"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(ed25519.Verify(key.Public().(ed25519.PublicKey), []byte("hello"), sig))
+	// Output:
+	// true
+	// true
 }

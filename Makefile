@@ -10,6 +10,7 @@
 GO           ?= go
 MODULES      ?= . secmem-crypto secmem-lint
 FUZZ_MODULES ?= . secmem-crypto
+FUZZTIME     ?= 30s
 COVER        ?= coverage.txt
 
 .PHONY: all
@@ -52,9 +53,11 @@ examples:
 vuln:
 	@for m in $(MODULES); do (cd $$m && govulncheck ./...) || exit 1; done
 
+# fuzz runs every fuzz target of the two library modules, FUZZTIME each:
+#   make fuzz FUZZTIME=5m
 .PHONY: fuzz
 fuzz:
-	@for m in $(FUZZ_MODULES); do (cd $$m && $(GO) test -run '^$$' -fuzz . -fuzztime 30s ./...) || exit 1; done
+	@for m in $(FUZZ_MODULES); do GO="$(GO)" FUZZTIME="$(FUZZTIME)" bash .github/scripts/fuzz.sh $$m || exit 1; done
 
 .PHONY: cover
 cover:

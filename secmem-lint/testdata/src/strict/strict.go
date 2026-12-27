@@ -187,3 +187,9 @@ func pairCaller(buf *secmem.SecureBuffer, cb callbacks) {
 	defer buf.Destroy()
 	pair(buf, func(b []byte) {}, cb.fn) // want `secmem-lint: borrowed closure is not a function literal and cannot be checked`
 }
+
+// secretBufferIsNotOwned: the Secret still owns the buffer it hands out.
+func secretBufferIsNotOwned(s secmem.Secret) {
+	buf := s.Buffer() // ok
+	_ = buf.WithBytes(func(b []byte) {})
+}

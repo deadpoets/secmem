@@ -7,7 +7,7 @@
 //
 // HONESTY — what this is and is not:
 //
-//   - It is a defense-in-depth backstop, NOT a guarantee. Pattern matching
+//   - It is a safety net, NOT a guarantee, and it misses things. Pattern matching
 //     catches credential SHAPES (known token formats, key=value pairs, high
 //     entropy); it cannot catch a secret that looks like ordinary prose, and
 //     a determined format will always slip a regex. Never rely on it as the
@@ -54,6 +54,16 @@
 //     attributes, which covers the first gap for attributes with a
 //     credential-shaped key but not for a value logged under an innocent one.
 //
+// # What v1 freezes
+//
+// The Go API: names, signatures, and what the options do. NOT which strings
+// are redacted. A minor release may add rules, sensitive keys and token
+// formats, and may change a rule to catch more or to spare harmless text, so
+// the same input can give a different output after an upgrade. Do not parse
+// the output or compare it with a stored copy. A program that needs a fixed set
+// passes its own [Rule] list to [NewSanitizer], and its own keys to
+// [NewHandler] with [WithoutDefaultSensitiveKeys].
+//
 // The package is stdlib-only and safe for concurrent use: a [Sanitizer] is
 // immutable after construction. [NewSanitizer] copies the rule and allowlist
 // slices it is given, and a [SanitizerOption] configures only the
@@ -63,6 +73,7 @@
 package redact
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -94,7 +105,7 @@ type Rule struct {
 	Name string
 	// Category classifies why the rule exists.
 	Category Category
-	// Pattern detects the sensitive substring.
+	// Pattern detects the sensitive substring. It must not be nil.
 	Pattern *regexp.Regexp
 	// Tag is the replacement. Defaults to "[REDACTED:<Name>]" when empty. It
 	// is expanded with [regexp.Regexp.Expand] semantics, so "${1}" re-emits
@@ -157,7 +168,7 @@ func WithMaxLen(n int) SanitizerOption {
 // label such as "commit=" directly before a hash) or contains it entirely (a
 // pattern that matches label and value together). Only entropy matches
 // consult the allowlist. The slice is copied; changing it afterwards does not
-// change the Sanitizer.
+// change the Sanitizer. A nil pattern makes [NewSanitizer] panic.
 func WithAllowlist(patterns []*regexp.Regexp) SanitizerOption {
 	return func(c *sanitizerConfig) { c.allowlist = patterns }
 }
@@ -165,11 +176,28 @@ func WithAllowlist(patterns []*regexp.Regexp) SanitizerOption {
 // NewSanitizer builds a Sanitizer from rules and options. Rules are applied in
 // slice order, so put higher-confidence rules first. The rules slice is
 // copied, so the Sanitizer is unaffected by later changes to it. The default
-// max length is 4096 bytes.
+// max length is 4096 bytes. A nil option is ignored.
+//
+// It panics if a rule or an allowlist entry has a nil pattern, as
+// [regexp.MustCompile] does for a pattern that does not compile: rules are
+// written in the program, and a rule left out instead would be a secret in the
+// log that nobody hears about.
 func NewSanitizer(rules []Rule, opts ...SanitizerOption) *Sanitizer {
 	cfg := sanitizerConfig{maxLen: 4096}
 	for _, opt := range opts {
-		opt(&cfg)
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	for i, r := range rules {
+		if r.Pattern == nil {
+			panic(fmt.Sprintf("redact.NewSanitizer: rule %d (%q) has a nil Pattern", i, r.Name))
+		}
+	}
+	for i, p := range cfg.allowlist {
+		if p == nil {
+			panic(fmt.Sprintf("redact.NewSanitizer: allowlist pattern %d is nil", i))
+		}
 	}
 	return &Sanitizer{
 		rules:     slices.Clone(rules),
@@ -411,6 +439,10 @@ const (
 	tokenNames    = `(?:token|(?:\b|_)bearer)`                                                                             //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 	apiKeyNames   = `(?:\b|_)api[_-]?key`                                                                                  //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 	authNames     = `auth`
+
+	// The two header rules below have value patterns of their own.
+	authorizationNames = `(?:\b|_)(?:proxy[_-])?authorization`
+	cookieNames        = `(?:\b|_)(?:set[_-])?cookies?`
 )
 
 // ── Generic default rules (provider-agnostic) ────────────────────────────────
@@ -432,9 +464,9 @@ var (
 	// encodes one (["Bearer x"]), and stopping at the first space there
 	// redacted the scheme and left the credential. The scheme may likewise
 	// follow an opening bracket or quote whose closer was cut off.
-	authorizationRe = regexp.MustCompile(`(?i)(?:\b|_)(?:proxy[_-])?authorization` + credSep +
+	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + credSep +
 		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\[[^\]]*\]|(?:[\["']*[a-z0-9_-]+\s+)?\S+)`)
-	cookieRe = regexp.MustCompile(`(?i)(?:\b|_)(?:set[_-])?cookies?` + credSep +
+	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + credSep +
 		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;]+(?:;\s*[^\s;]+)*)`)
 	// userinfo password: scheme://user:PASSWORD@host. Group 1 (scheme, user
 	// and the colon) is re-emitted by the tag so the URL stays readable.

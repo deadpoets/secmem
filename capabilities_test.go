@@ -271,6 +271,58 @@ func TestCapabilities_String(t *testing.T) {
 	}
 }
 
+// TestWarnings_WindowsPagefile: locked pages stay out of the pagefile, so an
+// ordinary Windows report says nothing about it. A closed-at-rest page has
+// lost its lock and holds plaintext, so that report must.
+func TestWarnings_WindowsPagefile(t *testing.T) {
+	t.Parallel()
+	pagefile := func(c Capabilities) bool {
+		return strings.Contains(strings.Join(c.Warnings(), "\n"), "pagefile")
+	}
+	c := Capabilities{GOOS: "windows", GOARCH: "amd64", OffHeap: true, Mlocked: true}
+	if pagefile(c) {
+		t.Errorf("a locked Windows buffer warns about the pagefile: %q", c.Warnings())
+	}
+	c.ClosedAtRest = true
+	if !pagefile(c) {
+		t.Errorf("a closed-at-rest Windows buffer does not warn about the pagefile: %q", c.Warnings())
+	}
+	c.GOOS = "linux"
+	if pagefile(c) {
+		t.Errorf("closed at rest keeps its lock on Linux, but warns about the pagefile: %q", c.Warnings())
+	}
+}
+
+// TestWarnings_NoKernelIsolation: the line covers hibernation everywhere, and
+// names memfd_secret and its boot option only where the kernel can have it.
+func TestWarnings_NoKernelIsolation(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		goos, goarch string
+		canHave      bool
+	}{
+		{"linux", "amd64", true}, {"linux", "arm64", true},
+		{"linux", "386", false}, {"linux", "riscv64", false},
+		{"darwin", "arm64", false}, {"windows", "amd64", false}, {"js", "wasm", false},
+	} {
+		c := Capabilities{GOOS: tc.goos, GOARCH: tc.goarch, OffHeap: true, Mlocked: true}
+		all := strings.Join(c.Warnings(), "\n")
+		if !strings.Contains(all, "no kernel isolation") || !strings.Contains(all, "hibernation") {
+			t.Errorf("%s/%s: the isolation line is missing or omits hibernation: %q", tc.goos, tc.goarch, all)
+		}
+		if got := strings.Contains(all, "memfd_secret"); got != tc.canHave {
+			t.Errorf("%s/%s: names memfd_secret = %v, want %v: %q", tc.goos, tc.goarch, got, tc.canHave, all)
+		}
+		if got := strings.Contains(all, "secretmem.enable=y"); got != tc.canHave {
+			t.Errorf("%s/%s: names the boot option = %v, want %v: %q", tc.goos, tc.goarch, got, tc.canHave, all)
+		}
+		c.MemfdSecret = true
+		if all := strings.Join(c.Warnings(), "\n"); strings.Contains(all, "hibernation") || strings.Contains(all, "secretmem.enable") {
+			t.Errorf("%s/%s: isolated memory still warns: %q", tc.goos, tc.goarch, all)
+		}
+	}
+}
+
 // TestWarnings_SayNothingUntrue pins two lines that described something that
 // cannot happen. Windows has no fork, so "inherited by forked children" was a
 // warning about every Windows buffer that no deployment could act on; and the

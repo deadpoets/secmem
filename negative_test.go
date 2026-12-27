@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -139,28 +140,48 @@ func TestBuffer_NeverPanicsAfterDestroy(t *testing.T) {
 	})
 }
 
-// TestBuffer_NilReceiverNeverPanics calls every method on a nil *SecureBuffer.
+// TestBuffer_NilReceiverNeverPanics calls every method that a nil
+// *SecureBuffer has. The methods with a value receiver (String, GoString,
+// Format, LogValue) are not among them: Go dereferences the pointer before
+// they run, and fmt and slog handle that nil themselves.
 func TestBuffer_NilReceiverNeverPanics(t *testing.T) {
 	t.Parallel()
 	var buf *SecureBuffer
-	mustNotPanic(t, "nil buffer method sweep", func() {
-		_ = buf.IsDestroyed()
-		_ = buf.Len()
-		_ = buf.MappedLen()
-		_ = buf.IsSealed()
-		_ = buf.ReadOnly()
-		_ = buf.ReadWrite()
-		_ = buf.Seal()
-		_ = buf.Unseal()
-		_ = buf.Truncate(0)
-		_ = buf.WithBytes(func([]byte) {})
-		_, _ = buf.CopyOut(make([]byte, 4), 0)
-		_, _ = buf.ByteAt(0)
-		_, _ = buf.ConstantTimeEqual([]byte("x"))
-		_, _ = buf.WriteTo(io.Discard)
-		_ = buf.Capabilities()
-		_ = buf.Destroy()
-	})
+	never := func([]byte) { t.Error("a nil buffer called back with memory") }
+	calls := map[string]func(){
+		"ByteAt":            func() { _, _ = buf.ByteAt(0) },
+		"Capabilities":      func() { _ = buf.Capabilities() },
+		"ConstantTimeEqual": func() { _, _ = buf.ConstantTimeEqual([]byte("x")) },
+		"CopyIn":            func() { _, _ = buf.CopyIn([]byte("x"), 0) },
+		"CopyOut":           func() { _, _ = buf.CopyOut(make([]byte, 4), 0) },
+		"Destroy":           func() { _ = buf.Destroy() },
+		"ExposeString":      func() { _, _ = buf.ExposeString() }, //nolint:secmem-lint // a nil buffer has nothing to expose
+		"IsDestroyed":       func() { _ = buf.IsDestroyed() },
+		"IsSealed":          func() { _ = buf.IsSealed() },
+		"Len":               func() { _ = buf.Len() },
+		"LockOrder":         func() { _ = buf.LockOrder() },
+		"MappedLen":         func() { _ = buf.MappedLen() },
+		"ReadFrom":          func() { _, _ = buf.ReadFrom(strings.NewReader("x")) },
+		"ReadOnly":          func() { _ = buf.ReadOnly() },
+		"ReadWrite":         func() { _ = buf.ReadWrite() },
+		"Seal":              func() { _ = buf.Seal() },
+		"SetByteAt":         func() { _ = buf.SetByteAt(0, 1) },
+		"Truncate":          func() { _ = buf.Truncate(0) },
+		"Unseal":            func() { _ = buf.Unseal() },
+		"WithBytes":         func() { _ = buf.WithBytes(never) },
+		"WithBytesErr":      func() { _ = buf.WithBytesErr(func(b []byte) error { never(b); return nil }) },
+		"WriteTo":           func() { _, _ = buf.WriteTo(io.Discard) },
+	}
+	for name, call := range calls {
+		mustNotPanic(t, "nil buffer "+name, call)
+	}
+
+	onValue := reflect.TypeFor[SecureBuffer]()
+	for m := range reflect.TypeFor[*SecureBuffer]().Methods() {
+		if _, ok := onValue.MethodByName(m.Name); !ok && calls[m.Name] == nil {
+			t.Errorf("%s is not in this test's list", m.Name)
+		}
+	}
 }
 
 // TestArenaAndSlot_NilAndDestroyed sweeps arena and slot methods on nil

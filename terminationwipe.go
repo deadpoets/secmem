@@ -35,19 +35,37 @@ var terminationWipeTimeout = defaultTerminationWipeTimeout
 // still running: everything that was not borrowed is already zeroed (the first
 // pass does not wait), and each borrowed region is wiped the moment its
 // callback returns, if the process lives that long.
-func wipeAllSecretsBounded(timeout time.Duration) (completed bool) {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = WipeAllSecrets()
-	}()
+//
+// err is WipeAllSecrets's own, nil when it did not finish in time.
+func wipeAllSecretsBounded(timeout time.Duration) (completed bool, err error) {
+	done := make(chan error, 1) // buffered: nobody receives after a timeout
+	go func() { done <- WipeAllSecrets() }()
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
-	case <-done:
-		return true
+	case err := <-done:
+		return true, err
 	case <-timer.C:
-		return false
+		return false, nil
+	}
+}
+
+// wipeForSignal is the handler's wipe: it waits at most
+// terminationWipeTimeout, logs what went wrong, and returns in every case, so
+// that nothing about the wipe can keep the process from ending. An error of
+// WipeAllSecrets names what failed (a canary overwritten, a region the OS would
+// not make writable) and holds no contents.
+func wipeForSignal(sig os.Signal) {
+	completed, err := wipeAllSecretsBounded(terminationWipeTimeout)
+	if !completed {
+		slog.Warn("secmem: a borrowing callback did not return in time; every other secret is wiped, the borrowed one is not, and termination proceeds",
+			slog.String("signal", sig.String()),
+			slog.Duration("waited", terminationWipeTimeout))
+	}
+	if err != nil {
+		slog.Error("secmem: the wipe on a termination signal reported a problem; termination proceeds",
+			slog.String("signal", sig.String()),
+			slog.Any("error", err))
 	}
 }
 
@@ -134,6 +152,19 @@ func completeTermination(sig os.Signal, forceExit, inheritedIgnore bool, reraise
 // only handler the restored default disposition terminates the process, and if
 // you have your own handler it receives the signal and decides when to exit.
 //
+// # Closing the terminal (SIGHUP)
+//
+// SIGHUP is not handled by default, and it ends the process WITHOUT the wipe. A
+// program gets it when its terminal is closed or the connection to it drops,
+// so an interactive tool should pass it, together with the defaults it replaces:
+//
+//	defer secmem.InstallTerminationWipe(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)()
+//
+// It is not a default because many daemons take SIGHUP as "reload the
+// configuration", and would lose their keys and end; and because nohup starts a
+// program with SIGHUP ignored so that it survives, and this installer would end
+// it. On Windows a closed console window arrives as SIGTERM, which is handled.
+//
 // # When the signal cannot be re-raised
 //
 // When a re-raise succeeds, the restored disposition or a co-installed handler
@@ -191,6 +222,9 @@ func completeTermination(sig os.Signal, forceExit, inheritedIgnore bool, reraise
 // one inside the stuck callback is not, and the process is about to end with
 // it in memory: a secret that a running callback is reading cannot be zeroed
 // underneath it. Keep borrowing callbacks short.
+//
+// An error from the wipe (see [WipeAllSecrets]) is logged through [log/slog],
+// and does not stop the termination either.
 //
 // # After the signal
 //
@@ -280,11 +314,7 @@ func installTerminationWipeHooks(forceExit bool, reraise func(os.Signal) error, 
 				if !ok {
 					return
 				}
-				if !wipeAllSecretsBounded(terminationWipeTimeout) {
-					slog.Warn("secmem: a borrowing callback did not return in time; every other secret is wiped, the borrowed one is not, and termination proceeds",
-						slog.String("signal", sig.String()),
-						slog.Duration("waited", terminationWipeTimeout))
-				}
+				wipeForSignal(sig)
 				// Deregister only our own channel — never the process-global
 				// signal.Reset/Ignore. If we were the last handler the default
 				// disposition is restored so the re-raise below terminates the

@@ -58,9 +58,10 @@ func BenchmarkNewEmptyBuffer(b *testing.B) {
 	}
 }
 
-// BenchmarkDestroy measures the wipe+munmap+cleanup cost in isolation.
-// Allocates and destroys serially to avoid exhausting mlock limits.
-func BenchmarkDestroy(b *testing.B) {
+// BenchmarkNewEmptyBufferDestroy measures one whole life of a buffer. Destroy
+// has no benchmark of its own: stopping the timer around each allocation costs
+// more than what would be measured.
+func BenchmarkNewEmptyBufferDestroy(b *testing.B) {
 	sizes := []int{32, 4096, 65536}
 	for _, sz := range sizes {
 		b.Run(sizeName(sz), func(b *testing.B) {

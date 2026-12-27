@@ -186,7 +186,7 @@ var xcryptoMaxRounds = regexp.MustCompile(`exceed(?:s)? maximum (\d+)`)
 //
 // It is deliberately not an end-to-end marshal-and-parse at the maximum
 // cost. That would prove the same thing and cost about half a minute of
-// bcrypt on every CI job — 128x the default, three times over — while
+// bcrypt on every CI job — 85x the default, three times over — while
 // testing the gate less precisely, since a failure could come from anywhere
 // in the pipeline. Instead the count in the header is patched to each side
 // of the boundary and the private block is made an odd length, so the parse
@@ -304,8 +304,8 @@ func TestMarshalWithPassphrase_UsesTheDocumentedDefault(t *testing.T) {
 	if _, got := kdfOptsOf(t, bufferBytes(t, file)); got != OpenSSHKDFRounds {
 		t.Errorf("the default marshal wrote %d rounds, want OpenSSHKDFRounds (%d)", got, OpenSSHKDFRounds)
 	}
-	if OpenSSHKDFRounds != 16 {
-		t.Errorf("OpenSSHKDFRounds is %d; ssh-keygen's default is 16 and the docs say so", OpenSSHKDFRounds)
+	if OpenSSHKDFRounds != 24 {
+		t.Errorf("OpenSSHKDFRounds is %d; ssh-keygen's default since OpenSSH 9.4 is 24 and the docs say so", OpenSSHKDFRounds)
 	}
 }
 

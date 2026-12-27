@@ -2,8 +2,12 @@ package secmemcrypto
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
+	"encoding/pem"
 	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -72,14 +76,61 @@ func TestMarshalOpenSSHPrivateKey_RoundTrip(t *testing.T) {
 	}
 }
 
-// TestMarshalOpenSSHPrivateKey_CommentRoundTrips proves the comment argument
-// actually reaches the OpenSSH key file (a real ssh-keygen/agent will show
-// this comment), by round-tripping through ssh.ParseRawPrivateKey — which
-// returns the still-unwrapped ed25519.PrivateKey but not the comment, so
-// this instead checks the PEM's own OpenSSH-format comment field directly:
-// a distinctive comment string must appear in the private-key blob (it is
-// stored in cleartext for unencrypted keys, by design of the format).
-func TestMarshalOpenSSHPrivateKey_CommentReachesOutput(t *testing.T) {
+// opensshComment reads the comment out of the private block of an OpenSSH key
+// file, where both forms keep it, after decrypting the block if passphrase is
+// set.
+func opensshComment(t *testing.T, file []byte, passphrase string) string {
+	t.Helper()
+	block, _ := pem.Decode(file)
+	if block == nil {
+		t.Fatal("not a PEM file")
+	}
+	h, err := readOpenSSHHeader(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv := bytes.Clone(h.privBlock)
+	if passphrase != "" {
+		salt, rounds, ok := kdfOptsIn(h)
+		if !ok {
+			t.Fatal("bad KDF options")
+		}
+		kiv, err := secmem.NewEmptyBuffer(32 + 16)
+		if err != nil {
+			t.Skipf("NewEmptyBuffer: %v", err)
+		}
+		defer kiv.Destroy()
+		if err := BcryptPBKDFInto([]byte(passphrase), salt, int(rounds), kiv); err != nil {
+			t.Fatal(err)
+		}
+		k := readOut(t, kiv)
+		aesBlock, err := aes.NewCipher(k[:32])
+		if err != nil {
+			t.Fatal(err)
+		}
+		cipher.NewCTR(aesBlock, k[32:]).XORKeyStream(priv, priv)
+	}
+	var inner struct {
+		Check1, Check2        uint32
+		KeyType               string
+		PublicKey, SeedAndKey []byte
+		Comment               string
+		Padding               []byte `ssh:"rest"`
+	}
+	if err := ssh.Unmarshal(priv, &inner); err != nil {
+		t.Fatal(err)
+	}
+	if inner.Check1 != inner.Check2 {
+		t.Fatal("the check integers differ: the block was not decrypted")
+	}
+	return inner.Comment
+}
+
+// TestMarshalOpenSSHPrivateKey_CommentRoundTrips: the comment argument is the
+// comment in the file, in both forms, and the one ssh-keygen shows where it is
+// installed. The files themselves cannot be compared: each has random check
+// integers, so two of them differ whatever their comments are.
+func TestMarshalOpenSSHPrivateKey_CommentRoundTrips(t *testing.T) {
 	t.Parallel()
 	signer, err := GenerateEd25519Signer()
 	if err != nil {
@@ -88,32 +139,30 @@ func TestMarshalOpenSSHPrivateKey_CommentReachesOutput(t *testing.T) {
 	}
 	defer signer.Destroy()
 
-	const comment = "distinctive-test-comment-xyz"
-	buf, err := signer.MarshalOpenSSHPrivateKey(comment)
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatalf("MarshalOpenSSHPrivateKey: %v", err)
-	}
-	defer buf.Destroy()
-
-	// The PEM's base64 body is opaque; decode via the stdlib pem+ssh parse
-	// path is unnecessary here — x/crypto/ssh has no public comment getter,
-	// so the practical proof is that ssh-keygen-compatible tooling round-trips
-	// it; confirmed structurally by RoundTrip above. This test only pins that
-	// two different comments produce different (non-identical) key files,
-	// which is the observable, testable half of "the comment is included."
-	other, err := signer.MarshalOpenSSHPrivateKey("a-completely-different-comment")
-	if err != nil {
-		skipIfLockRefused(t, err)
-		t.Fatalf("second MarshalOpenSSHPrivateKey: %v", err)
-	}
-	defer other.Destroy()
-
-	var a, b string
-	_ = buf.WithBytesErr(func(x []byte) error { a = string(x); return nil })   //nolint:secmem-lint // test compares two outputs for inequality
-	_ = other.WithBytesErr(func(x []byte) error { b = string(x); return nil }) //nolint:secmem-lint // test compares two outputs for inequality
-	if a == b {
-		t.Error("two different comments produced byte-identical output — comment is not reaching the key file")
+	for _, comment := range []string{"", "x", "user@host, a comment with spaces", strings.Repeat("long ", 60) + "end"} {
+		for _, passphrase := range []string{"", testPassphrase} {
+			var buf *secmem.SecureBuffer
+			if passphrase == "" {
+				buf, err = signer.MarshalOpenSSHPrivateKey(comment)
+			} else {
+				buf, err = signer.MarshalOpenSSHPrivateKeyWithPassphraseParams(comment, []byte(passphrase), OpenSSHPassphraseParams{Rounds: 1})
+			}
+			if err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatalf("marshal: %v", err)
+			}
+			file := bufferBytes(t, buf)
+			_ = buf.Destroy()
+			if got := opensshComment(t, file, passphrase); got != comment {
+				t.Errorf("passphrase %q: the file's comment is %q, want %q", passphrase, got, comment)
+			}
+			if _, err := exec.LookPath("ssh-keygen"); err != nil {
+				continue
+			}
+			if got := sshKeygenComment(t, file, passphrase); got != comment {
+				t.Errorf("passphrase %q: ssh-keygen shows the comment %q, want %q", passphrase, got, comment)
+			}
+		}
 	}
 }
 

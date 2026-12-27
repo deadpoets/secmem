@@ -108,10 +108,59 @@ var errMalformed = errors.New("malformed private key")
 // [Ed25519Signer], [ECDSASigner], [RSASigner] and, in builds made with Go
 // 1.27 or later, [MLDSASigner]. It is the static type [ParsePrivateKey]
 // returns; type-switch on it when the algorithm matters.
+//
+// # Sealing an idle key
+//
+// Seal is for a key that is loaded and then seldom used. Until Unseal its
+// memory cannot be read, by this package or by a stray read elsewhere in the
+// process; everything that needs the private key returns an error wrapping
+// [secmem.ErrSealed]. The public key stays available, and Destroy works.
+// [secmem.SecureBuffer.Seal] says what sealing does and does not protect
+// against. All of this holds for [DecapsulationKey] and [X25519Key] too.
+//
+// Nothing unseals a key for you: call Unseal, use the key, call Seal. Handle
+// the error from Unseal: it fails if the memory changed while sealed, and on
+// Windows if the pages cannot be locked again. There is no need to ask whether
+// a key is sealed, because both calls do nothing when there is nothing to do.
+//
+// The calls are not counted: one Seal seals the key for every goroutine that
+// holds it. It waits for an operation already running, but the next one then
+// fails. Goroutines that share a key need a mutex held from Unseal to Seal.
+//
+// Sealing and unsealing once takes up to about 0.2 ms on a 2025 desktop, and
+// about 2.5 ms for an [MLDSASigner], where an Ed25519 signature takes 0.03 ms.
+// Leave a key that is in constant use unsealed.
+//
+// A key built from a buffer you made, by [NewEd25519Signer] for example, still
+// lives in that buffer. If you kept a reference, sealing or unsealing the
+// buffer does the same to the key, and the other way round. Use the key's
+// methods: an [MLDSASigner] has a second buffer that only they reach.
+//
+// # Only this package implements Signer
+//
+// The unexported method sees to that, so that a later minor release can add
+// methods to Signer without breaking a program. To test code that takes a
+// Signer, embed the interface in a struct and define the methods the test
+// needs:
+//
+//	type fakeSigner struct{ secmemcrypto.Signer }
+//
+//	func (fakeSigner) Public() crypto.PublicKey { return testKey }
+//
+// With the interface left nil, a method the fake does not define panics. Set
+// it to a real key to pass those calls on. [DecapsulationKey] works the same
+// way.
 type Signer interface {
 	crypto.Signer
+	// Seal closes the key while it is idle. On an error the key may still be
+	// open. Idempotent.
+	Seal() error
+	// Unseal reverses Seal. On an error the key stays sealed. Idempotent.
+	Unseal() error
 	// Destroy wipes and releases the key material. Idempotent.
 	Destroy() error
+
+	isSigner()
 }
 
 var (
@@ -119,6 +168,10 @@ var (
 	_ Signer = (*ECDSASigner)(nil)
 	_ Signer = (*RSASigner)(nil)
 )
+
+func (*Ed25519Signer) isSigner() {}
+func (*ECDSASigner) isSigner()   {}
+func (*RSASigner) isSigner()     {}
 
 // ParsePrivateKey parses an unencrypted private key and returns a signer that
 // holds it in a [secmem.SecureBuffer]. The caller owns the result and must

@@ -3,6 +3,7 @@ package secmem
 import (
 	"bytes"
 	"errors"
+	"runtime"
 	"testing"
 )
 
@@ -89,27 +90,28 @@ func TestScrub_PanicPropagates(t *testing.T) {
 	Scrub(func() { panic("kaboom") })
 }
 
-// TestAssertRuntimeSecret_ConsistentWithActive verifies the posture policy:
-// AssertRuntimeSecret returns nil iff the erasure layer is active OR the
-// platform does not support it. On a supported-but-inactive build it returns
-// ErrRuntimeSecretInactive.
+// requireAssertRuntimeSecretPolicy checks AssertRuntimeSecret against the
+// platforms that support runtime/secret, listed here a second time on purpose:
+// an error on a supported platform whose build left the layer out, and nil
+// where it is active or where no build could have it.
+func requireAssertRuntimeSecretPolicy(t *testing.T) {
+	t.Helper()
+	supported := runtime.GOOS == "linux" && (runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64")
+	err := AssertRuntimeSecret()
+	if supported && !RuntimeSecretActive() {
+		if !errors.Is(err, ErrRuntimeSecretInactive) {
+			t.Errorf("AssertRuntimeSecret = %v on %s/%s built without the layer, want ErrRuntimeSecretInactive", err, runtime.GOOS, runtime.GOARCH)
+		}
+	} else if err != nil {
+		t.Errorf("AssertRuntimeSecret = %v on %s/%s (active: %v), want nil", err, runtime.GOOS, runtime.GOARCH, RuntimeSecretActive())
+	}
+}
+
+// TestAssertRuntimeSecret_ConsistentWithActive runs the check in every build,
+// with the layer and without it.
 func TestAssertRuntimeSecret_ConsistentWithActive(t *testing.T) {
 	t.Parallel()
-	err := AssertRuntimeSecret()
-	if RuntimeSecretActive() {
-		// Active implies supported, so the assertion must pass.
-		if err != nil {
-			skipIfLockRefused(t, err)
-			t.Fatalf("runtime secret active but AssertRuntimeSecret = %v", err)
-		}
-		return
-	}
-	// Inactive: error must be nil (unsupported platform) or the sentinel
-	// (supported platform misbuild). It must never be some other error.
-	if err != nil && !errors.Is(err, ErrRuntimeSecretInactive) {
-		skipIfLockRefused(t, err)
-		t.Fatalf("unexpected AssertRuntimeSecret error: %v", err)
-	}
+	requireAssertRuntimeSecretPolicy(t)
 }
 
 // TestScrub_NilIsNoop verifies Scrub(nil)/ScrubErr(nil) do not panic

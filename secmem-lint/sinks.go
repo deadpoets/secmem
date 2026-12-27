@@ -29,9 +29,13 @@ const (
 	reasonKeyCopy  = "it copies the key into heap memory it never wipes"
 	reasonKDF      = "it copies the secret into heap working state — use secmem-crypto's *Into KDFs"
 	reasonDecode   = "it decodes the secret into heap values"
-	reasonEncode   = "it serialises the secret through a heap buffer it never wipes"
-	reasonRetain   = "it retains the secret in a container that outlives the closure"
-	reasonBigInt   = "it copies the secret into a heap big.Int that is never wiped"
+	// reasonUnmarshal stays a finding when a field of the destination has an
+	// UnmarshalJSON that moves its bytes into secure memory: the plain fields
+	// beside it are heap copies, and which of them are secret is not in the types.
+	reasonUnmarshal = "it copies plain string and []byte fields to the heap; give each secret field an UnmarshalJSON that calls secmem.NewSecret, then suppress this line"
+	reasonEncode    = "it serialises the secret through a heap buffer it never wipes"
+	reasonRetain    = "it retains the secret in a container that outlives the closure"
+	reasonBigInt    = "it copies the secret into a heap big.Int that is never wiped"
 )
 
 // funcSinks maps "import/path.Func" to the reason passing borrowed secret bytes
@@ -97,7 +101,7 @@ var funcSinks = map[string]string{ //nolint:gochecknoglobals // immutable lookup
 	"slices.Repeat":               reasonHeapCopy,
 	"encoding/json.Marshal":       reasonHeapCopy,
 	"encoding/json.MarshalIndent": reasonHeapCopy,
-	"encoding/json.Unmarshal":     reasonDecode,
+	"encoding/json.Unmarshal":     reasonUnmarshal,
 	"encoding/json.NewDecoder":    reasonDecode,
 	"encoding/xml.Unmarshal":      reasonDecode,
 	"encoding/gob.NewDecoder":     reasonDecode,

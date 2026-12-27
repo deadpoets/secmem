@@ -81,14 +81,15 @@ func (b *SecureBuffer) Unseal() error                       { return nil }
 func (b *SecureBuffer) ReadOnly() error                     { return nil }
 func (b *SecureBuffer) ReadWrite() error                    { return nil }
 
-func (s Secret) ConstantTimeEqual(other Secret) bool { return false }
-func (s Secret) WriteTo(w io.Writer) (int64, error)  { return 0, nil }
+func (s Secret) ConstantTimeEqual(other Secret) (bool, error) { return false, nil }
+func (s Secret) WriteTo(w io.Writer) (int64, error)           { return 0, nil }
 
 func (b *SecureBuffer) Capabilities() Capabilities { return Capabilities{} }
 func (b SecureBuffer) GoString() string            { return "" }
 func (b SecureBuffer) Format(f fmt.State, _ rune)  {}
 func (b SecureBuffer) LogValue() slog.Value        { return slog.Value{} }
 func (s Secret) GoString() string                  { return "" }
+func (s Secret) Format(f fmt.State, _ rune)        {}
 func (s Secret) LogValue() slog.Value              { return slog.Value{} }
 func (s Secret) MarshalText() ([]byte, error)      { return nil, nil }
 func (s Secret) MarshalJSON() ([]byte, error)      { return nil, nil }
@@ -103,3 +104,12 @@ func (s ArenaSlot) String() string                 { return "" }
 func (s ArenaSlot) GoString() string               { return "" }
 func (s ArenaSlot) Format(f fmt.State, _ rune)     {}
 func (s ArenaSlot) LogValue() slog.Value           { return slog.Value{} }
+
+func (s Secret) WithBytesErr(fn func([]byte) error) error { return nil }
+func (s Secret) Buffer() *SecureBuffer                    { return nil }
+
+func WipeAllSecrets() error { return nil }
+
+func Scope(size int, fn func(*SecureBuffer) error) error { return nil }
+
+func ScopeWith(ctor func() (*SecureBuffer, error), fn func(*SecureBuffer) error) error { return nil }

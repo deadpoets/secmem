@@ -88,6 +88,18 @@
 //   - SecureBuffer.ExposeString anywhere, closure or not: called, or taken as
 //     a method value or expression (also through an interface of its shape).
 //     It makes the heap string string(b) would, inside the library.
+//   - SecureBuffer.CopyOut into a slice or array the function made itself and
+//     never wipes (secmem.SecureWipe, clear, a loop storing zeros, a function
+//     named wipe..., zero... or clear...). A borrowed slice, a parameter, a
+//     field or another call's result is not reported, and neither is a
+//     _test.go file (-strict reports those files too).
+//   - a call that ends the process, such as os.Exit or log.Fatal, while a
+//     deferred Destroy (or arena slot Release, or WipeAllSecrets) is waiting:
+//     the process ends without running it. Functions of the same package that
+//     end the process are followed, and exported ones that always do are
+//     recognised in importing packages. A Destroy or secmem.WipeAllSecrets on
+//     the way to the exit clears it. A panic and t.Fatal are not reported,
+//     because deferred calls run.
 //   - a lock-taking secmem or secmem-crypto method called synchronously on
 //     the SAME buffer or key inside its own closure, the receiver matched by
 //     identity through field chains, embedded-field promotions (e.Len() and
@@ -95,10 +107,11 @@
 //     method values. The read-only inspectors count too: the lock is
 //     writer-preferring, so a nested read deadlocks once a writer is queued.
 //     A secmem-crypto key borrows its own buffer to sign, agree, decapsulate
-//     or marshal, so Sign, SignMessage, SharedSecret, PublicKey, Decapsulate
-//     and the Marshal methods inside the key's own WithSeed / WithScalar /
-//     WithDER are flagged; Public, Equal and EncapsulationKeyBytes read the
-//     cached public half and are not. The methods are classified per type
+//     or marshal, so Sign, SignMessage, SharedSecret, Decapsulate, Seal,
+//     Unseal and the Marshal methods inside the key's own WithSeed /
+//     WithScalar / WithDER are flagged; Public, PublicKey, Equal and
+//     EncapsulationKeyBytes read the cached public half and are not. The
+//     buffer Secret.Buffer returns is the Secret. The methods are classified per type
 //     (methodLocks in reentrancy.go); through an interface the name decides.
 //   - inside an ArenaSlot borrow: Release on the same slot, and Destroy /
 //     ReadOnly / ReadWrite on the slot's arena when the slot came from
@@ -127,6 +140,10 @@
 //     bound by x, err := New…(…) or var x, err = New…(…), that is never
 //     Destroyed and never handed off (returned or passed on): add a defer
 //     Destroy().
+//   - an exit while a secret the function made has no deferred Destroy and has
+//     not been destroyed, and an exit in a function literal that runs at an
+//     unknown time (a goroutine, a handler) while a deferred Destroy is waiting
+//     around it.
 //   - a secret-named identifier (password, token, apiKey, …) held in a plain
 //     string rather than a *secmem.SecureBuffer.
 //   - a borrowing closure the analyzer cannot resolve, a closure passed through

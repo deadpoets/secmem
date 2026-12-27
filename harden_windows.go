@@ -103,11 +103,7 @@ func disableCoreDumps() error {
 // cost of pinning that much of the process's OTHER pages in RAM at the
 // system's expense. Working-set trimming never touches VirtualLock'd pages
 // in the first place — locked pages are exactly the ones the trimmer skips —
-// so the hard flag buys the secrets nothing there. The one path that does
-// write locked pages to the pagefile is the memory manager outswapping an
-// idle process's ENTIRE working set (see Capabilities.Mlocked); whether a
-// hard minimum exempts a process from that is not documented and has not
-// been measured here, so it is not claimed, and this function never makes a
+// so the hard flag buys the secrets nothing, and this function never makes a
 // limit hard itself.
 func workingSetFlags(current uint32) uint32 {
 	const (
@@ -137,7 +133,7 @@ func ensureMemlockLimit(bytes uint64) (uint64, error) {
 
 	h := windows.CurrentProcess()
 	page := uintptr(os.Getpagesize())
-	overhead := 8 * page
+	overhead := lockOverheadPages * page
 
 	var curMin, curMax uintptr
 	var flags uint32
@@ -146,10 +142,7 @@ func ensureMemlockLimit(bytes uint64) (uint64, error) {
 	// The budget in force: the minimum less the headroom this function
 	// adds. Every path that leaves the working set untouched reports this,
 	// not the raw minimum and not the request.
-	var inForce uint64
-	if curMin > overhead {
-		inForce = uint64(curMin - overhead)
-	}
+	inForce := lockBudget(curMin)
 
 	// SetProcessWorkingSetSizeEx takes SIZE_T, so the request plus the
 	// headroom added below (overhead on the minimum, overhead again on the

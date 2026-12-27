@@ -19,21 +19,33 @@ import (
 
 // DecapsulationKey is what [MLKEM768Key] and [MLKEM1024Key] both satisfy, and
 // the static type [ParseDecapsulationKey] returns; type-switch on it when the
-// parameter set matters.
+// parameter set matters. Only this package implements it, and a later minor
+// release may add methods. [Signer] says how to fake such an interface in a
+// test, and explains sealing an idle key.
 type DecapsulationKey interface {
 	// EncapsulationKeyBytes returns the public encapsulation key.
 	EncapsulationKeyBytes() ([]byte, error)
 	// Decapsulate recovers the shared key from a ciphertext, in a new
 	// buffer the caller must Destroy.
 	Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, error)
+	// Seal closes the key while it is idle. On an error the key may still be
+	// open. Idempotent.
+	Seal() error
+	// Unseal reverses Seal. On an error the key stays sealed. Idempotent.
+	Unseal() error
 	// Destroy wipes and releases the key material. Idempotent.
 	Destroy() error
+
+	isDecapsulationKey()
 }
 
 var (
 	_ DecapsulationKey = (*MLKEM768Key)(nil)
 	_ DecapsulationKey = (*MLKEM1024Key)(nil)
 )
+
+func (*MLKEM768Key) isDecapsulationKey()  {}
+func (*MLKEM1024Key) isDecapsulationKey() {}
 
 // ParseDecapsulationKey parses an unencrypted ML-KEM-768 or ML-KEM-1024 private
 // key and returns it held in a [secmem.SecureBuffer], as an [MLKEM768Key] or an
