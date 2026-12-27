@@ -143,18 +143,19 @@ except Exception:
 }
 
 # version_lt reports whether $1 is an older semver than $2, i.e. whether this
-# module's go.mod still points at a superseded release. SECMEM_ALLOW_STALE_DEP=1
-# disables the refusal for a deliberately older floor.
-#
-# An unparseable version on either side reports "not older": pseudo-versions and
-# +incompatible are shapes this comparison does not understand, and refusing on
-# something it cannot read would be a different kind of wrong answer.
+# module's go.mod still points at a superseded release. A release candidate is
+# older than its release (v1.0.0-rc.5 < v1.0.0). SECMEM_ALLOW_STALE_DEP=1
+# disables the refusal for a deliberately older floor. A version that does not
+# parse on either side reports "not older".
 version_lt() {
   [ "${SECMEM_ALLOW_STALE_DEP:-0}" = "1" ] && return 1
   python3 -c 'import re, sys
 def parse(v):
-    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)", v or "")
-    return tuple(int(x) for x in m.groups()) if m else None
+    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$", v or "")
+    if not m:
+        return None
+    pre = [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in m.group(4).split(".")] if m.group(4) else []
+    return tuple(int(x) for x in m.groups()[:3]), not pre, pre
 a, b = parse(sys.argv[1]), parse(sys.argv[2])
 sys.exit(0 if (a and b and a < b) else 1)' "$1" "$2"
 }

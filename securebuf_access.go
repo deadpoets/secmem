@@ -337,13 +337,24 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 	return int64(n), err
 }
 
-// ReadFrom implements io.ReaderFrom. Reads up to Len() bytes from r into the
-// buffer. The exclusive lock is NOT held during io.ReadFull: data is read into
-// a temporary heap slice first, then copied into secure memory under the lock.
+// ReadFrom implements [io.ReaderFrom], except that it stops when the buffer is
+// full: it reads from r until it has Len bytes or r is at EOF, and overwrites
+// the buffer from its start. It returns the number of bytes stored. If r ended
+// with fewer than Len bytes the rest of the buffer keeps its old contents and
+// the error is nil, so check the count.
 //
-// This prevents a stalled network peer or slow pipe from blocking Destroy
-// (including the emergency-wipe path). The temporary slice is wiped via
-// secureWipeSlice after the copy regardless of outcome.
+// Only a plain [io.EOF] is the end of r. Any other error is returned, and then
+// nothing is stored: the buffer still holds exactly what it held before the
+// call, and the count is how many bytes were taken from r. That includes
+// [io.ErrUnexpectedEOF], which net/http returns for a response body that was
+// cut off, and an error r returns together with its last bytes. A reader that
+// keeps returning no data and no error fails with [io.ErrNoProgress]. Returns
+// [ErrDestroyed], [ErrWiped], [ErrSealed] or [ErrReadOnly] in those states.
+//
+// The data passes through a temporary slice on the Go heap, so that no lock is
+// held while r is read and a stalled peer cannot block Destroy or
+// [WipeAllSecrets]. That slice is unlocked ordinary memory; it is wiped before
+// ReadFrom returns, on every outcome.
 func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 	if s == nil || s.bufferState == nil {
 		return 0, ErrDestroyed
@@ -377,14 +388,7 @@ func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 	// so the copy is erased on every outcome — including a panicking io.Reader.
 	tmp := make([]byte, size)
 	defer secureWipeSlice(tmp)
-	n, err := io.ReadFull(r, tmp)
-	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-		// Reader had fewer bytes than buffer — partial fill is acceptable,
-		// and so is no fill at all: io.ReadFull reports a source that was
-		// already at EOF as io.EOF, which io.ReaderFrom does not treat as an
-		// error.
-		err = nil
-	}
+	n, err := readSource(r, tmp)
 	if err != nil {
 		return int64(n), err
 	}
@@ -415,25 +419,72 @@ func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 	return int64(n), nil
 }
 
+// maxEmptyReads is how many times in a row readSource accepts no data and no
+// error before it gives up. The same bound bufio uses.
+const maxEmptyReads = 100
+
+// readSource reads from r until dst is full or r is at EOF, and returns the
+// number of bytes read. EOF is not an error, with or without data before it.
+//
+// This is not io.ReadFull because io.ReadFull reports a source that ended early
+// as io.ErrUnexpectedEOF, the same value a source returns when it was itself cut
+// off. A secret shortened by a dropped connection would then look complete.
+// It also drops an error that arrives with the last bytes; here that error is
+// returned, since it may be the reader saying those bytes are bad.
+func readSource(r io.Reader, dst []byte) (n int, err error) {
+	empty := 0
+	for n < len(dst) {
+		got, err := r.Read(dst[n:])
+		if got < 0 || got > len(dst)-n {
+			return n, fmt.Errorf("secmem: reader returned an invalid count %d for a read of %d bytes", got, len(dst)-n)
+		}
+		n += got
+		// Compared, not errors.Is: io.Reader's end of input is io.EOF itself, and
+		// an error that wraps it is the source reporting something else.
+		if err == io.EOF { //nolint:errorlint // see above
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+		if got > 0 {
+			empty = 0
+		} else if empty++; empty >= maxEmptyReads {
+			return n, io.ErrNoProgress
+		}
+	}
+	return n, nil
+}
+
 // NewBufferFromReader allocates a SecureBuffer of size bytes and fills it from r.
 // The returned buffer may be partially filled if r returns fewer than size bytes;
 // the returned count reports how many bytes were read, so check it where a
 // short secret is not acceptable. A source that yields nothing at all is
 // refused with [io.EOF] and no buffer: an empty key file is far more often a
 // mistake than a secret, and unlike [SecureBuffer.ReadFrom], which follows
-// [io.ReaderFrom] and reports (0, nil), a constructor can say so.
+// [io.ReaderFrom] and reports (0, nil), a constructor can say so. Any other read
+// error is returned with no buffer, [io.ErrUnexpectedEOF] from a source that was
+// cut off included.
 func NewBufferFromReader(r io.Reader, size int, opts ...Option) (*SecureBuffer, int64, error) {
 	buf, err := NewEmptyBuffer(size, opts...)
 	if err != nil {
 		return nil, 0, err
 	}
+	// Also on a panic in r: nothing else would release the buffer until the
+	// garbage collector found it.
+	keep := false
+	defer func() {
+		if !keep {
+			_ = buf.Destroy()
+		}
+	}()
 	n, err := buf.ReadFrom(r)
 	if err == nil && n == 0 {
 		err = io.EOF
 	}
 	if err != nil {
-		_ = buf.Destroy()
 		return nil, n, err
 	}
+	keep = true
 	return buf, n, nil
 }
