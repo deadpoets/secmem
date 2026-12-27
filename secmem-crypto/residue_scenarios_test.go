@@ -810,7 +810,7 @@ var residueScenarios = []residueScenario{
 			}
 			op := func() error {
 				return buf.WithBytesErr(func(p []byte) error {
-					file, err := marshalPBES2(seedBuf, nil, pkcs8Seed{oidMLKEM768, seedOnlyTag}, p[64:], aux[:pkcs8SaltLen], aux[pkcs8SaltLen:], 1000)
+					file, err := marshalPBES2(seedBuf, nil, mlkem768PKCS8, p[64:], pbes2File{prf: hashSHA256, iter: 1000, keyLen: 32, salt: aux[:pkcs8SaltLen], iv: aux[pkcs8SaltLen:]})
 					if err != nil {
 						return err
 					}
@@ -818,6 +818,61 @@ var residueScenarios = []residueScenario{
 				})
 			}
 			return op, destroyAll(seedBuf.Destroy, buf.Destroy), nil
+		},
+	},
+	{
+		// The scrypt export of an X25519 key, opened again. The patterns are the
+		// parser's scrypt scenario's.
+		name: "X25519Key.MarshalPKCS8PrivateKeyWithPassphraseParams+ParseX25519KeyWithPassphrase", class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			scalar, pass, aux := residueRandom(t, 32), residueRandom(t, 24), residueRandom(t, pkcs8SaltLen+aes.BlockSize)
+			clamped := slices.Clone(scalar)
+			clamped[0] &= 248
+			clamped[31] = clamped[31]&127 | 64
+			b, err := pbkdf2.Key(sha256.New, string(pass), aux[:pkcs8SaltLen], 1, scrypt.BlockSize(8))
+			if err != nil {
+				t.Fatal(err)
+			}
+			mixed := slices.Clone(b)
+			scrypt.Mix(mixed, 1024, 8, make([]byte, scrypt.WorkSize(1024, 8)))
+			key, err := xscrypt.Key(pass, aux[:pkcs8SaltLen], 1024, 8, 1, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			der := pkcs8Around(oidX25519, append([]byte{4, 32}, scalar...), nil)
+			pats := []residuePattern{
+				{"scalar", scalar}, {"clamped", clamped}, {"passphrase", pass}, {"PrivateKeyInfo", der[16:]},
+				{"scrypt-B", b}, {"scrypt-B-mixed", mixed}, {"scrypt-key", key},
+			}
+			pats = append(pats, aesSchedulePatterns(t, "aes256", key)...)
+			return append(slices.Clone(scalar), pass...), aux, pats
+		},
+		victim: func(buf *secmem.SecureBuffer, aux []byte) (func() error, func() error, error) {
+			scalarBuf, err := secmem.NewEmptyBuffer(32)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := borrowOrdered(buf, scalarBuf, func(from, to []byte) error { copy(to, from); return nil }); err != nil {
+				return nil, nil, err
+			}
+			f := pbes2File{scrypt: true, n: 1024, r: 8, p: 1, keyLen: 32, salt: aux[:pkcs8SaltLen], iv: aux[pkcs8SaltLen:]}
+			op := func() error {
+				return buf.WithBytesErr(func(p []byte) error {
+					file, err := marshalPBES2(scalarBuf, nil, x25519PKCS8, p[32:], f)
+					if err != nil {
+						return err
+					}
+					defer file.Destroy()
+					return file.WithBytesErr(func(data []byte) error {
+						k, err := ParseX25519KeyWithPassphrase(data, p[32:])
+						if err != nil {
+							return err
+						}
+						return k.Destroy()
+					})
+				})
+			}
+			return op, destroyAll(scalarBuf.Destroy, buf.Destroy), nil
 		},
 	},
 	{

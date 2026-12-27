@@ -87,7 +87,7 @@ var errLegacyPEM = fmt.Errorf("%w: legacy PEM encryption (Proc-Type / DEK-Info h
 // ErrUnsupportedKey is returned by [ParsePrivateKey] and
 // [ParsePrivateKeyWithPassphrase] for a well-formed key of a kind this
 // package has no signer for: DSA, FIDO (sk-*) keys, certificates,
-// X25519/X448 (agreement keys, not signers — see [NewX25519Key]), ML-KEM (see
+// X25519/X448 (agreement keys, not signers — see [ParseX25519Key]), ML-KEM (see
 // [ParseDecapsulationKey]), RSA-PSS
 // parameterised PKCS#8, ML-DSA files without the seed (any ML-DSA file in a
 // build made with Go 1.26), RSA under 2048 bits, and curves other
@@ -96,7 +96,8 @@ var errLegacyPEM = fmt.Errorf("%w: legacy PEM encryption (Proc-Type / DEK-Info h
 // [ParsePrivateKeyWithPassphrase] also returns it for a protection scheme it
 // does not run, as its documentation lists. [ParseDecapsulationKey] and
 // [ParseDecapsulationKeyWithPassphrase] return it for every key that is not
-// ML-KEM-768 or ML-KEM-1024 with its seed.
+// ML-KEM-768 or ML-KEM-1024 with its seed, and [ParseX25519Key] and
+// [ParseX25519KeyWithPassphrase] for every key that is not X25519.
 var ErrUnsupportedKey = errors.New("secmemcrypto: unsupported private key type")
 
 // errMalformed is the inner error for every structural failure. It carries no
@@ -661,7 +662,7 @@ func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 			s, err = mldsaFromPKCS8(f, o)
 			return err
 		case f.oid.Equal(oidX25519):
-			return fmt.Errorf("%w: X25519 is an agreement key, not a signer (use NewX25519Key)", ErrUnsupportedKey)
+			return fmt.Errorf("%w: X25519 is an agreement key, not a signer (use ParseX25519Key)", ErrUnsupportedKey)
 		case f.oid.Equal(oidMLKEM512), f.oid.Equal(oidMLKEM768), f.oid.Equal(oidMLKEM1024):
 			return fmt.Errorf("%w: ML-KEM is a decapsulation key, not a signer (use ParseDecapsulationKey)", ErrUnsupportedKey)
 		default:

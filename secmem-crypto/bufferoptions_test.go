@@ -202,6 +202,7 @@ func TestAllocatingEntryPointsTakeOptions(t *testing.T) {
 		GenerateEd25519Signer ParsePrivateKey ParsePrivateKeyWithPassphrase X25519Key.SharedSecret
 		MLKEM768Key.Decapsulate MLKEM1024Key.Decapsulate Encapsulate1024 Ed25519Signer.MarshalOpenSSHPrivateKey BcryptPBKDFInto HKDFSHA256Into
 		NewArgon2Pool GenerateDicewarePassphrase Encapsulate768 GenerateRSASigner
+		ParseX25519Key ParseX25519KeyWithPassphrase X25519Key.MarshalPKCS8PrivateKeyWithPassphraseParams
 		ParseDecapsulationKey ParseDecapsulationKeyWithPassphrase MLKEM768Key.MarshalPKCS8PrivateKey MLKEM1024Key.MarshalPKCS8PrivateKeyWithPassphrase
 	`) {
 		if !reaches[known] {
@@ -473,6 +474,16 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 		ok(err)
 		defer k.Destroy()
 		out, err := k.(*MLKEM1024Key).MarshalPKCS8PrivateKeyWithPassphrase(passphrase)
+		ok(err)
+		out.Destroy()
+	})
+	xEncrypted, _ := seedKeyFixture(t, "pkcs8-x25519", "x25519-encrypted")
+	_, _ = secmem.EnsureMemlockLimit(64 << 20)
+	measure("ParseX25519KeyWithPassphrase, then MarshalPKCS8PrivateKeyWithPassphraseParams", 7, func() {
+		k, err := ParseX25519KeyWithPassphrase(xEncrypted, passphrase, with)
+		ok(err)
+		defer k.Destroy()
+		out, err := k.MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase, PKCS8PassphraseParams{KDF: PKCS8Scrypt})
 		ok(err)
 		out.Destroy()
 	})

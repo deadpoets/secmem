@@ -16,9 +16,9 @@ var _ pkcs8Exporter = (*MLDSASigner)(nil)
 func init() {
 	extraPKCS8Exports = func(t testing.TB) []pkcs8ExportCase {
 		mldsaBudget()
-		marshal := func(k pkcs8Exporter, passphrase, salt, iv []byte, iter int) (*secmem.SecureBuffer, error) {
+		marshal := func(k pkcs8Exporter, passphrase []byte, f pbes2File) (*secmem.SecureBuffer, error) {
 			s := k.(*MLDSASigner)
-			return marshalPBES2(s.seedBuf, s.buf, mldsaPKCS8(s.params), passphrase, salt, iv, iter)
+			return marshalPBES2(s.seedBuf, s.buf, mldsaPKCS8(s.params), passphrase, f)
 		}
 		file, _ := mldsaFixture(t, "mldsa44-seed")
 		cases := []pkcs8ExportCase{{"ML-DSA-44/openssl", file, openSignerForExport, marshal}}

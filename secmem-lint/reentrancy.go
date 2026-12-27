@@ -88,6 +88,7 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"MarshalOpenSSHPrivateKeyWithPassphraseParams": takesLock,
 		"MarshalPKCS8PrivateKey":                       takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphrase":         takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphraseParams":   takesLock,
 
 		"Public": lockFree, "Equal": lockFree,
 	},
@@ -107,18 +108,23 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		// on the same key still takes the read lock to inspect it.
 		"WithScalar": takesLock, "Destroy": takesLock, "ConstantTimeEqual": takesLock,
 		"PublicKey": takesLock, "SharedSecret": takesLock,
+		"MarshalPKCS8PrivateKey":                     takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 	},
 	cryptoPkg + ".MLKEM768Key": {
 		"WithSeed": takesLock, "Destroy": takesLock, "Decapsulate": takesLock,
-		"MarshalPKCS8PrivateKey":               takesLock,
-		"MarshalPKCS8PrivateKeyWithPassphrase": takesLock,
+		"MarshalPKCS8PrivateKey":                     takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 
 		"EncapsulationKeyBytes": lockFree,
 	},
 	cryptoPkg + ".MLKEM1024Key": {
 		"WithSeed": takesLock, "Destroy": takesLock, "Decapsulate": takesLock,
-		"MarshalPKCS8PrivateKey":               takesLock,
-		"MarshalPKCS8PrivateKeyWithPassphrase": takesLock,
+		"MarshalPKCS8PrivateKey":                     takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 
 		"EncapsulationKeyBytes": lockFree,
 	},
@@ -129,8 +135,9 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		// takes both exclusively, as Seal and Unseal do.
 		"WithSeed": takesLock, "Destroy": takesLock, "Sign": takesLock, "SignMessage": takesLock,
 		"Seal": takesLock, "Unseal": takesLock,
-		"MarshalPKCS8PrivateKey":               takesLock,
-		"MarshalPKCS8PrivateKeyWithPassphrase": takesLock,
+		"MarshalPKCS8PrivateKey":                     takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
+		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 
 		"Public": lockFree, "Equal": lockFree, "Parameters": lockFree,
 	},

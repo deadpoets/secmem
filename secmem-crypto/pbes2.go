@@ -7,8 +7,8 @@
 // (scrypt_inplace.go) into a locked scratch, the ciphertext is decrypted
 // from the container into a second SecureBuffer under the same AES-CBC
 // routine and round-key wipe the OpenSSH path uses, and the plaintext
-// PrivateKeyInfo is handed to parsePKCS8, or for ParseDecapsulationKeyWithPassphrase
-// to its counterpart in parse_mlkem.go, exactly as an unencrypted file's would
+// PrivateKeyInfo is handed to parsePKCS8, or for a key that
+// does not sign to parse_pkcs8files.go, exactly as an unencrypted file's would
 // be. marshal_pkcs8.go writes such files.
 //
 // What it opens: PBES2 with PBKDF2 under HMAC-SHA-1 (the format's DEFAULT
@@ -27,6 +27,7 @@ package secmemcrypto
 
 import (
 	"crypto/aes"
+	"crypto/cipher"
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/asn1"
@@ -138,7 +139,7 @@ var (
 
 // errPBES2Decrypt is the error for everything that goes wrong after the
 // ciphertext is decrypted, bar the fixed refusals below it and in
-// parse_mlkem.go: a bad PKCS#7 pad, a plaintext that is not a
+// parse_mlkem.go and parse_x25519.go: a bad PKCS#7 pad, a plaintext that is not a
 // PrivateKeyInfo, a scalar out of range, an RSA key the standard library
 // finds inconsistent, halves that disagree. AES-CBC carries no
 // authenticator, so a wrong passphrase and a modified file produce the same
@@ -153,7 +154,7 @@ var errPBES2Decrypt = fmt.Errorf("PKCS#8 encrypted key did not decrypt to a vali
 // built once: nothing read from the decrypted plaintext may reach an error
 // (see parsePKCS8Encrypted).
 var (
-	errPBES2Unsupported = fmt.Errorf("%w: the encrypted PKCS#8 file holds a key of a type, size or form this package has no signer for (ParseDecapsulationKeyWithPassphrase opens ML-KEM keys)", ErrUnsupportedKey)
+	errPBES2Unsupported = fmt.Errorf("%w: the encrypted PKCS#8 file holds a key of a type, size or form this package has no signer for (ParseDecapsulationKeyWithPassphrase opens ML-KEM keys, ParseX25519KeyWithPassphrase X25519 keys)", ErrUnsupportedKey)
 
 	errPBES2HeapTransients = fmt.Errorf("%w: the encrypted PKCS#8 file holds an RSA or EC key; pass AllowHeapTransients to open it", ErrHeapTransients)
 )
@@ -508,17 +509,25 @@ func oidIsRetiredPBE(oid asn1.ObjectIdentifier) bool {
 }
 
 // pbes2Decrypt derives the key from passphrase with the file's KDF and
-// decrypts f.ct into dst, which must be len(f.ct) bytes. Every byte of
+// decrypts f.ct into dst, which must be len(f.ct) bytes.
+func pbes2Decrypt(b bufferOptions, dst []byte, f pbes2File, passphrase []byte) error {
+	return withPBES2Cipher(b, f, passphrase, func(blk cipher.Block, scratch []byte) {
+		cbcDecrypt(blk, f.iv, dst, f.ct, scratch)
+	})
+}
+
+// withPBES2Cipher derives the key from passphrase with f's KDF and calls fn
+// with AES under it and cipherScratch bytes of locked memory. Every byte of
 // secret state it creates — the derived key, the KDF's working region, the
 // cipher's chaining blocks — is in one SecureBuffer allocated for the call
-// and wiped before return; for a scrypt file that region is V and the rest
-// of scryptRegionSize, up to MaxScryptMemory, and a host that will not lock
+// and wiped before return; for scrypt that region is V and the rest of
+// scryptRegionSize, up to MaxScryptMemory, and a host that will not lock
 // that much fails the call here, as itself. The AES round keys, which
 // crypto/aes puts on the heap, are wiped through aeswipe.go, whose failure
 // is this function's failure. As in opensshCrypt, what the hashes' and
 // AES's assembly leave in the vector registers is the caller's Scrub
 // window's to clear.
-func pbes2Decrypt(b bufferOptions, dst []byte, f pbes2File, passphrase []byte) error {
+func withPBES2Cipher(b bufferOptions, f pbes2File, passphrase []byte, fn func(blk cipher.Block, scratch []byte)) error {
 	kdfRegion := pbkdf2RegionSize(f.prf, len(f.salt))
 	if f.scrypt {
 		kdfRegion = scryptRegionSize(len(f.salt), f.n, f.r, f.p)
@@ -530,7 +539,6 @@ func pbes2Decrypt(b bufferOptions, dst []byte, f pbes2File, passphrase []byte) e
 		// it was sized for panics instead of running on into the key.
 		region := mem[:kdfRegion:kdfRegion]
 		key := mem[kdfRegion : kdfRegion+f.keyLen]
-		cipherMem := mem[kdfRegion+f.keyLen:]
 		if f.scrypt {
 			scryptCompute(key, region, passphrase, f.salt, f.n, f.r, f.p)
 		} else {
@@ -545,7 +553,7 @@ func pbes2Decrypt(b bufferOptions, dst []byte, f pbes2File, passphrase []byte) e
 				err = errors.Join(err, werr)
 			}
 		}()
-		cbcDecrypt(blk, f.iv, dst, f.ct, cipherMem)
+		fn(blk, mem[kdfRegion+f.keyLen:])
 		return nil
 	})
 }

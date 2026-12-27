@@ -165,3 +165,31 @@ func (k *MLKEM1024Key) MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error) { 
 func (k *MLKEM1024Key) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*secmem.SecureBuffer, error) {
 	return nil, nil
 }
+
+func (k *X25519Key) MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error) { return nil, nil }
+
+func (k *X25519Key) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+type PKCS8PassphraseParams struct{ KDF int }
+
+func (s *Ed25519Signer) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+func (s *MLDSASigner) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+func (k *MLKEM768Key) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+func (k *MLKEM1024Key) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}
+
+func (k *X25519Key) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
+	return nil, nil
+}

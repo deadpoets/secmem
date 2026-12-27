@@ -87,6 +87,16 @@ var fipsGated = map[string]func(t *testing.T, opts ...Option) error{
 		}
 		return k.Destroy()
 	},
+	"ParseX25519Key": func(t *testing.T, opts ...Option) error {
+		data, _ := seedKeyFixture(t, "pkcs8-x25519", "x25519")
+		k, err := ParseX25519Key(data, opts...)
+		return fipsDone(k.Destroy, err)
+	},
+	"ParseX25519KeyWithPassphrase": func(t *testing.T, opts ...Option) error {
+		data, _ := seedKeyFixture(t, "pkcs8-x25519", "x25519-encrypted")
+		k, err := ParseX25519KeyWithPassphrase(data, []byte(testPassphrase), opts...)
+		return fipsDone(k.Destroy, err)
+	},
 	"HMACInto": func(t *testing.T, opts ...Option) error {
 		return fipsWrapOut(t, 32, func(b *secmem.SecureBuffer) error { return HMACInto(sha256.New, fipsBytes(32), nil, b, opts...) })
 	},

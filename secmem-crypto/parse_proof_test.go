@@ -138,6 +138,10 @@ func ownedAllocation(rec runtime.MemProfileRecord, objects int64, files map[stri
 	if strings.HasSuffix(f.Function, ").checkExpanded") && rec.AllocBytes <= 48*rec.AllocObjects {
 		return ""
 	}
+	// The X25519Key itself: a pointer to its buffer and a slice header.
+	if strings.HasSuffix(f.Function, ".x25519FromPKCS8") && rec.AllocBytes <= 32*rec.AllocObjects {
+		return ""
+	}
 	const pkg = "github.com/deadpoets/secmem/secmem-crypto."
 	var site, owner runtime.Frame
 	haveSite, haveOwner, allowed := false, false, false

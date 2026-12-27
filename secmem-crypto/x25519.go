@@ -49,7 +49,7 @@ var x25519Basepoint = [x25519.PointSize]byte{9}
 // running, its stack holds key-dependent state, as any implementation's does.
 type X25519Key struct {
 	scalarBuf *secmem.SecureBuffer
-	buf       bufferOptions // for the buffer each SharedSecret allocates
+	buf       bufferOptions // for the buffers SharedSecret and the Marshal methods allocate
 }
 
 // GenerateX25519Key generates a fresh X25519 scalar directly into a new
@@ -57,8 +57,9 @@ type X25519Key struct {
 // the scalar is never materialized on the Go heap; see
 // [GenerateEd25519Signer] for the caveat about a replaced Reader.
 //
-// To persist the generated key, use [X25519Key.WithScalar]. opts may carry
-// [BufferOptions] for the scalar's buffer and, later, each shared secret's.
+// To persist the generated key, use [X25519Key.MarshalPKCS8PrivateKey] or
+// [X25519Key.WithScalar]. opts may carry
+// [BufferOptions] for the scalar's buffer and, later, those its methods return.
 func GenerateX25519Key(opts ...Option) (*X25519Key, error) {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: generate x25519 key"); err != nil {
@@ -87,7 +88,7 @@ func GenerateX25519Key(opts ...Option) (*X25519Key, error) {
 // form for PublicKey/SharedSecret.
 //
 // The constructor allocates nothing, but the key keeps opts' [BufferOptions]
-// for the buffer each SharedSecret returns.
+// for the buffers its methods return.
 func NewX25519Key(scalarBuf *secmem.SecureBuffer, opts ...Option) (*X25519Key, error) {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: new x25519 key"); err != nil {

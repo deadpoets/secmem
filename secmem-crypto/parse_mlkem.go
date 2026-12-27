@@ -7,7 +7,6 @@ package secmemcrypto
 import (
 	"bytes"
 	"encoding/asn1"
-	"errors"
 	"fmt"
 
 	"golang.org/x/crypto/cryptobyte"
@@ -54,9 +53,7 @@ var (
 // [ParseDecapsulationKeyWithPassphrase]. In FIPS 140-3 mode every file is
 // refused with [ErrFIPSMode] unless opts include [AllowOutsideFIPSModule].
 func ParseDecapsulationKey(data []byte, opts ...Option) (DecapsulationKey, error) {
-	return openDecapsulationKey(data, resolveOptions(opts), func(o options) (DecapsulationKey, error) {
-		return parseDecapsulationKey(data, o)
-	})
+	return decapsulationFiles.parse(data, resolveOptions(opts))
 }
 
 // ParseDecapsulationKeyWithPassphrase is [ParseDecapsulationKey] for a
@@ -67,38 +64,18 @@ func ParseDecapsulationKey(data []byte, opts ...Option) (DecapsulationKey, error
 // decrypts to another kind of key says so. A file that is not protected is
 // [ErrNotEncrypted].
 func ParseDecapsulationKeyWithPassphrase(data, passphrase []byte, opts ...Option) (DecapsulationKey, error) {
-	return openDecapsulationKey(data, resolveOptions(opts), func(o options) (DecapsulationKey, error) {
-		if len(passphrase) == 0 {
-			return nil, errors.New("empty passphrase")
-		}
-		return parseEncryptedDecapsulationKey(data, passphrase, o)
-	})
+	return decapsulationFiles.parseWithPassphrase(data, passphrase, resolveOptions(opts))
 }
 
-// openDecapsulationKey runs parse in a Scrub window, past the checks both entry
-// points begin with.
-func openDecapsulationKey(data []byte, o options, parse func(options) (DecapsulationKey, error)) (DecapsulationKey, error) {
-	const op = "secmemcrypto: parse decapsulation key"
-	if err := o.checkFIPS(op); err != nil {
-		return nil, err
-	}
-	if len(data) == 0 {
-		return nil, errors.New(op + ": empty input")
-	}
-	var k DecapsulationKey
-	err := secmem.ScrubErr(func() error {
-		var perr error
-		k, perr = parse(o)
-		return perr
-	})
-	if err != nil {
-		return nil, fmt.Errorf(op+": %w", err)
-	}
-	return k, nil
+var decapsulationFiles = pkcs8Files[DecapsulationKey]{
+	op:           "secmemcrypto: parse decapsulation key",
+	notThis:      errNotDecapsulation,
+	notThisPBES2: errPBES2NotMLKEM,
+	build:        decapsulationKeyFromPKCS8,
 }
 
 var (
-	errNotDecapsulation = fmt.Errorf("%w: not an ML-KEM key (ParsePrivateKey opens signing keys)", ErrUnsupportedKey)
+	errNotDecapsulation = fmt.Errorf("%w: not an ML-KEM key (ParsePrivateKey opens signing keys, ParseX25519Key X25519 keys)", ErrUnsupportedKey)
 
 	// errPBES2NotMLKEM is errPBES2Unsupported for these entry points: fixed
 	// text, for the reason given there.
@@ -107,134 +84,19 @@ var (
 	errMLKEMHalves = fmt.Errorf("%w: ML-KEM seed and expanded key are different keys", errMalformed)
 )
 
-// parseDecapsulationKey is ParseDecapsulationKey's body. Containers are
-// recognised as parsePrivateKey does, and the ones that cannot hold an ML-KEM
-// key are refused before anything in them is decoded.
-func parseDecapsulationKey(data []byte, o options) (DecapsulationKey, error) {
-	var (
-		blob *secmem.SecureBuffer
-		err  error
-	)
-	switch {
-	case bytes.HasPrefix(data, opensshMagic):
+// decapsulationKeyFromPKCS8 builds the key f holds.
+func decapsulationKeyFromPKCS8(f pkcs8Info, o options) (DecapsulationKey, error) {
+	if f.oid.Equal(oidMLKEM512) {
+		return nil, fmt.Errorf("%w: ML-KEM-512", ErrUnsupportedKey)
+	}
+	set := mlkemSetFromOID(f.oid)
+	if set == nil {
 		return nil, errNotDecapsulation
-	case looksLikeDER(data):
-		if blob, err = copyToBuffer(data, o.buf); err != nil {
-			return nil, err
-		}
-		kind, err := derKind(blob)
-		if err == nil && kind != cbasn1.SEQUENCE {
-			err = errNotDecapsulation // SEC 1 or PKCS#1
-		}
-		if err != nil {
-			_ = blob.Destroy()
-			return nil, err
-		}
-	case bytes.Contains(data, pemBegin):
-		typ, body, perr := pemBlock(data)
-		if perr != nil {
-			return nil, perr
-		}
-		switch string(typ) { // comparison only: no string is allocated
-		case pkcs8PEMType, encryptedPKCS8PEMType:
-		case opensshPEMType, "EC PRIVATE KEY", "RSA PRIVATE KEY":
-			return nil, errNotDecapsulation
-		default:
-			return nil, fmt.Errorf("%w: PEM block type %s", ErrUnsupportedKey, labelForError(typ))
-		}
-		if blob, err = decodePEMBody(body, o.buf); err != nil {
-			return nil, err
-		}
-		if string(typ) == encryptedPKCS8PEMType {
-			err := blob.WithBytesErr(encryptedPKCS8Error)
-			_ = blob.Destroy()
-			return nil, err
-		}
-	default:
-		return nil, fmt.Errorf("%w: not PEM or DER", errMalformed)
 	}
-	return decapsulationKeyFromPKCS8(blob, o)
-}
-
-// parseEncryptedDecapsulationKey is ParseDecapsulationKeyWithPassphrase's body.
-func parseEncryptedDecapsulationKey(data, passphrase []byte, o options) (DecapsulationKey, error) {
-	var (
-		blob *secmem.SecureBuffer
-		err  error
-	)
-	switch {
-	case bytes.HasPrefix(data, opensshMagic):
-		return nil, errNotDecapsulation
-	case looksLikeDER(data):
-		if err := derIsEncrypted(data); err != nil {
-			return nil, err
-		}
-		blob, err = copyToBuffer(data, o.buf)
-	case bytes.Contains(data, pemBegin):
-		typ, body, perr := pemBlock(data)
-		if errors.Is(perr, ErrEncryptedKey) {
-			return nil, fmt.Errorf("%w: %w", ErrUnsupportedKey, errLegacyPEM)
-		}
-		if perr != nil {
-			return nil, perr
-		}
-		switch string(typ) { // comparison only: no string is allocated
-		case encryptedPKCS8PEMType:
-			blob, err = decodePEMBody(body, o.buf)
-		case pkcs8PEMType:
-			return nil, ErrNotEncrypted
-		case opensshPEMType, "EC PRIVATE KEY", "RSA PRIVATE KEY":
-			return nil, errNotDecapsulation
-		default:
-			return nil, fmt.Errorf("%w: PEM block type %s", ErrUnsupportedKey, labelForError(typ))
-		}
-	default:
-		return nil, fmt.Errorf("%w: not PEM or DER", errMalformed)
+	if !f.params.Empty() { // RFC 9935: parameters MUST be absent
+		return nil, errMalformed
 	}
-	if err != nil {
-		return nil, err
-	}
-	plain, err := decryptPKCS8(blob, passphrase, o)
-	if err != nil {
-		return nil, err
-	}
-	k, err := decapsulationKeyFromPKCS8(plain, o)
-	if errors.Is(err, ErrUnsupportedKey) {
-		return nil, errPBES2NotMLKEM
-	}
-	if err != nil {
-		return nil, errPBES2Decrypt
-	}
-	return k, nil
-}
-
-// decapsulationKeyFromPKCS8 reads a PrivateKeyInfo in place and builds the key
-// it holds. blob is destroyed on every path.
-func decapsulationKeyFromPKCS8(blob *secmem.SecureBuffer, o options) (DecapsulationKey, error) {
-	var k DecapsulationKey
-	err := blob.WithBytesErr(func(der []byte) error {
-		f, err := readPKCS8(der)
-		if err != nil {
-			return err
-		}
-		if f.oid.Equal(oidMLKEM512) {
-			return fmt.Errorf("%w: ML-KEM-512", ErrUnsupportedKey)
-		}
-		set := mlkemSetFromOID(f.oid)
-		if set == nil {
-			return errNotDecapsulation
-		}
-		if !f.params.Empty() { // RFC 9935: parameters MUST be absent
-			return errMalformed
-		}
-		k, err = set.fromPKCS8(f, o)
-		return err
-	})
-	_ = blob.Destroy()
-	if err != nil {
-		return nil, err
-	}
-	return k, nil
+	return set.fromPKCS8(f, o)
 }
 
 func mlkemSetFromOID(oid asn1.ObjectIdentifier) *mlkemSet {
