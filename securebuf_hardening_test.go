@@ -93,10 +93,10 @@ type panicWriter struct{}
 
 func (panicWriter) Write([]byte) (int, error) { panic("hostile writer") }
 
-// TestWriteTo_PanickingWriterUnwindsCleanly covers L3: a panicking io.Writer
-// must not skip the temp-copy wipe. We can't observe the internal temp, but the
-// deferred wipe now runs during the unwind; the test asserts the panic
-// propagates (the fixed path is exercised) rather than being swallowed.
+// TestWriteTo_PanickingWriterUnwindsCleanly asserts that a panic from the
+// io.Writer propagates out of WriteTo rather than being swallowed. That the
+// temporary copy is wiped on this path is checked by
+// TestWriteTo_WipesItsTemporary.
 func TestWriteTo_PanickingWriterUnwindsCleanly(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

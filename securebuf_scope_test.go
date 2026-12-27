@@ -58,15 +58,10 @@ func TestScope_PropagatesCallbackError(t *testing.T) {
 	}
 }
 
-// TestScope_PropagatesDestroyError verifies that Destroy errors are joined.
-// This is a theoretical test — Munmap rarely fails; we verify the errors.Join
-// semantics by ensuring a nil fn error + Destroy error produces a non-nil result.
-// (We can't easily force Munmap to fail, but we can check the invariant.)
-func TestScope_BothErrors_JoinedInNamedReturn(t *testing.T) {
+// TestScope_NoErrors verifies that Scope returns nil when fn and Destroy both
+// succeed. TestScope_BothErrors_JoinedInNamedReturn covers the failures.
+func TestScope_NoErrors(t *testing.T) {
 	t.Parallel()
-
-	// Destroy() on an already-destroyed buffer returns nil — all we can test
-	// here is that Scope itself succeeds when fn and Destroy both succeed.
 	if err := Scope(16, func(buf *SecureBuffer) error {
 		return nil
 	}); err != nil {

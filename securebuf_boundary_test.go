@@ -2,6 +2,7 @@ package secmem
 
 import (
 	"testing"
+	"unsafe"
 )
 
 // ─── Truncate boundary tests ──────────────────────────────────────────────────
@@ -109,8 +110,8 @@ func TestTruncate_EmptyTail_NoWipeNeeded(t *testing.T) {
 }
 
 // TestTruncate_NonEmptyTail_Wiped verifies that after Truncate(n) where n < len,
-// the freed tail is zeroed. This covers the len(tail) > 0 wipe path: a mutation
-// removing the wipe would allow tail bytes to be read back via Read.
+// the tail is zeroed in the mapping, where no access method can reach it
+// any more, and the kept head is unchanged.
 func TestTruncate_NonEmptyTail_Wiped(t *testing.T) {
 	t.Parallel()
 	buf, err := NewBuffer([]byte("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")) // 32 'A's
@@ -120,7 +121,7 @@ func TestTruncate_NonEmptyTail_Wiped(t *testing.T) {
 	}
 	defer func() { _ = buf.Destroy() }()
 
-	// Truncate to 16 — the tail [16:32] should be zeroed.
+	// Truncate to 16 — the tail [16:32] must be zeroed.
 	if err := buf.Truncate(16); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("Truncate(16): %v", err)
@@ -136,6 +137,16 @@ func TestTruncate_NonEmptyTail_Wiped(t *testing.T) {
 		if b != 'A' {
 			t.Errorf("head[%d] = %#x, want 'A'", i, b)
 		}
+	}
+
+	// Look at the mapping itself: the buffer's own slices end at 16 now.
+	if err := buf.WithBytes(func(b []byte) {
+		if tail := unsafe.Slice(&b[0], 32)[16:]; firstNonZero(tail) >= 0 {
+			t.Errorf("the truncated tail is still in memory: %q", tail)
+		}
+	}); err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("WithBytes: %v", err)
 	}
 
 	// Reading from offset 16 should fail (out of range after truncation).

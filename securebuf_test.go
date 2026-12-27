@@ -52,6 +52,14 @@ func TestSecureBuffer_NewEmpty(t *testing.T) {
 	if buf.Len() != size {
 		t.Errorf("Len() = %d, want %d", buf.Len(), size)
 	}
+	if err := buf.WithBytes(func(b []byte) {
+		if i := firstNonZero(b); i >= 0 {
+			t.Errorf("byte %d of a new empty buffer is %#x, want 0", i, b[i])
+		}
+	}); err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("WithBytes: %v", err)
+	}
 }
 
 // TestSecureBuffer_WithoutMemfdSecret verifies the MAP_ANON-only path.
@@ -275,11 +283,10 @@ func TestNew_PageAlignment(t *testing.T) {
 	}
 }
 
-// TestSecureWipe_FullRegionIncludingTail verifies that when size < page the raw
-// region (including the tail bytes past data[:Len()]) is valid to Destroy.
+// TestSecureWipe_FullRegionIncludingTail verifies that when size < page Destroy
+// wipes the whole mapped area, including the tail past data[:Len()], where the
+// canary and any overrun into it are.
 func TestSecureWipe_FullRegionIncludingTail(t *testing.T) {
-	t.Parallel()
-
 	// Use a size that is definitely smaller than a page so there will be a tail.
 	const size = 32
 	buf, err := NewEmptyBuffer(size)
@@ -293,13 +300,18 @@ func TestSecureWipe_FullRegionIncludingTail(t *testing.T) {
 		t.Skipf("MappedLen()=%d not larger than size=%d; tail test skipped", mapped, size)
 	}
 
-	// Destroy must wipe the full raw region (size + tail) without faulting.
+	atRelease := watchRelease(t, buf.region.inner)
 	if err := buf.Destroy(); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("Destroy: %v", err)
 	}
 	if !buf.IsDestroyed() {
 		t.Error("IsDestroyed() = false after Destroy")
+	}
+	got := atRelease()
+	requireWipedAtRelease(t, got)
+	if len(got) <= size {
+		t.Errorf("saw %d bytes at release, want the tail behind the %d-byte buffer too", len(got), size)
 	}
 }
 

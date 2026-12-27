@@ -10,6 +10,7 @@
 package secmem
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -29,9 +30,17 @@ func TestMlockFailure_ReturnsErrorNotPanic(t *testing.T) {
 	cmd.Env = append(os.Environ(), "SECMEM_MLOCK_CHILD=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == mlockChildInconclusive {
+			t.Skipf("cannot drop CAP_IPC_LOCK, so the zero lock budget is not enforced here: %s", out)
+		}
 		t.Fatalf("mlock-failure child failed (a panic or wrong outcome):\n%s", out)
 	}
 }
+
+// mlockChildInconclusive is the child's exit status when it could not set up
+// the refusal, so the parent skips instead of passing without a test.
+const mlockChildInconclusive = 3
 
 // dropCapIPCLock removes CAP_IPC_LOCK from the calling thread's effective,
 // permitted, and inheritable sets. Without this, a process holding the
@@ -79,11 +88,10 @@ func init() {
 
 	// Drop CAP_IPC_LOCK so the zero budget is actually enforced for this
 	// process. If it cannot be dropped (capset refused), we cannot force mlock
-	// to fail here, so the assertion would be meaningless — report and pass
-	// rather than assert something the kernel will not enforce.
+	// to fail here, so the assertion would be meaningless. The parent skips.
 	if err := dropCapIPCLock(); err != nil {
-		os.Stderr.WriteString("mlock-failure test inconclusive: cannot drop CAP_IPC_LOCK: " + err.Error() + "\n")
-		os.Exit(0)
+		os.Stderr.WriteString("capset: " + err.Error() + "\n")
+		os.Exit(mlockChildInconclusive)
 	}
 
 	// A panic here fails the child (non-zero exit) and the parent reports it.
@@ -92,6 +100,9 @@ func init() {
 	if buf, err := NewBuffer([]byte("must-fail-cleanly"), WithoutMemfdSecret()); err == nil {
 		_ = buf.Destroy()
 		os.Stderr.WriteString("NewBuffer(WithoutMemfdSecret) succeeded under RLIMIT_MEMLOCK=0 — expected an error\n")
+		os.Exit(1)
+	} else if !strings.Contains(err.Error(), "secmem.EnsureMemlockLimit") {
+		os.Stderr.WriteString("the refusal under RLIMIT_MEMLOCK=0 does not name EnsureMemlockLimit: " + err.Error() + "\n")
 		os.Exit(1)
 	}
 

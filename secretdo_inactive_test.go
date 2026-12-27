@@ -2,10 +2,7 @@
 
 package secmem
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
 // TestRuntimeSecretActive_FalseWithoutExperiment pins the legacy/unsupported
 // posture: without the experiment (or on a platform it does not support) the
@@ -17,8 +14,5 @@ func TestRuntimeSecretActive_FalseWithoutExperiment(t *testing.T) {
 	if RuntimeSecretActive() {
 		t.Fatal("built without the runtimesecret experiment (or unsupported platform), but RuntimeSecretActive()=true")
 	}
-	if err := AssertRuntimeSecret(); err != nil && !errors.Is(err, ErrRuntimeSecretInactive) {
-		skipIfLockRefused(t, err)
-		t.Fatalf("AssertRuntimeSecret returned an unexpected error: %v", err)
-	}
+	requireAssertRuntimeSecretPolicy(t)
 }
