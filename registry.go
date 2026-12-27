@@ -28,7 +28,7 @@ type janitorRegion struct {
 	canary canaryLayout
 
 	// sealCipher, when non-nil and true, records that the region's contents
-	// are currently CryptProtectMemory ciphertext (Windows sealed state).
+	// are currently ciphertext: the buffer is sealed.
 	// Ciphertext would read as a canary violation, so wipeAndFree skips the
 	// canary check while set — the wipe itself proceeds unconditionally.
 	// Shared with the owning SecureBuffer; nil for arenas (no Seal).
@@ -370,7 +370,7 @@ func wipeAndFree(region janitorRegion, lockHeld, unmap bool) error {
 		return errors.Join(werr, aerr, freeSecretMem(region.region))
 	}
 
-	// Ciphertext (Windows sealed state) cannot be canary-verified — skip the
+	// Ciphertext (a sealed buffer) cannot be canary-verified — skip the
 	// check, never the wipe. The explicit Destroy path decrypts first, so
 	// this branch is only reached by the emergency-wipe and GC-cleanup paths.
 	var canaryErr error
@@ -383,8 +383,8 @@ func wipeAndFree(region janitorRegion, lockHeld, unmap bool) error {
 	secureWipeSlice(region.region.inner)
 
 	// The region holds zeros now, not ciphertext. The flag is shared with the
-	// owning SecureBuffer, so leaving it set would let a later Unseal run
-	// CryptUnprotectMemory over wiped memory and hand the caller the resulting
+	// owning SecureBuffer, so leaving it set would let a later Unseal
+	// decrypt wiped memory and hand the caller the resulting
 	// pseudorandom garbage as if it were the secret.
 	if region.sealCipher != nil {
 		region.sealCipher.Store(false)

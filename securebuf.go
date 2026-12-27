@@ -117,10 +117,17 @@ type bufferState struct {
 	// matches the flag across a seal cycle. Protected by mu.
 	readOnly bool
 
-	// sealCipher is true while the contents are seal-cipher ciphertext
-	// (Windows: CryptProtectMemory under Seal). Atomic because it is read on
+	// sealCipher is true while the contents are ciphertext, whichever of
+	// Seal's layers made them so. Atomic because it is read on
 	// the janitor's wipe paths on another goroutine. Shared with janitorRegion.
 	sealCipher *atomic.Bool
+
+	// sealStream and sealPlatform say which layers are applied while
+	// sealCipher is true: the keystream (sealauth.go), and over it the
+	// platform's cipher (Windows: CryptProtectMemory). Only sealEncipher and
+	// sealDecipher change them. Protected by mu.
+	sealStream   bool
+	sealPlatform bool
 
 	// wiped is set by WipeAllSecrets when this buffer's region was wiped in
 	// place and deliberately left mapped. Shared with janitorRegion, which is
@@ -135,8 +142,9 @@ type bufferState struct {
 	// Immutable after construction; read by Capabilities without the lock.
 	backing allocInfo
 
-	// Seal authentication (sealauth.go). sealAuth is the construction-time
-	// choice: false only with WithUnauthenticatedSeal. sealTagged records
+	// The keyed seal (sealauth.go). sealAuth is the construction-time
+	// choice: false only with WithUnauthenticatedSeal, which turns off the
+	// keystream and the tag. sealNonce and sealGen belong to both. sealTagged records
 	// that sealTag/sealNonce/sealGen describe the current sealed bytes; Unseal
 	// and Destroy verify only then, so a Seal that could not take a tag (the
 	// unreachable already-ciphertext branch) is never misreported as a
@@ -429,9 +437,7 @@ func (s *SecureBuffer) Destroy() error {
 				}
 			}
 			if s.sealCipher.Load() {
-				if derr := sealDecrypt(s.region); derr == nil {
-					s.sealCipher.Store(false)
-				}
+				_ = s.sealDecipher()
 			}
 		}
 	}
@@ -581,15 +587,24 @@ func (s *SecureBuffer) ReadWrite() error {
 // cause a hardware fault. This is the hardened
 // dormant state for long-lived secrets that are not actively being used.
 //
-// On Windows, Seal additionally encrypts the contents in place with a
-// KERNEL-HELD per-boot key (CryptProtectMemory): a full process memory dump
-// taken while the buffer is sealed — procdump, Task Manager, a WER full dump,
-// the hibernation file — contains ciphertext, and the key is not in the dump.
-// This protects the sealed window only, and is not a defense against code
-// executing inside the process (which can call CryptUnprotectMemory itself)
-// nor against cold-boot RAM capture (the kernel's key is in RAM too). On
-// other platforms Seal has no cipher; on Linux the allocation-time
-// protections (memfd_secret, MADV_DONTDUMP) are the dump defenses.
+// Seal also encrypts the contents in place, on every platform, under a key
+// derived from a 16 KiB prekey that is locked once per process on the first
+// Seal. The derived key exists only while Seal or Unseal is running. Something
+// that reads the sealed memory without going through its mapping gets
+// ciphertext, and to decrypt it needs every bit of the prekey exactly: the
+// defense OpenSSH adopted against RAMBleed. The prekey is in this process's
+// memory too, so an image that captures all of it holds what decrypts the
+// buffer.
+//
+// On Windows a second layer covers that case: CryptProtectMemory, under a
+// KERNEL-HELD per-boot key. A full process memory dump taken while the buffer
+// is sealed — procdump, Task Manager, a WER full dump — does not contain that
+// key. On Linux the allocation-time protections (memfd_secret, MADV_DONTDUMP)
+// keep both the buffer and the prekey out of dumps.
+//
+// All of this protects the sealed window only. It is not a defense against
+// code executing inside the process, which can call Unseal itself, nor against
+// a capture of all of RAM, which holds every key above.
 //
 // While sealed, all access methods (WithBytes, WithBytesErr, CopyOut, CopyIn,
 // etc.) return [ErrSealed]. Call [SecureBuffer.Unseal] before accessing the
@@ -606,24 +621,27 @@ func (s *SecureBuffer) ReadWrite() error {
 //
 // Seal is idempotent: calling it on an already-sealed buffer is a no-op.
 //
-// Seal also takes a keyed tag over the bytes it leaves at rest, and Unseal
+// Seal takes a keyed tag over the bytes it leaves at rest, and Unseal
 // verifies it before anything reads them: a bit that changed while the buffer
 // was dormant — a Rowhammer flip, a DRAM soft error — is refused with
-// [ErrIntegrity] rather than handed out as the secret. The key is derived from
-// a 16 KiB prekey locked once per process on the first Seal; if that
-// allocation fails, Seal fails. A buffer constructed with
-// [WithUnauthenticatedSeal] skips the tag. The tag costs one hash of the
-// prekey and one of the region per Seal and per Unseal, tens of microseconds
-// for a page.
+// [ErrIntegrity] rather than handed out as the secret.
 //
-// On Windows the contents are encrypted before the page protection is applied.
-// If the protection then fails and the encryption cannot be rolled back either,
-// Seal returns the error but leaves the buffer sealed anyway: the contents are
-// ciphertext, and an unsealed buffer would hand them out as the secret. The
-// accessors return [ErrSealed] and [SecureBuffer.Unseal] decrypts and recovers
-// it; Unseal then Seal again retries the page protection. Off Windows there is
-// no cipher, and a failed Seal leaves the buffer unsealed with its contents
-// intact.
+// If the prekey cannot be allocated, Seal fails. A buffer constructed with
+// [WithUnauthenticatedSeal] does without the prekey, and so has neither the
+// tag nor the encryption, only the Windows layer.
+//
+// Most of the cost is the encryption, and it grows with the mapping, not with
+// the secret: a Seal and an Unseal together take about 0.2 ms for a buffer of
+// one 4 KiB page, and about 1.5 ms for 64 KiB, on a 2025 desktop.
+//
+// A Seal that fails normally leaves the buffer unsealed with its contents
+// intact. The contents are encrypted before the page protection is applied; if
+// the protection fails and the encryption cannot be rolled back either, Seal
+// returns the error but leaves the buffer sealed anyway, because an unsealed
+// buffer would hand ciphertext out as the secret. The accessors return
+// [ErrSealed], and [SecureBuffer.Unseal] tries the decryption again. It cannot
+// succeed if what failed was a [WipeAllSecrets] that wiped the prekey during
+// the Seal; Unseal then returns [ErrWiped].
 func (s *SecureBuffer) Seal() error {
 	if s == nil {
 		return errors.New("secmem.SecureBuffer.Seal: nil receiver")
@@ -651,60 +669,51 @@ func (s *SecureBuffer) Seal() error {
 		s.sealed = true
 		return errors.New("secmem.SecureBuffer.Seal: contents are already seal-cipher ciphertext; buffer left sealed, Unseal decrypts it")
 	}
-	// The seal cipher encrypts in place (Windows: CryptProtectMemory), so the
+	// The contents are encrypted in place, so the
 	// region must be writable during Seal. If the caller had set it read-only,
 	// lift the PROT_READ protection just for the encrypt: the region ends at
 	// PROT_NONE regardless, s.readOnly stays set, and Unseal re-applies
-	// PROT_READ. On non-Windows the cipher is a no-op, but the lift keeps the
-	// path uniform; the rollback paths below restore PROT_READ.
+	// PROT_READ. The rollback paths below restore it too.
 	if s.readOnly || s.closedAtRest {
 		if err := mprotectSecretMem(s.region, 3 /*PROT_READ|PROT_WRITE*/); err != nil {
 			return fmt.Errorf("secmem.SecureBuffer.Seal: %w", err)
 		}
 	}
-	// Encrypt BEFORE dropping write access. The flag is set immediately so
-	// the janitor's emergency-wipe path never canary-checks ciphertext.
-	s.sealTagged = false
-	applied, err := sealEncrypt(s.region)
-	if err != nil {
-		s.reapplyReadOnly()
-		return fmt.Errorf("secmem.SecureBuffer.Seal: %w", err)
-	}
-	if applied {
-		s.sealCipher.Store(true)
+	// Encrypt BEFORE dropping write access.
+	if err := s.sealEncipher(); err != nil {
+		return s.rollbackSeal(err)
 	}
 	// Tag the bytes as they will sit at rest — after the cipher, before the
 	// protection — so Unseal verifies before it decrypts (sealauth.go).
 	if s.sealAuth {
 		if err := s.sealAuthenticate(); err != nil {
-			return s.rollbackSeal(applied, err)
+			return s.rollbackSeal(err)
 		}
 	}
 	if err := sealProtect(s.region); err != nil {
-		return s.rollbackSeal(applied, err)
+		return s.rollbackSeal(err)
 	}
 	s.sealed = true
 	return nil
 }
 
-// rollbackSeal undoes the seal cipher after a later Seal step failed with
-// cause, so the buffer stays usable plaintext, and returns the error to hand
+// rollbackSeal undoes whatever encryption was applied after a Seal step failed
+// with cause, so the buffer stays usable plaintext, and returns the error to hand
 // back. Caller holds s.mu with the region writable.
 //
 // If the cipher cannot be rolled back the contents are ciphertext with no
 // page protection. Every accessor gates on sealed, so returning unsealed
 // would hand the ciphertext out as the secret; sealed is the one state whose
-// invariants still hold, and Unseal's decrypt path is the recovery. The tag,
-// when one was taken, still describes these bytes, so that Unseal verifies
-// them like any other sealed state.
-func (s *SecureBuffer) rollbackSeal(applied bool, cause error) error {
-	if applied {
-		if derr := sealDecrypt(s.region); derr != nil {
+// invariants still hold, and Unseal's decrypt path is the recovery. sealTagged
+// still says whether the tag describes these bytes (sealDecipher keeps it
+// true), so Unseal verifies them if it does.
+func (s *SecureBuffer) rollbackSeal(cause error) error {
+	if s.sealCipher.Load() {
+		if derr := s.sealDecipher(); derr != nil {
 			s.sealed = true
 			s.reapplyReadOnly()
-			return fmt.Errorf("secmem.SecureBuffer.Seal: %w; rolling the cipher back failed too: %w (buffer left sealed, Unseal decrypts it)", cause, derr)
+			return fmt.Errorf("secmem.SecureBuffer.Seal: %w; rolling the cipher back failed too: %w (buffer left sealed, Unseal retries the decryption)", cause, derr)
 		}
-		s.sealCipher.Store(false)
 	}
 	s.sealTagged = false
 	s.reapplyReadOnly()
@@ -787,13 +796,12 @@ func (s *SecureBuffer) Unseal() error {
 		}
 	}
 	if s.sealCipher.Load() {
-		if err := sealDecrypt(s.region); err != nil {
+		if err := s.sealDecipher(); err != nil {
 			// Contents are still ciphertext: re-protect and stay sealed so
 			// no access method can hand out garbage as the secret.
 			_ = mprotectSecretMem(s.region, 0 /*PROT_NONE*/)
 			return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", err)
 		}
-		s.sealCipher.Store(false)
 	}
 	// Unseal lifted the region to PROT_READ|PROT_WRITE to decrypt in place. If
 	// the caller had set the buffer read-only before sealing, re-apply
@@ -804,19 +812,14 @@ func (s *SecureBuffer) Unseal() error {
 		if err := unsealRestoreReadOnly(s.region, rest); err != nil {
 			// The region is read-write plaintext at this point, which is not
 			// what sealed means, and Seal would return nil without touching
-			// it. Seal it again: encrypt where the seal cipher applies, then
-			// protect. Both best-effort — the error returned is the restore's
-			// — but the cipher flag follows what actually happened, so a
-			// later Unseal decrypts exactly when there is ciphertext.
-			if applied, eerr := sealEncrypt(s.region); eerr == nil && applied {
-				s.sealCipher.Store(true)
-			}
-			// The bytes at rest are new (the cipher does not repeat), so
-			// the old tag no longer describes them: take a fresh one, and if
-			// that fails leave the state honestly untagged rather than let
-			// the next Unseal report a corruption that never happened.
-			s.sealTagged = false
-			if s.sealAuth {
+			// it. Seal it again: encrypt under a fresh nonce, tag, then
+			// protect. All best-effort — the error returned is the restore's
+			// — but the layer flags follow what actually happened, so a later
+			// Unseal undoes exactly what is there. The old tag no longer
+			// describes these bytes; if a new one cannot be taken the state
+			// stays honestly untagged, rather than let the next Unseal report
+			// a corruption that never happened.
+			if eerr := s.sealEncipher(); eerr == nil && s.sealAuth {
 				_ = s.sealAuthenticate()
 			}
 			_ = sealProtect(s.region)

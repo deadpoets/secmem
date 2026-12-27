@@ -1,11 +1,13 @@
 //go:build windows
 
-// sealcipher_windows.go encrypts sealed buffers with CryptProtectMemory.
+// sealcipher_windows.go encrypts sealed buffers with CryptProtectMemory, over
+// the keystream every platform applies (sealauth.go). That keystream's prekey
+// is in this process, so a full dump of the process contains it. The key here
+// is not in the process.
 //
 // While a buffer is sealed its pages are PAGE_NOACCESS, which already blocks
 // in-process reads — but full process dumps (procdump, Task Manager, WER full
-// dumps, the hibernation file) read through the kernel and ignore page
-// protection. Encrypting the sealed contents with a KERNEL-HELD per-boot key
+// dumps) read through the kernel and ignore page protection. Encrypting the sealed contents with a KERNEL-HELD per-boot key
 // (CRYPTPROTECTMEMORY_SAME_PROCESS) means any userspace memory dump of a
 // dormant sealed buffer contains ciphertext, and the key is not in the dump.
 //
@@ -15,7 +17,8 @@
 //   - It is not a defense against in-process CODE EXECUTION: code running in
 //     the process can call CryptUnprotectMemory itself.
 //   - It is not cold-boot/RAM-remanence protection: the kernel's key is in
-//     RAM too. Hardware memory encryption (TME/SME) owns that threat.
+//     RAM too, and in the hibernation file, which holds the kernel's memory.
+//     Hardware memory encryption (TME/SME) owns that threat.
 //
 // crypt32.dll is resolved with NewLazySystemDLL (System32 only — immune to
 // DLL planting). The buffer length is page-rounded and therefore always a

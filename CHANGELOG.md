@@ -13,6 +13,24 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+### Changed
+
+- **`Seal` encrypts the buffer on every platform**, not only on Windows. A
+  sealed secret was plaintext behind `PROT_NONE`, which `/proc/<pid>/mem`, a
+  dump and a RAMBleed side channel all go around; they now get ciphertext. The
+  key is derived from the 16 KiB prekey the seal tag already used, and exists
+  only while `Seal` or `Unseal` runs, so decrypting takes an exact read of the
+  whole prekey. It does not protect against a complete memory image, which has
+  the prekey too. On Windows `CryptProtectMemory` stays, on top. No API changes
+  and no more locked memory. What does change:
+  - A `Seal` and `Unseal` pair costs about 0.12 ms more for a one-page buffer
+    (59 to 176 µs on a 2025 desktop), and about 1.3 ms more for 64 KiB.
+  - `WithUnauthenticatedSeal` turns off the encryption with the tag, since both
+    need the prekey. Off Windows such a buffer is still plaintext while sealed.
+  - A buffer that is sealed when `WipeAllSecrets` wipes it, or when the garbage
+    collector frees it, no longer has its overflow canary checked, as was
+    already so on Windows. `Destroy` still checks it.
+
 ### Added
 
 - **`secmem-crypto`: `ParsePrivateKey` and `ParsePrivateKeyWithPassphrase` open

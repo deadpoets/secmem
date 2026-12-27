@@ -1,7 +1,7 @@
-//go:build windows
+//go:build linux || darwin || windows
 
 // Proof tests for the sealed-state cipher: the sealed contents must actually
-// be ciphertext in memory (what a process dump would capture), the
+// be ciphertext in memory (what a reader that bypasses the mapping gets), the
 // seal→unseal round trip must restore the secret and the canary bit-exactly,
 // and destroying a sealed buffer must neither false-report a canary
 // violation nor skip the teardown.
@@ -23,6 +23,9 @@ const sealPlaintext = "sealed-secret-0123456789abcdef" // 30 bytes, sub-page
 // must NOT contain the plaintext.
 func TestSealCipher_ContentsAreCiphertextWhileSealed(t *testing.T) {
 	t.Parallel()
+	if !platformHasSecureMemory {
+		t.Skip("no secure memory on this platform")
+	}
 	buf, err := NewBuffer([]byte(sealPlaintext))
 	if err != nil {
 		skipIfLockRefused(t, err)
@@ -49,7 +52,7 @@ func TestSealCipher_ContentsAreCiphertextWhileSealed(t *testing.T) {
 	}
 
 	if bytes.Contains(snapshot, []byte(sealPlaintext)) {
-		t.Fatal("sealed mapping contains the PLAINTEXT — CryptProtectMemory was not applied")
+		t.Fatal("sealed mapping contains the PLAINTEXT — no cipher was applied")
 	}
 	if bytes.Equal(snapshot, make([]byte, len(snapshot))) {
 		t.Fatal("sealed mapping is all zeros — contents were wiped, not encrypted")
@@ -75,6 +78,9 @@ func TestSealCipher_ContentsAreCiphertextWhileSealed(t *testing.T) {
 // so the final Destroy still verifies cleanly).
 func TestSealCipher_SealUnsealCycles(t *testing.T) {
 	t.Parallel()
+	if !platformHasSecureMemory {
+		t.Skip("no secure memory on this platform")
+	}
 	buf, err := NewBuffer([]byte(sealPlaintext))
 	if err != nil {
 		skipIfLockRefused(t, err)
@@ -100,6 +106,9 @@ func TestSealCipher_SealUnsealCycles(t *testing.T) {
 // buffer while sealed+encrypted must succeed with no false canary violation.
 func TestSealCipher_DestroySealedBuffer(t *testing.T) {
 	t.Parallel()
+	if !platformHasSecureMemory {
+		t.Skip("no secure memory on this platform")
+	}
 	buf, err := NewBuffer([]byte(sealPlaintext))
 	if err != nil {
 		skipIfLockRefused(t, err)
@@ -126,6 +135,9 @@ func TestSealCipher_DestroySealedBuffer(t *testing.T) {
 // real violations: an overflow inflicted while UNSEALED is still reported by
 // Destroy even after an intermediate seal/unseal cycle.
 func TestSealCipher_RealOverflowStillDetected(t *testing.T) {
+	if !platformHasSecureMemory {
+		t.Skip("no secure memory on this platform")
+	}
 	buf, err := NewEmptyBuffer(100)
 	if err != nil {
 		skipIfLockRefused(t, err)

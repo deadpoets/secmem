@@ -30,8 +30,11 @@ are.
   memory (freeze-and-dump, DMA, a hypervisor snapshot), any software scheme is
   defeated, because the keys needed to use the secret are captured alongside
   it. The answer to this threat is hardware memory encryption (Intel TME, AMD
-  SME/SEV) or a secure enclave — not a userspace library. secmem does **not**
-  encrypt secrets at rest in RAM under a rotating key, and does not claim to.
+  SME/SEV) or a secure enclave — not a userspace library. `Seal` encrypts a
+  dormant buffer, but the prekey that decrypts it is in the same RAM, so a
+  complete image defeats it; it is aimed at partial and lossy reads
+  ([RAMBleed](#rowhammer-and-other-dram-level-faults)), and is not a claim
+  against this.
 
 - **A privileged (root / kernel) adversary.** On platforms without
   `memfd_secret` — i.e. everywhere except 64-bit Linux (amd64/arm64) ≥ 5.14
@@ -143,17 +146,16 @@ are. Stated per shape:
   `WithUnauthenticatedSeal` opts out, for processes whose lock budget cannot
   spare the prekey; `Capabilities.UnauthenticatedSeal` reports it.
 
-- **RAMBleed reads of a sealed secret are not protected off Windows.** The
-  sealed bytes are plaintext in DRAM behind a `PROT_NONE` mapping, and
-  RAMBleed does not go through the mapping. On Windows the sealed bytes are
-  `CryptProtectMemory` ciphertext, which helps only as far as the kernel's
-  own key, small and in DRAM too, is out of the attacker's reach. The planned
-  mitigation is the one OpenSSH adopted after RAMBleed: encrypt the dormant
-  bytes under a key that is the hash of a large prekey, so that recovering it
-  needs every one of 131072 bits read exactly right through a slow, lossy
-  channel. The prekey and the tag's derivation are already that shape; the
-  cipher under the tag is the next step, and until it lands this row is a
-  gap, not a control. Allocating the prekey once per process and never
+- **A RAMBleed read of a sealed secret gets ciphertext.** RAMBleed does not go
+  through the mapping, so `PROT_NONE` does nothing against it. The mitigation is
+  the one OpenSSH adopted: `Seal` encrypts the dormant bytes under a key that is
+  the hash of a large prekey, so that recovering it needs every one of 131072
+  bits read exactly right through a slow, lossy channel. The key itself exists
+  only on the stack, inside a `Scrub` window, while `Seal` or `Unseal` runs. On
+  Windows the result is then encrypted again with `CryptProtectMemory`. An
+  unsealed secret has none of this, nor has a buffer constructed with
+  `WithUnauthenticatedSeal` (off Windows, its sealed bytes are plaintext), nor
+  a `SecureArena`, which has no `Seal`. Allocating the prekey once per process and never
   moving it is deliberate: RAMBleed placed OpenSSH's key by triggering fresh
   allocations into frames it had prepared, and a page allocated once, lazily on
   the first `Seal`, and kept for the process lifetime offers no repeated
@@ -166,8 +168,9 @@ are. Stated per shape:
   either.
 
 - **Nothing here is measured against Rowhammer.** CI shows that a flipped
-  bit in a sealed region is refused and that the derivation leaves no key
-  material on the heap. That the construction resists RAMBleed rests on the
+  bit in a sealed region is refused, that a sealed region is ciphertext, and
+  that the derivation leaves no key material on the heap or, on Linux,
+  anywhere in the process's memory outside the locked prekey. That the construction resists RAMBleed rests on the
   OpenSSH precedent and the arithmetic above, not on a hammering experiment;
   this project will not build one.
 
@@ -329,9 +332,9 @@ A deliberate omission, stated as one rather than dressed up as a platform limit:
 - **Windows dump exclusion covers WER dumps only.**
   `WerRegisterExcludedMemoryBlock` keeps the secret out of Windows Error
   Reporting crash dumps; a debugger-driven `MiniDumpWriteDump` by another
-  process still captures the pages. For a dormant secret, `Seal` additionally
-  encrypts the contents with a kernel-held key (`CryptProtectMemory`), so a
-  dump taken while sealed contains ciphertext — but the key is in kernel RAM,
+  process still captures the pages. For a dormant secret, `Seal`
+  encrypts the contents, last with a kernel-held key (`CryptProtectMemory`), so
+  a dump taken while sealed contains ciphertext — but the key is in kernel RAM,
   so this is dump hardening, not cold-boot protection.
 
 - **The guard pages, canary, destroy quarantine and `WithClosedAtRest` are
