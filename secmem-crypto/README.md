@@ -17,8 +17,7 @@ go get github.com/deadpoets/secmem/secmem-crypto
 
 Requires Go 1.26 or later; `MLDSASigner` needs Go 1.27.
 
-This page describes the `main` branch, which differs from v0.12.0, the newest
-release:
+This page describes v0.13.0. What changed since v0.12.0:
 
 - **Added:** key files for ML-DSA, ML-KEM and X25519 (`ParseDecapsulationKey`,
   `ParseX25519Key`), `MarshalPKCS8PrivateKey` and its passphrase forms, and `Seal`
@@ -117,7 +116,8 @@ The **class** says what an operation leaves behind:
 Every key type has `Seal` and `Unseal`, and so do the `Signer` and
 `DecapsulationKey` interfaces. A sealed key is unreadable to the process itself
 until `Unseal`: the page is no-access and a changed byte is refused. (Encryption
-of a sealed buffer outside Windows needs a core release after v1.0.0-rc.5.) The
+of a sealed buffer outside Windows needs core v1.0.0-rc.6, which `go get` does not
+select by itself.) The
 public half keeps working. Everything else returns an error wrapping
 `secmem.ErrSealed`. Both calls are idempotent, so there is no `IsSealed`: call
 `Unseal` before use.
@@ -213,8 +213,8 @@ the residue scan that proves each row's class runs in CI on go1.26 and go1.27.
 
 On a legacy build, a garbage collection during an operation can move the
 goroutine's stack and leave what was on the old one unwiped. The ML-KEM and
-ML-DSA types and `Encapsulate768` prevent it; the others rely on core 0.8.3,
-which this module requires, or 1.0.0-rc.5. See
+ML-DSA types and `Encapsulate768` prevent it; the others rely on core 0.8.3
+or later, or 1.0.0-rc.5 or later. This module requires 0.8.4. See
 [docs/protection.md](../docs/protection.md#a-collection-during-an-operation).
 
 | Type / function | Protected at rest | Per-operation copies, legacy build | Per-operation copies, runtimesecret build | Verdict, legacy | Verdict, runtimesecret |

@@ -29,7 +29,7 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem`
 
 | Affected | Fixed in | What was wrong | Advisory |
 |---|---|---|---|
-| before 0.8.4; 1.0.0-rc.1 to rc.5 | 0.8.4; the next 1.0.0 release candidate, **not released yet** | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. On a release candidate, compare the length with what you expect | [GHSA-9m7h-5h3v-x3fm](https://github.com/deadpoets/secmem/security/advisories/GHSA-9m7h-5h3v-x3fm) |
+| before 0.8.4; 1.0.0-rc.1 to rc.5 | 0.8.4, 1.0.0-rc.6 | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. On a release candidate, compare the length with what you expect | [GHSA-9m7h-5h3v-x3fm](https://github.com/deadpoets/secmem/security/advisories/GHSA-9m7h-5h3v-x3fm) |
 | before 0.8.3; 1.0.0-rc.1 to rc.4 | 0.8.3, 1.0.0-rc.5 | Legacy builds: a garbage collection inside `Scrub` could leave the key in freed stack memory | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
 | before 0.8.0 | 0.8.0 | Windows: after `Seal` and `Unseal` a buffer was no longer locked, and could be written to the pagefile | [GHSA-3r5h-2wp7-397v](https://github.com/deadpoets/secmem/security/advisories/GHSA-3r5h-2wp7-397v) |
 | before 0.8.0 | 0.8.0 | After `WipeAllSecrets`, reads succeeded and returned zeros, so a surviving process could sign or encrypt under an all-zero key | |
@@ -66,6 +66,16 @@ These could end the process or refuse to work, and exposed nothing:
 | 0.1.0 | 0.2.0 | Writing to a buffer or releasing a slot after `ReadOnly` crashed the process |
 
 ## [Unreleased]
+
+## [1.0.0-rc.6] - 2026-12-27
+
+The sixth release candidate for 1.0. `Seal` now encrypts on every platform, and
+the findings of a review of the whole library are fixed. Four changes can break a
+program that upgrades from rc.5: `Secret.ConstantTimeEqual` returns an error too,
+`httpauth` refuses a listed host on an unlisted port, `WithHosts` refuses entries
+that could never match, and a `redact` rule without a pattern panics when the
+`Sanitizer` is built. A pre-release is never selected by `go get` on its own; ask
+for `@v1.0.0-rc.6` to try it.
 
 ### Changed
 
@@ -1950,7 +1960,8 @@ First tagged release of the core `secmem` module.
   itself a `go vet` copylocks violation) a dereferenced value.
 
 [0.8.0]: https://github.com/deadpoets/secmem/compare/v0.7.0...v0.8.0
-[Unreleased]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.5...HEAD
+[Unreleased]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.6...HEAD
+[1.0.0-rc.6]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [0.8.4]: https://github.com/deadpoets/secmem/compare/v0.8.3...v0.8.4
 [0.8.3]: https://github.com/deadpoets/secmem/compare/v0.8.2...v0.8.3

@@ -14,7 +14,11 @@ it, with the date of the correction.
 
 ## [Unreleased]
 
+## [secmem-lint/v0.8.0] - 2026-12-27
+
 ### Changed
+
+- **`golang.org/x/tools` moves to v0.54.0.**
 
 - **The `json.Unmarshal` finding says what to do.** Plain `string` and
   `[]byte` fields are heap copies. Give each secret field an `UnmarshalJSON` that
@@ -338,7 +342,8 @@ either library module's dependency graph.
 `go vet` tool that detects a list of common mistakes; the compiler accepts all
 of them.
 
-[Unreleased]: https://github.com/deadpoets/secmem/compare/secmem-lint%2Fv0.7.1...HEAD
+[Unreleased]: https://github.com/deadpoets/secmem/compare/secmem-lint%2Fv0.8.0...HEAD
+[secmem-lint/v0.8.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.8.0
 [secmem-lint/v0.5.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.5.0
 [secmem-lint/v0.7.1]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.7.1
 [secmem-lint/v0.7.0]: https://github.com/deadpoets/secmem/releases/tag/secmem-lint%2Fv0.7.0
