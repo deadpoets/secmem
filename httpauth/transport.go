@@ -4,10 +4,11 @@
 //
 // Every cloud SDK and API client takes its token as a string and keeps it for
 // the client's lifetime. That string sits on the garbage-collected heap —
-// unlocked, unwiped, movable, in every core dump — for as long as the client
-// lives, which is usually the life of the process. A [Transport] keeps the
-// credential in a SecureBuffer instead and builds the header value per
-// request, which bounds the string's lifetime to one request.
+// unlocked, unwiped, in every core dump — for as long as the client lives,
+// which is usually the life of the process. A [Transport] keeps the credential
+// in a SecureBuffer instead and builds the header value per request, so that no
+// string is held between requests. The per-request copies still exist, and
+// some outlive the request: see below.
 //
 // Usage:
 //
@@ -166,6 +167,10 @@ type Transport struct {
 	// base64(basicUser + ":" + token) rather than prefix + token.
 	basic     bool
 	basicUser string
+
+	// scratchHook, set only by tests, sees every scratch slice that a header
+	// value is assembled in, before it is filled.
+	scratchHook func([]byte)
 }
 
 // hostEntry is one parsed WithHosts entry. scheme is "", "http" or "https".
@@ -568,12 +573,22 @@ func (t *Transport) baseRT() http.RoundTripper {
 	return t.base
 }
 
+// scratch returns a slice that will hold the credential in plain text. The
+// caller must defer its wipe.
+func (t *Transport) scratch(n int) []byte {
+	b := make([]byte, n)
+	if t.scratchHook != nil {
+		t.scratchHook(b)
+	}
+	return b
+}
+
 // headerValue builds prefix + token inside a scrub window.
 func (t *Transport) headerValue() (string, error) {
 	var value string
 	err := secmem.ScrubErr(func() error {
 		n := t.token.Len()
-		buf := make([]byte, len(t.prefix)+n)
+		buf := t.scratch(len(t.prefix) + n)
 		// Deferred so the scratch is wiped on the error paths too.
 		defer secmem.SecureWipe(buf)
 		copy(buf, t.prefix)
@@ -599,14 +614,14 @@ func (t *Transport) basicValue() (string, error) {
 	var value string
 	err := secmem.ScrubErr(func() error {
 		n := t.token.Len()
-		raw := make([]byte, len(t.basicUser)+1+n)
+		raw := t.scratch(len(t.basicUser) + 1 + n)
 		defer secmem.SecureWipe(raw)
 		copy(raw, t.basicUser)
 		raw[len(t.basicUser)] = ':'
 		if err := t.copyToken(raw[len(t.basicUser)+1:], n); err != nil {
 			return err
 		}
-		enc := make([]byte, len(prefix)+base64.StdEncoding.EncodedLen(len(raw)))
+		enc := t.scratch(len(prefix) + base64.StdEncoding.EncodedLen(len(raw)))
 		defer secmem.SecureWipe(enc)
 		copy(enc, prefix)
 		base64.StdEncoding.Encode(enc[len(prefix):], raw)
