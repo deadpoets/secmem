@@ -28,17 +28,8 @@ func init() {
 			// measures; this scan measures the heap and every other page.
 			name: "MLDSASigner/" + params.String(), class: residueContained, heldStack: true,
 			material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
-				// One key in some hundreds has a polynomial that starts with
-				// too little entropy to search for; draw another.
-				for range 100 {
-					seed := residueRandom(t, mldsa.PrivateKeySize)
-					pats := mldsaResiduePatterns(t, params, seed)
-					if _, err := residueWindows(pats); err == nil {
-						return seed, nil, pats
-					}
-				}
-				t.Fatal("no searchable key in 100 draws")
-				return nil, nil, nil
+				seed := residueRandom(t, mldsa.PrivateKeySize)
+				return seed, nil, mldsaResiduePatterns(t, params, seed)
 			},
 			victim: func(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
 				s, err := NewMLDSASigner(params, buf)
@@ -60,15 +51,8 @@ func init() {
 		// The signer's scenario, sealed between signatures.
 		name: "MLDSASigner/sealed-between-uses", class: residueContained, heldStack: true, nOps: 8,
 		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
-			for range 100 { // as above
-				seed := residueRandom(t, mldsa.PrivateKeySize)
-				pats := mldsaResiduePatterns(t, mldsa.MLDSA65(), seed)
-				if _, err := residueWindows(pats); err == nil {
-					return seed, nil, pats
-				}
-			}
-			t.Fatal("no searchable key in 100 draws")
-			return nil, nil, nil
+			seed := residueRandom(t, mldsa.PrivateKeySize)
+			return seed, nil, mldsaResiduePatterns(t, mldsa.MLDSA65(), seed)
 		},
 		victim: func(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
 			s, err := NewMLDSASigner(mldsa.MLDSA65(), buf)
