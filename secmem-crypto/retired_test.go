@@ -143,12 +143,12 @@ func TestErrRetiredAlgorithm_NotUsedForUnimplemented(t *testing.T) {
 // TestPKCS8LegacyPBE_RefusedAsPolicy is the PKCS#8 counterpart of the
 // legacy-PEM test above, on real files openssl wrote: PBES1
 // (pbeWithMD5AndDES-CBC), the PKCS#12 PBEs (SHA-1 with 3DES and with 40-bit
-// RC2 — the default openssl pkcs8 -topk8 wrote before 1.1.0) and PBES2
-// over 3DES or RC2. Every one derives its key with a single-pass MD5 or
-// SHA-1 construction and encrypts with a cipher this package does not run,
-// and each entry point's refusal carries ErrRetiredAlgorithm alongside its
-// usual sentinel and names the command that converts the file. As above,
-// adding support would mean deleting this test on purpose.
+// RC2) and PBES2 over 3DES or RC2. The first is what openssl pkcs8 -topk8
+// wrote by default before 1.1.0. Every one encrypts with a cipher this
+// package does not run, and each entry point's refusal carries
+// ErrRetiredAlgorithm alongside its usual sentinel and names the command that
+// converts the file. As above, adding support would mean deleting this test
+// on purpose.
 func TestPKCS8LegacyPBE_RefusedAsPolicy(t *testing.T) {
 	for _, name := range []string{"pbe-md5-des", "pbe-sha1-3des", "pbe-sha1-rc2-40", "pbes2-des-ede3-cbc", "pbes2-rc2-cbc"} {
 		t.Run(name, func(t *testing.T) {

@@ -1,30 +1,19 @@
-// securebuf_scope.go provides deterministic lifetime
-// management for SecureBuffer via Scope and ScopeWith.
-//
-// # Design Decision
-//
-// Scope and ScopeWith are unconditionally available (no build tags) because
-// deterministic lifetime management is valuable regardless of whether
-// runtime/secret is active. They work with any SecureBuffer constructor.
-//
-// Destroy() errors are propagated via named return + errors.Join, not discarded.
-// A failed Munmap means secret memory is still mapped — callers can detect this
-// and react (e.g., trigger a security alert, terminate an SSH connection).
+// securebuf_scope.go provides deterministic lifetime management for
+// SecureBuffer via Scope and ScopeWith.
 
 package secmem
 
 import "errors"
 
-// Scope creates a zero-filled SecureBuffer of the given size, calls fn,
-// then destroys the buffer deterministically.
+// Scope creates a zero-filled [SecureBuffer] of the given size, calls fn, then
+// destroys the buffer, also when fn panics. The buffer must not be used after
+// fn returns.
 //
-// Destroy() errors are joined to fn's return value via errors.Join:
-//
-//   - fn error only → returned as-is
-//   - Destroy error only → returned as-is
-//   - Both errors → errors.Join(fn error, Destroy error)
-//
-// This ensures that a failed Munmap is never silently discarded.
+// If the buffer cannot be created, fn is not called and the error is that of
+// [NewEmptyBuffer]. An error from fn is returned as it is when Destroy
+// succeeds. An error from [SecureBuffer.Destroy] is never dropped: it is
+// combined with fn's by [errors.Join], so test the result with [errors.Is]
+// rather than with ==.
 func Scope(size int, fn func(*SecureBuffer) error) (retErr error) {
 	if fn == nil {
 		return errors.New("secmem.Scope: nil fn")
@@ -42,11 +31,11 @@ func Scope(size int, fn func(*SecureBuffer) error) (retErr error) {
 	return retErr
 }
 
-// ScopeWith creates a SecureBuffer using the provided constructor, calls fn,
-// then destroys the buffer deterministically.
+// ScopeWith is [Scope] with a buffer made by ctor, for a buffer that needs
+// contents or options at construction.
 //
 // If ctor returns an error, fn is not called and the error is returned.
-// Destroy() errors are joined to fn's return value (same semantics as Scope).
+// Errors from fn and from Destroy are combined as in Scope.
 //
 // Example:
 //

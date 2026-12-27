@@ -610,16 +610,12 @@ func arenaSlotSize() uintptr {
 	return unsafe.Sizeof(slotMeta{})
 }
 
-// TestArena_SlotStructSize pins slotMeta at 16 bytes.
-//
-// This used to pin 64 — one cache line — against false sharing "between
-// concurrent slot operations"; metadata writes are serialized under arena.alloc
-// so that ping-pong cannot occur, and the padding cost 48 bytes per slot of
-// GC-visible heap. The 16-byte layout is 12 bytes of fields plus 4 bytes of
-// tail padding — the floor set by the atomic generation's 8-byte alignment
-// (which the GOARCH=386 leg requires) — asserted exactly so a field added
-// without accounting moves a number a test watches. The invariant test below
-// is the property the size ultimately serves.
+// TestArena_SlotStructSize pins slotMeta at 16 bytes: 12 bytes of fields plus 4
+// bytes of tail padding, the floor set by the atomic generation's 8-byte
+// alignment (which the GOARCH=386 leg requires). There is no cache-line padding;
+// securearena.go says why. The size is asserted exactly so that a field added
+// without accounting moves a number a test watches. The invariant test below is
+// the property the size ultimately serves.
 func TestArena_SlotStructSize(t *testing.T) {
 	t.Parallel()
 	const want = 16
@@ -647,8 +643,7 @@ func TestArena_SlotStructSize(t *testing.T) {
 // What the strict inequality actually buys is a bound. A count is fatal only in
 // the band where the slab fits but the index does not, and that band is
 // 1 + heap/locked wide in count regardless of how much memory the machine has.
-// Keeping heap below locked holds it under 2x for every arena shape; at the old
-// 88 bytes per slot it reached 6.2x for one-byte slots.
+// Keeping heap below locked holds it under 2x for every arena shape.
 //
 // So if someone widens slotMeta past canaryLen+1 bytes, the small-slot case
 // silently inverts — the fatal allocation becomes the larger one, and the band
@@ -683,7 +678,7 @@ func TestArena_MappedLenIsPageAligned(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// ReadOnly / ReadWrite coverage (finding CQ-P1-RWTEST)
+// ReadOnly / ReadWrite coverage
 // ---------------------------------------------------------------------------
 
 func TestArena_ReadOnlyReadWrite(t *testing.T) {
@@ -727,12 +722,11 @@ func TestArena_NilReadOnlyReadWrite(t *testing.T) {
 	}
 }
 
-// TestArena_ReleaseWhileReadOnlyRefusesInsteadOfFaulting is the named
-// regression for the arena analog of the SecureBuffer read-only bug: Release
-// wipes the slot (a write), and before the fix that write hit the PROT_READ
-// slab set by ReadOnly() and crashed the process with SIGSEGV. Release now
-// returns ErrReadOnly instead — no fault, and the frozen slab is left intact.
-// ReadWrite lifts the restriction so the slot releases cleanly.
+// TestArena_ReleaseWhileReadOnlyRefusesInsteadOfFaulting: Release wipes the
+// slot, which is a write, and on a slab that ReadOnly() has made PROT_READ that
+// write would crash the process. Release must return ErrReadOnly instead and
+// leave the frozen slab intact. ReadWrite lifts the restriction so the slot
+// releases cleanly.
 func TestArena_ReleaseWhileReadOnlyRefusesInsteadOfFaulting(t *testing.T) {
 	t.Parallel()
 	a, err := NewArena(32, 2)
@@ -940,7 +934,7 @@ func TestArena_ConcurrentReadOnlyRelease(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// ABA generation guard (finding CQ-P0-ABA)
+// ABA generation guard
 // ---------------------------------------------------------------------------
 
 // TestArenaSlot_GenerationGuard verifies that a stale ArenaSlot handle

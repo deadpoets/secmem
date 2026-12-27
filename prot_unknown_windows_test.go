@@ -5,9 +5,9 @@ package secmem
 import "testing"
 
 // TestMprotectSecretMem_RefusesUnknownProtection pins the protection values the
-// Windows mapping accepts. Anything other than none (0) and read (1) used to
-// become PAGE_READWRITE, so a mistyped or new value at a call site made the
-// region as permissive as it can be and reported success.
+// Windows mapping accepts. An unknown value must be refused: treated as
+// PAGE_READWRITE, a mistyped or new value at a call site would make the region
+// as permissive as it can be and report success.
 func TestMprotectSecretMem_RefusesUnknownProtection(t *testing.T) {
 	buf, err := NewEmptyBuffer(32)
 	if err != nil {

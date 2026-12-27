@@ -14,8 +14,9 @@
 // marker MUST be recoverable by neither primitive. Both markers are computed at
 // runtime and never written as literals, so neither sits in the binary's
 // read-only data. The proof is scoped honestly: it asserts a failure only on a
-// genuine leak, and skips (never fails) when the environment cannot host it —
-// no memfd_secret backing, or ptrace not permitted.
+// genuine leak, and skips when the environment cannot host it: no memfd_secret
+// backing, or ptrace not permitted. As root those conditions are failures
+// instead, because there the scan must be possible.
 
 package secmem
 
@@ -97,7 +98,7 @@ func TestExtractionVictimHelper(t *testing.T) {
 }
 
 // procVMReadvInto reads len(dst) bytes at remote address addr in process pid via
-// process_vm_readv(2) — the syscall gdb/delve use. The remote address is carried
+// process_vm_readv(2), a syscall debuggers use. The remote address is carried
 // as a plain uintptr in a RemoteIovec and interpreted by the kernel in the
 // target process; nothing is dereferenced locally.
 func procVMReadvInto(pid int, addr uint64, dst []byte) (int, error) {
@@ -273,7 +274,8 @@ func TestExternalExtraction_SecureBufferUnreadable(t *testing.T) {
 		}
 	}
 
-	// Environmental guards: skip (never fail) when the host can't host the proof.
+	// Environmental guards: skip, or as root fail, when the host can't host the
+	// proof.
 	if scanned == 0 {
 		environmental("no region of the victim was readable — ptrace is not permitted in this environment")
 	}

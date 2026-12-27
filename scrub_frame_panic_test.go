@@ -15,15 +15,14 @@ import (
 
 // Regression guard for the legacy Scrub on the PANIC path.
 //
-// Scrub used to run its stack wipe from a deferred call. A deferred call that
-// runs because fn panicked does not run where a deferred call that runs on
-// return does: runtime.gopanic calls it from ITS frame, which sits BELOW the
-// still-live panicking frames — fn's call tree is not unwound until recover
-// returns. The 32 KiB wipe therefore landed under the residue instead of on
-// it, and every marker byte in the live frames survived, identical to a
-// no-Scrub control. Scrub now recovers fn's panic in a helper, so the frames
-// are dead by the time the wipe runs, and re-raises it afterwards — the shape
-// runtime/secret.Do uses.
+// The stack wipe must not run from a deferred call. A deferred call that runs
+// because fn panicked does not run where one that runs on return does:
+// runtime.gopanic calls it from ITS frame, which sits BELOW the still-live
+// panicking frames — fn's call tree is not unwound until recover returns. The
+// 32 KiB wipe would land under the residue instead of on it, and every marker
+// byte in the live frames would survive, as if there were no Scrub. Scrub
+// therefore recovers fn's panic in a helper, so the frames are dead by the time
+// the wipe runs, and re-raises it afterwards — the shape runtime/secret.Do uses.
 //
 // plantThenPanic writes scrubPad marker bytes into a local at each of depth
 // recursion levels and panics from the deepest one, with every level still

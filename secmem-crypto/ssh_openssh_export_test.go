@@ -16,10 +16,10 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// TestMarshalOpenSSHPrivateKey_RoundTrip is the real proof: marshal a
-// generated signer to OpenSSH PEM, parse that PEM back with the exact
-// function ssh-keygen/authorized_keys tooling would use, and confirm the
-// reconstructed key signs and verifies identically to the original.
+// TestMarshalOpenSSHPrivateKey_RoundTrip marshals a generated signer to
+// OpenSSH PEM, parses that PEM back with x/crypto/ssh, and confirms the
+// reconstructed key has the original's public key and that its signature
+// verifies under it.
 func TestMarshalOpenSSHPrivateKey_RoundTrip(t *testing.T) {
 	t.Parallel()
 	signer, err := GenerateEd25519Signer()

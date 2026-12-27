@@ -14,8 +14,7 @@ import (
 // RFC 9106 §5 test vectors. All three use t=3, m=32 KiB, p=4, tag length
 // 32, a 32-byte password of 0x01, a 16-byte salt of 0x02, an 8-byte secret
 // key K of 0x03 and 12 bytes of associated data X of 0x04. Upstream's public
-// API cannot express K or X, which is why secmem-crypto's kdf_test.go could
-// only ever check upstream against itself.
+// API cannot express K or X.
 var rfc9106Vectors = []struct {
 	name string
 	mode Mode

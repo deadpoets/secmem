@@ -86,9 +86,9 @@ func cleanInnerAggregate(buf *secmem.SecureBuffer) {
 	})
 }
 
-// shadowedNameInGoroutineOK: the goroutine declares its own b. The capture scan
-// used to match on the identifier's NAME, so this unrelated variable was
-// reported as a leak of the borrowed slice.
+// shadowedNameInGoroutineOK: the goroutine declares its own b. A capture
+// scan that matched on the identifier's NAME would report this unrelated
+// variable as a leak of the borrowed slice.
 func shadowedNameInGoroutineOK(buf *secmem.SecureBuffer, other [][]byte) {
 	_ = buf.WithBytes(func(b []byte) {
 		_ = b

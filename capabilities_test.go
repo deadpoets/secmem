@@ -7,7 +7,7 @@ import (
 )
 
 // TestProbe_BuildIdentity verifies Probe stamps the report with the running
-// build's GOOS/GOARCH and that the process-wide facts match their sources.
+// build's GOOS/GOARCH and that RuntimeSecret agrees with RuntimeSecretActive.
 func TestProbe_BuildIdentity(t *testing.T) {
 	t.Parallel()
 	c := Probe()
@@ -159,8 +159,10 @@ func TestWithoutMemfdSecret_NeverMemfd(t *testing.T) {
 	}
 }
 
-// TestArenaCapabilities_MatchesBuffer verifies the arena's slab reports the
-// same class of backing as a buffer allocated the same way.
+// TestArenaCapabilities_MatchesBuffer verifies the arena reports the build
+// identity and, on linux, darwin and windows, a slab that is off-heap, locked
+// and not the insecure fallback — the floor TestProbe_SupportedPlatform pins
+// for a buffer.
 func TestArenaCapabilities_MatchesBuffer(t *testing.T) {
 	t.Parallel()
 	arena, err := NewArena(64, 4)
@@ -183,8 +185,8 @@ func TestArenaCapabilities_MatchesBuffer(t *testing.T) {
 }
 
 // TestCapabilities_Warnings verifies the degradation report: a fully degraded
-// posture warns about everything (led by the insecure heap), and a fully
-// protected posture warns about nothing.
+// posture warns, starting with the insecure heap, and a fully protected
+// posture warns about nothing.
 func TestCapabilities_Warnings(t *testing.T) {
 	t.Parallel()
 
@@ -323,11 +325,10 @@ func TestWarnings_NoKernelIsolation(t *testing.T) {
 	}
 }
 
-// TestWarnings_SayNothingUntrue pins two lines that described something that
-// cannot happen. Windows has no fork, so "inherited by forked children" was a
-// warning about every Windows buffer that no deployment could act on; and the
-// Go collector does not move heap objects, so the heap line named a hazard
-// that does not exist in place of the ones that do.
+// TestWarnings_SayNothingUntrue keeps two false statements out of the report.
+// Windows has no fork, so a Windows report must not warn about fork
+// inheritance; and the Go collector does not move heap objects, so the heap
+// line must not say that it copies secrets.
 func TestWarnings_SayNothingUntrue(t *testing.T) {
 	for _, w := range (Capabilities{GOOS: "windows", GOARCH: "amd64", OffHeap: true, Mlocked: true}).Warnings() {
 		if strings.Contains(w, "fork") {

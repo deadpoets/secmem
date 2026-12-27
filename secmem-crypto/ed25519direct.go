@@ -5,33 +5,33 @@
 //
 // Go's crypto/ed25519 uses an internal FIPS 140 cache (fips140cache) that
 // creates weak.Pointer references to the private key's backing array.
-// weak.Pointer requires GC-managed (heap) memory — a [secmem.SecureBuffer]
-// is mmap'd (off-heap, mlocked), so weak.Make panics against it. Even with a
-// heap-copy workaround, the FIPS cache would retain derived key material on
-// the heap for an indeterminate period, entirely outside SecureBuffer's
-// Destroy lifecycle.
+// weak.Pointer requires GC-managed (heap) memory — a [secmem.SecureBuffer] is
+// off-heap, so weak.Make kills the process on it with a fatal error no
+// recover can catch. Even with a heap-copy workaround, the FIPS cache would
+// retain derived key material on the heap for an indeterminate period,
+// entirely outside SecureBuffer's Destroy lifecycle.
 //
 // # Solution
 //
 // RFC 8032 §5.1.6 Ed25519 signing implemented directly with
 // filippo.io/edwards25519 scalar arithmetic and crypto/sha512, bypassing
-// crypto/ed25519.Sign entirely while producing byte-identical signatures
-// that crypto/ed25519.Verify accepts. Every secret intermediate (the
-// SHA-512 hash, the private scalar, the nonce scalar, the nonce pre-image)
-// lives on the stack and is wiped after use — the edwards25519 scalars and
-// points do not escape — so for a message of up to ed25519NonceStackBytes
-// the only heap allocation of a signature is the signature; a longer
-// message puts its nonce pre-image on the heap, wiped before return
-// (classification_test.go pins both counts). The seed itself is read in place
-// from the caller's buffer and never copied to the heap; it is copied
-// twice on the stack, inside sha512.Sum512 — once into the digest's block
-// buffer and once, as the digest, into the returned array — both in
-// frames that die before the enclosing Scrub window closes and are wiped
-// with it (on the legacy path, the 32 KiB band below the window; under
-// runtime/secret, the whole call tree). A streaming sha512.New() digest
-// would not improve on that: it is a heap object whose block buffer would
-// hold the seed, Reset does not clear that buffer, and it would need the
-// same reflection wipe the AES schedule needs — so the one-shot stays.
+// crypto/ed25519.Sign entirely while producing byte-identical signatures that
+// crypto/ed25519.Verify accepts. Every secret intermediate (the SHA-512 hash,
+// the private scalar, the nonce scalar, the nonce pre-image) lives on the
+// stack and is wiped after use — the edwards25519 scalars and points do not
+// escape — so for a message of up to ed25519NonceStackBytes the only heap
+// allocation of a signature is the signature; a longer message puts its nonce
+// pre-image on the heap, wiped before return (classification_test.go pins
+// both counts). The seed itself is read in place from the caller's buffer and
+// never copied to the heap; it is copied twice on the stack, inside
+// sha512.Sum512 — into the digest's block buffer, and again when Sum copies
+// the digest to pad it — both in frames that die before the enclosing Scrub
+// window closes and are wiped with it (on the legacy path, the 32 KiB band
+// below the window; under runtime/secret, the whole call tree). A streaming
+// sha512.New() digest would not improve on that: it is a heap object whose
+// block buffer would hold the seed, Reset does not clear that buffer, and it
+// would need the same reflection wipe the AES schedule needs — so the
+// one-shot stays.
 //
 // Verification remains via crypto/ed25519.Verify — public keys are not
 // sensitive and have no FIPS-cache issue.
@@ -50,8 +50,9 @@ import (
 )
 
 // ErrBadSeedLength is returned when a raw seed does not have the exact
-// length its algorithm requires: 32 bytes for Ed25519 ([Ed25519Signer]), or
-// 64 bytes for ML-KEM-768 ([MLKEM768Key] — see [crypto/mlkem.SeedSize]).
+// length its algorithm requires: 32 bytes for Ed25519 ([Ed25519Signer]) and
+// ML-DSA (MLDSASigner), 64 for ML-KEM ([MLKEM768Key] and [MLKEM1024Key]; see
+// [crypto/mlkem.SeedSize]).
 var ErrBadSeedLength = errors.New("secmemcrypto: bad seed length")
 
 // ed25519NonceStackBytes is the longest message whose nonce pre-image
@@ -100,8 +101,8 @@ func signEd25519Direct(seed, message []byte) ([]byte, error) {
 	// ed25519NonceStackBytes — the common case, and then nothing secret in
 	// this function touches the heap at all (classification_test.go pins Sign
 	// at one allocation, the signature) — and on the heap, wiped immediately
-	// after, for longer ones. Leaking two nonce pre-images for the same key
-	// recovers the private scalar.
+	// after, for longer ones. One leaked nonce pre-image, with the
+	// signature it made, gives the private scalar.
 	var nonceStack [32 + ed25519NonceStackBytes]byte
 	nonceInput := nonceStack[:0]
 	if len(message) > ed25519NonceStackBytes {

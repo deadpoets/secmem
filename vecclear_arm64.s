@@ -1,5 +1,5 @@
-// vecclear_arm64.s — vector-register clear for the ARM64 Scrub window.
-// Prototype and reasoning in vecclear_arm64.go.
+// vecclear_arm64.s — vector- and general-purpose-register clears for the ARM64
+// Scrub window. Prototypes and reasoning in vecclear_arm64.go.
 //
 // NOSPLIT with an empty frame: no stack is touched, so the clear leaves no
 // spill of its own and no stack-growth check can move the goroutine between

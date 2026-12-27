@@ -17,7 +17,8 @@ func TestAllocMemfdSecret_OrFallback(t *testing.T) {
 
 	// This test verifies that allocMemfdSecret either succeeds on Linux 5.14+
 	// kernels or returns a non-nil error that causes graceful fallback to mmap.
-	// On older kernels (ENOSYS) or lockdown mode (EPERM) the error is expected.
+	// On older kernels or where memfd_secret is disabled (ENOSYS), or under a
+	// seccomp filter that refuses it (EPERM), the error is expected.
 	const size = 64
 	pageSize := os.Getpagesize()
 	roundedSize := ((size + pageSize - 1) / pageSize) * pageSize
@@ -43,7 +44,7 @@ func TestAllocMemfdSecret_OrFallback(t *testing.T) {
 		t.Errorf("len(outer) = %d, want %d (inner + two guard pages)", len(region.outer), roundedSize+2*pageSize)
 	}
 
-	// Write and read back to confirm the MAP_FIXED region is accessible.
+	// Write and read back to confirm the secret area is accessible.
 	buf := region.inner[:size]
 	buf[0] = 0xca
 	buf[size-1] = 0xfe

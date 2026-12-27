@@ -2,14 +2,12 @@ package secmem
 
 import "testing"
 
-// TestSecureWipe_UnalignedSubSlices is the regression guard for the amd64
-// cache-flush alignment fix. secureWipe is called on many non-page-
-// aligned heap/stack slices (digests, derived keys, arena slots), so the wipe
-// must:
+// TestSecureWipe_UnalignedSubSlices: secureWipe is called on many slices that
+// are not page-aligned (digests, derived keys, arena slots), so the wipe must:
 //   - zero EXACTLY the target range for every start offset and length, and
-//   - never touch bytes outside the range, even though the cache-flush loop
-//     now rounds the flush start DOWN to a 64-byte boundary (which may sit
-//     before the slice start) and runs to ptr+length.
+//   - never write to bytes outside the range, even though the cache-flush loop
+//     rounds the flush start DOWN to a 64-byte boundary (which may sit before
+//     the slice start) and runs to ptr+length.
 //
 // The flush itself is not observable from Go, but exercising every alignment
 // and a range of lengths that cross cache-line boundaries confirms the loop

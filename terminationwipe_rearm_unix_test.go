@@ -16,16 +16,15 @@ import (
 // re-raise stubbed to fail the way os.Process.Signal fails on Windows, so the
 // NoExit installer wipes, cannot re-raise, and leaves the process running.
 //
-// The handler used to be one-shot: after that first signal its goroutine had
-// returned and its channel was gone, although uninstall was never called, so a
-// second signal wiped nothing and a secret created after the first wipe was
-// left intact. The rearmed hook is what makes sending the second signal
-// deterministic — between the handler's Stop and its Notify the default
-// disposition is live, and a signal landing there is a different event.
+// The handler must then register again. Were it one-shot, a second signal would
+// wipe nothing and a secret created after the first wipe would be left intact,
+// although uninstall was never called. The rearmed hook is what makes sending
+// the second signal deterministic — between the handler's Stop and its Notify
+// the default disposition is live, and a signal landing there is a different
+// event.
 //
 // SIGUSR1 is used because the runtime ignores it when no channel wants it, so a
-// second signal can never take the test binary down, fixed or not: on the old
-// code it simply does nothing, which is exactly the defect.
+// second signal cannot take the test binary down even if the handler is gone.
 func TestInstallTerminationWipe_RearmsWhenReraiseImpossible(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

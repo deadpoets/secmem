@@ -278,7 +278,7 @@ func TestECDSASigner_DeterministicNeedsOpts(t *testing.T) {
 
 // TestECDSASigner_ConcurrentSign exercises the production access pattern:
 // crypto/tls drives crypto.Signer from concurrent handshake goroutines.
-// Run under -race (the suite always is, per the Makefile/CI).
+// It means most under -race, which CI's test jobs and `make test` use.
 func TestECDSASigner_ConcurrentSign(t *testing.T) {
 	t.Parallel()
 	signer, err := GenerateECDSASigner(elliptic.P256(), AllowHeapTransients())

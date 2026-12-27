@@ -3,6 +3,7 @@
 // Platform-cipher stubs. Only Windows has a kernel-keyed in-place memory cipher
 // (CryptProtectMemory); on other platforms Seal's keystream (sealauth.go) is
 // the only encryption.
+//
 // Linux's strongest dump defenses are memfd_secret (pages invisible to
 // kernel-mediated readers, hibernation refused while mapped) and
 // MADV_DONTDUMP — both applied at allocation, not at seal time.

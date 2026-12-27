@@ -6,9 +6,8 @@ import "testing"
 
 // TestScrubWindow_FailedSuppressionIsReported makes the mask call fail the way
 // a seccomp filter on rt_sigprocmask would. The window still runs, but without
-// the suppression, and that used to be invisible: Capabilities reported a
-// build-time constant, so the posture said "suppressed" about windows that
-// were not.
+// the suppression, and Capabilities must say so: a build-time constant would
+// report "suppressed" about windows that are not.
 func TestScrubWindow_FailedSuppressionIsReported(t *testing.T) {
 	if !Probe().AsyncPreemptSuppressed {
 		t.Fatal("precondition: suppression is reported as not in force before any failure")

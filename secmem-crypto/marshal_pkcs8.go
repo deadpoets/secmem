@@ -85,11 +85,12 @@ func (s *Ed25519Signer) MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error) {
 	return marshalPKCS8(s.seedBuf, s.buf, ed25519PKCS8)
 }
 
-// MarshalPKCS8PrivateKeyWithPassphrase is [Ed25519Signer.MarshalPKCS8PrivateKey]
-// with the key encrypted under passphrase ("ENCRYPTED PRIVATE KEY"): PBES2 with
-// PBKDF2-HMAC-SHA-256 at [PKCS8KDFIterations] over a fresh salt, and AES-256-CBC.
-// openssl and [ParsePrivateKeyWithPassphrase] open it; crypto/x509 reads no
-// encrypted file. An empty passphrase is an error, not an unencrypted file.
+// MarshalPKCS8PrivateKeyWithPassphrase is
+// [Ed25519Signer.MarshalPKCS8PrivateKey] with the key encrypted under
+// passphrase ("ENCRYPTED PRIVATE KEY"): PBES2 with PBKDF2-HMAC-SHA-256 at
+// [PKCS8KDFIterations] over a fresh salt, and AES-256-CBC. openssl and
+// [ParsePrivateKeyWithPassphrase] open it; crypto/x509 reads no encrypted
+// PKCS#8. An empty passphrase is an error, not an unencrypted file.
 //
 // PBKDF2 costs an attacker time and no memory.
 // [Ed25519Signer.MarshalPKCS8PrivateKeyWithPassphraseParams] can use scrypt, which

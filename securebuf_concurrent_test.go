@@ -10,14 +10,13 @@ import (
 	"testing/synctest"
 )
 
-// TestConcurrentProtectionTransitions stresses the state machine the read-only
-// fault lived in: many goroutines issue random access and mutate calls while
-// others flip ReadOnly/ReadWrite/Seal/Unseal on the SAME buffer. The contract
-// under test is the one the fault violated — every call must return (success or
-// a sentinel), never fault the process. Run under -race (the CI test jobs do)
-// for the data-race half of the guarantee: the flag checks and the mprotect
-// must be consistent to every locked observer, and ReadFrom/WriteTo must re-
-// check protection after dropping the lock for their I/O.
+// TestConcurrentProtectionTransitions stresses the protection state machine:
+// goroutines issue random access and mutate calls and flip
+// ReadOnly/ReadWrite/Seal/Unseal on the SAME buffer. Every call must return and
+// none may fault the process; which error it returns is not checked. Run under
+// -race (the CI test jobs do) for the data-race half of the guarantee: the flag
+// checks and the mprotect must be consistent to every locked observer, and
+// ReadFrom must check the protection again after dropping the lock for its I/O.
 func TestConcurrentProtectionTransitions(t *testing.T) {
 	buf, err := NewEmptyBuffer(64)
 	if err != nil {
@@ -84,8 +83,8 @@ func TestConcurrentProtectionTransitions(t *testing.T) {
 }
 
 // TestConcurrentAccess verifies that multiple goroutines may call WithBytesErr
-// simultaneously without data races or panics. Uses testing/synctest for
-// deterministic goroutine scheduling (Go 1.26).
+// simultaneously without data races or panics. testing/synctest makes "all of
+// them have finished or are blocked" observable without a sleep.
 func TestConcurrentAccess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		original := []byte("concurrent-access-data")
@@ -133,9 +132,9 @@ func TestConcurrentAccess(t *testing.T) {
 // exclusive lock) blocks until all in-flight WithBytesErr calls (which hold
 // shared read locks) complete.
 //
-// This uses testing/synctest because the underlying bufferRWLock is built on
-// sync.Cond, whose Wait is classified as durably blocked by the synctest
-// runtime. No timing heuristics needed.
+// testing/synctest can observe this because bufferRWLock blocks in
+// sync.Cond.Wait, which synctest counts as durably blocked (see buflock.go). No
+// timing heuristics needed.
 func TestDestroyBlocksUntilAccessDrains(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		buf, err := NewEmptyBuffer(8)
@@ -229,10 +228,9 @@ func (r *channelBlockReader) Read(p []byte) (int, error) {
 // the read lock and then releases it before calling w.Write. A stalled writer
 // must not prevent Destroy from proceeding.
 //
-// With the old implementation (holding rLock during w.Write), both goroutines
-// would be durably blocked — Destroy waiting for the rLock that WriteTo holds,
-// WriteTo waiting for the channel — and synctest would deadlock. With the fix,
-// Destroy completes before WriteTo's Write call returns.
+// If WriteTo held rLock during w.Write, both goroutines would be durably
+// blocked — Destroy waiting for the rLock, WriteTo waiting for the channel — and
+// Destroy could not complete before WriteTo's Write call returns.
 func TestWriteToReleasesLockBeforeWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		data := []byte("write-lock-test-data")
@@ -289,8 +287,8 @@ func TestWriteToReleasesLockBeforeWrite(t *testing.T) {
 // exclusive lock during io.ReadFull, allowing Destroy to proceed concurrently
 // with a stalled reader.
 //
-// With the old implementation (holding xLock during io.ReadFull), Destroy would
-// block trying to acquire the same lock. With the fix, Destroy completes first.
+// If ReadFrom held the lock during io.ReadFull, Destroy would block trying to
+// acquire it. Instead Destroy completes first.
 func TestReadFromReleasesLockDuringRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const size = 16

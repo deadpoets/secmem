@@ -455,7 +455,7 @@ func TestRSASigner_PKCS8ParsesInPlace(t *testing.T) {
 		}
 	}
 	// The difference being guarded against is small — a PKCS#8 parse
-	// allocates about four times more than a PKCS#1 parse of the same key —
+	// makes about four more allocations than a PKCS#1 parse of the same key —
 	// so the comparison stays exact. What makes that safe is comparing
 	// floors: AllocsPerRun counts process-wide and noise only ever adds, so
 	// the least of several samples on each side is the true count.

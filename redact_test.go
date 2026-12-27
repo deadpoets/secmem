@@ -10,11 +10,11 @@ import (
 )
 
 // safeFormat runs fn (a fmt/slog call against a secret-holding value) behind
-// the faults() guard from guard_canary_test.go. If redact.go ever regresses,
-// fmt reflecting into the guarded region crashes the process outright — that
-// is not a recoverable panic testing.T can catch on its own. Routing through
-// faults() (debug.SetPanicOnFault + recover) turns that crash into a clean
-// test failure instead of taking down the whole test binary.
+// the faults() guard from guard_canary_test.go. If redact.go regresses, what
+// the caller sees first is an output that is not the exact sentinel. The guard
+// is a backstop for a regression that also reads guarded memory: faults()
+// (debug.SetPanicOnFault + recover) turns that fault into a test failure
+// instead of losing the whole test binary.
 func safeFormat(t *testing.T, fn func() string) string {
 	t.Helper()
 	var out string
@@ -60,12 +60,10 @@ func assertRedacted(t *testing.T, secret string, v any) {
 	}
 }
 
-// TestRedact_SecureBuffer_NoCrashNoLeak is the regression for the pre-release
-// finding: printing a live *SecureBuffer with fmt's default struct printer
-// reflected into the guarded region and crashed the process with an
-// unrecoverable hardware fault (not a leak — a fault). Covers both the
-// pointer and an accidental value dereference (the value-receiver dual
-// coverage redact.go depends on).
+// TestRedact_SecureBuffer_NoCrashNoLeak: a live *SecureBuffer, and a value
+// dereferenced from it, format as the exact sentinel through every path
+// assertRedacted tries. Both forms matter: the methods in redact.go have value
+// receivers so that a dereferenced buffer is redacted too.
 func TestRedact_SecureBuffer_NoCrashNoLeak(t *testing.T) {
 	t.Parallel()
 	const secret = "TOP-SECRET-VALUE-DO-NOT-LEAK"

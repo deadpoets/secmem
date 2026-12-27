@@ -67,7 +67,7 @@ import (
 type MLKEM768Key struct {
 	seedBuf *secmem.SecureBuffer
 	ek      []byte        // public encapsulation key, captured at construction
-	buf     bufferOptions // for the buffer each Decapsulate allocates
+	buf     bufferOptions // for the buffers Decapsulate and the Marshal methods allocate
 }
 
 // GenerateMLKEM768Key generates a fresh 64-byte ML-KEM-768 seed directly

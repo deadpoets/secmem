@@ -96,9 +96,9 @@ type goKey struct{ v string }
 func (goKey) GoString() string { return "goKey{***}" }
 
 // TestHandler_SelfRenderingTypesAreNotTakenApart: a type whose only say over
-// its own text is MarshalJSON, LogValue or GoString used to be walked field
-// by field wherever the walk could reach it, so "***" behind a bare JSON
-// handler became "{v:abc123}" behind this one.
+// its own text is MarshalJSON, LogValue or GoString must not be walked field
+// by field. Otherwise what a bare JSON handler writes as "***" would become
+// "{v:abc123}" behind this one.
 func TestHandler_SelfRenderingTypesAreNotTakenApart(t *testing.T) {
 	t.Parallel()
 	const secret = "abc123val"
@@ -135,8 +135,8 @@ func TestHandler_SelfRenderingTypesAreNotTakenApart(t *testing.T) {
 	}
 }
 
-// rawBody is a defined byte-slice type with no methods, as json.RawMessage
-// was before go1.27 and ed25519.PrivateKey is.
+// rawBody is a defined byte-slice type with no method that renders it, as
+// ed25519.PrivateKey is.
 type rawBody []byte
 
 type bytesHolder struct {
@@ -150,9 +150,9 @@ type arrayHolder struct {
 }
 
 // TestHandler_ByteShapesAreText: the walk treats []byte as text so the value
-// rules can see it. A defined byte-slice type, a []byte in an unexported
-// field and a byte array used to miss that case and reach the sink as a list
-// of decimals, which no rule matches and anyone can decode.
+// rules can see it. That has to include a defined byte-slice type, a []byte in
+// an unexported field and a byte array: printed as a list of decimals, the
+// bytes would match no rule and anyone could decode them.
 func TestHandler_ByteShapesAreText(t *testing.T) {
 	t.Parallel()
 	const body = "password=hunter2x"

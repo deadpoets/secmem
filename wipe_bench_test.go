@@ -10,8 +10,9 @@ import (
 // ---------------------------------------------------------------------------
 
 // BenchmarkSecureWipeSlice measures the low-level zeroing + cache-flush cost.
-// On amd64 this exercises the REP STOSB + CLFLUSH/CLFLUSHOPT assembly path.
-// On other architectures it exercises the constant-time portable fallback.
+// On amd64 this exercises the REP STOSB + CLFLUSH/CLFLUSHOPT assembly, on arm64
+// the store loop + DC CIVAC assembly, and elsewhere the portable fallback, which
+// flushes nothing.
 func BenchmarkSecureWipeSlice(b *testing.B) {
 	sizes := []int{32, 256, 4096, 65536}
 	for _, sz := range sizes {
@@ -19,8 +20,8 @@ func BenchmarkSecureWipeSlice(b *testing.B) {
 		b.Run(sizeName(sz), func(b *testing.B) {
 			b.SetBytes(int64(sz))
 			for b.Loop() {
-				// Refill with non-zero to prevent the compiler from optimizing
-				// away the wipe as a no-op on already-zero memory.
+				// Dirty both ends so that no iteration wipes memory that is
+				// already all zero.
 				buf[0] = 0xFF
 				buf[sz-1] = 0xFF
 				secureWipeSlice(buf)

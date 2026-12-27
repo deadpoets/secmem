@@ -6,17 +6,18 @@
 // # The residue this closes
 //
 // Go's non-cooperative preemption is signal-delivered: the runtime sends SIGURG
-// to the thread, and the handler runs runtime.asyncPreempt, which — per the
-// runtime's own comment — "saves all user registers" onto the goroutine stack
-// before calling into the scheduler. That is the entire register file, general
-// purpose and vector, spilled at an arbitrary instruction boundary. Land one of
-// those in the middle of a cipher round or a scalar multiply and a copy of live
-// key material is written to the stack at an offset nothing chose and nothing
-// tracks.
+// to the thread, and the handler makes the goroutine call runtime.asyncPreempt,
+// which saves every register before calling into the scheduler: the
+// general-purpose ones to the goroutine stack, and (since Go 1.26, on amd64 and
+// arm64) the vector ones to a buffer of the runtime's own. Land one of those in
+// the middle of a cipher round or a scalar multiply and live key material is
+// copied at an arbitrary instruction boundary, partly to memory the frame wipe
+// never reaches. Delivering the signal makes one more copy: the kernel saves
+// the registers to the thread's signal stack.
 //
-// Blocking SIGURG on this thread for the window means the handler cannot run, so
-// that spill cannot happen. The signal stays pending and is delivered when the
-// mask is restored, by which point the window has burned its frame.
+// Blocking SIGURG on this thread for the window means none of that happens. The
+// signal stays pending and is delivered when the mask is restored, by which
+// point the window has cleared the registers and wiped its band.
 //
 // # Why this is safe, and the one shape that is not
 //
@@ -24,8 +25,7 @@
 // sends one it sets gp.preempt and gp.stackguard0 = stackPreempt, which is the
 // COOPERATIVE request: the next non-NOSPLIT function call sees the poisoned
 // stack guard and yields. So a garbage collector trying to scan this goroutine's
-// stack still gets there through ordinary function calls, and blocking the
-// signal costs it nothing.
+// stack still gets there through ordinary function calls.
 //
 // The exception, stated plainly because it is a real way to hang a program: a
 // window whose fn contains an unbounded loop with NO function calls in it offers
@@ -38,15 +38,11 @@
 //     descheduled at a call boundary and have its stack scanned, and possibly
 //     shrunk (which copies) by the collector afterwards. Blocking the signal
 //     removes the arbitrary-instruction register dump, not every stack copy.
-//   - It does nothing about a SYNCHRONOUS fault (SIGSEGV/SIGBUS) landing inside
-//     the window: the kernel writes a ucontext containing the full register set
-//     to the signal stack. That is identical in C and is not fixable here.
-//   - It is unavailable on Windows, whose preemption suspends the thread and
-//     rewrites its context via SetThreadContext rather than delivering a signal.
-//     Nothing in userspace can mask that. It is also unavailable on Darwin,
-//     where x/sys/unix exposes no PthreadSigmask; rather than reach for a raw
-//     syscall on a platform this cannot be tested on, that stays unsupported and
-//     says so. See scrub_window_other.go.
+//   - It does nothing about any OTHER signal delivered to this thread during the
+//     window, whether a synchronous fault (SIGSEGV/SIGBUS) or an asynchronous
+//     one the process handles (SIGCHLD, SIGTERM, …): the kernel writes a
+//     ucontext containing the full register set to the signal stack.
+//   - It is unavailable on Windows and Darwin. See scrub_window_other.go.
 //
 // runtime.LockOSThread is mandatory, not incidental: pthread_sigmask sets the
 // mask of the CURRENT THREAD, and an unpinned goroutine can migrate to another
@@ -84,14 +80,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// preemptSignals are the signals whose handlers dump register state onto the
-// goroutine stack.
+// preemptSignals are the signals the Go runtime itself sends to running threads.
 //
 //   - SIGURG is Go's non-cooperative preemption signal (runtime.sigPreempt);
-//     its handler spills the whole register file.
-//   - SIGPROF is the CPU profiler's; its handler walks and records the stack.
-//     Blocking it costs profile samples on this thread for the window's
-//     duration and nothing else.
+//     see the file header.
+//   - SIGPROF is the CPU profiler's; delivering it saves the registers to the
+//     signal stack. Blocking it costs profile samples on this thread for the
+//     window's duration and nothing else.
 var preemptSignals = []unix.Signal{unix.SIGURG, unix.SIGPROF} //nolint:gochecknoglobals // fixed signal set, read-only.
 
 // sigaddset sets sig's bit in a Sigset_t. x/sys/unix exposes the type and
@@ -121,12 +116,7 @@ var failSigmaskForTest atomic.Bool
 // It exists so that the caller can keep that state on its OWN stack. The
 // obvious API — returning a restore closure — costs two heap allocations per
 // call: the closure, and the saved signal mask it has to capture. Scrub wraps
-// the hot paths of a crypto library, so two allocations on every call is a real
-// cost, and allocating inside a window whose entire purpose is secret hygiene is
-// the wrong shape besides. Measured, not guessed: this was caught by
-// secmem-crypto's zero-allocation gate on OpenInto, which went from 0 to 2
-// allocs/op on Linux the moment the window was added, and `go build -gcflags=-m`
-// names both ("moved to heap: prev", "func literal escapes to heap").
+// the hot paths of a crypto library whose tests hold them to zero allocations.
 type preemptWindow struct {
 	// prev is the mask to restore. Passing &w.prev to pthread_sigmask does not
 	// force w to the heap — the block mask below already proves that, being
@@ -138,10 +128,8 @@ type preemptWindow struct {
 	// the mask is that thread's property and restoring it on another would fix
 	// nothing and clobber a stranger. See the file header.
 	//
-	// The price is two gettid calls per window — raw syscalls, no scheduler
-	// involvement, no allocation. Measured on a 20-core Azure VM with go1.26.5:
-	// about 100 ns per Scrub on an empty fn (406 to 510 ns on the legacy path,
-	// 197 to 300 ns under runtimesecret), allocations unchanged at zero.
+	// The price is two gettid calls per window, about 100 ns together on the
+	// machine it was measured on.
 	tid int
 
 	// active records that the mask was actually changed, so restore on a failed

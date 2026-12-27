@@ -17,11 +17,10 @@ type bigMarshaler struct{ s string }
 func (b bigMarshaler) MarshalText() ([]byte, error) { return []byte(b.s), nil }
 
 // TestRender_CapBoundsASingleLargeValue pins that the render cap applies to
-// one value, not only to the sum of many: a []byte, a String() result and a
-// MarshalText result larger than the cap used to be copied into the builder
-// whole, and only then truncated by the Sanitizer — a 100 MB slice logged
-// through the handler cost two more copies of itself before it was cut to
-// 4 KiB.
+// one value, not only to the sum of many: a []byte, a String() result or a
+// MarshalText result larger than the cap must not be copied into the builder
+// whole and only then truncated by the Sanitizer. Logging a 100 MB slice would
+// otherwise cost two more copies of it.
 func TestRender_CapBoundsASingleLargeValue(t *testing.T) {
 	t.Parallel()
 	h := NewHandler(nil, nil)
@@ -51,9 +50,9 @@ func TestRender_CapBoundsASingleLargeValue(t *testing.T) {
 }
 
 // TestRender_CapBoundsManyMembers is the cap over the other axis: many small
-// members, each with a name. The names of a map with a great many keys, or of
-// a slice of small structs, used to be written past the cap in full even
-// though every value after it was skipped.
+// members, each with a name. Once the cap is reached the names must stop as
+// well as the values, or a map with a great many keys, or a slice of small
+// structs, would write past it.
 func TestRender_CapBoundsManyMembers(t *testing.T) {
 	t.Parallel()
 	h := NewHandler(nil, nil)

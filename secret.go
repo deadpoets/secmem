@@ -1,11 +1,10 @@
 // secret.go implements Secret, the leak-safe value type for raw tokens,
-// passwords, and API keys (DESIGN cross-cutter A).
+// passwords, and API keys.
 //
-// The redaction methods are IMPLEMENTED, not omitted: fmt and encoding/json
-// reflect into struct fields, so a type without String/GoString/Marshal*
-// methods leaks its contents the moment someone logs the enclosing struct.
-// Every formatting and marshalling path returns the fixed "[REDACTED]"
-// sentinel instead.
+// The redaction methods are IMPLEMENTED, not omitted, so that a formatted or
+// marshalled Secret reads "[REDACTED]" rather than as an empty object or a
+// pointer value. The contents are never at stake: the struct holds only a
+// pointer, and nothing fmt or encoding/json reflects into reaches the region.
 
 package secmem
 
@@ -60,8 +59,9 @@ type Secret struct {
 // As with [NewBuffer], b is wiped whether this call succeeds or fails.
 //
 // Errors are those of [NewBuffer]: empty input, allocation or mlock failure,
-// and [ErrNoSecureMemory] on platforms without secure memory unless
-// [WithInsecureFallback] is passed.
+// [ErrNoSecureMemory] on platforms without secure memory unless
+// [WithInsecureFallback] is passed, and [ErrWiped] if [WipeAllSecrets] ran
+// during the construction.
 func NewSecret(b []byte, opts ...Option) (Secret, error) {
 	buf, err := NewBuffer(b, opts...)
 	if err != nil {
@@ -74,7 +74,8 @@ func NewSecret(b []byte, opts ...Option) (Secret, error) {
 // the duration of fn and must not be retained — see [SecureBuffer.WithBytes]
 // for the full borrowing contract (locking, non-reentrancy).
 //
-// Returns [ErrDestroyed] on a zero-value or destroyed Secret.
+// Returns [ErrDestroyed] on a zero-value or destroyed Secret, and [ErrWiped],
+// which wraps it, after [WipeAllSecrets].
 func (s Secret) WithBytes(fn func([]byte)) error {
 	return s.buf.WithBytes(fn)
 }

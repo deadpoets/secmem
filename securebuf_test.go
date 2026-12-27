@@ -13,8 +13,7 @@ import (
 	"time"
 )
 
-// TestSecureBuffer_New verifies basic construction, size reporting, and that
-// the buffer is writable.
+// TestSecureBuffer_New verifies basic construction and size reporting.
 func TestSecureBuffer_New(t *testing.T) {
 	t.Parallel()
 
@@ -37,7 +36,8 @@ func TestSecureBuffer_New(t *testing.T) {
 	}
 }
 
-// TestSecureBuffer_NewEmpty verifies the zero-filled empty constructor.
+// TestSecureBuffer_NewEmpty verifies the empty constructor: the length, and that
+// the contents are zero.
 func TestSecureBuffer_NewEmpty(t *testing.T) {
 	t.Parallel()
 
@@ -127,8 +127,8 @@ func TestSecureBuffer_IsDestroyed(t *testing.T) {
 	}
 }
 
-// TestSecureBuffer_ErrDestroyed verifies that methods return ErrDestroyed
-// after the buffer is destroyed.
+// TestSecureBuffer_ErrDestroyed verifies that ReadOnly and ReadWrite return
+// ErrDestroyed after the buffer is destroyed.
 func TestSecureBuffer_ErrDestroyed(t *testing.T) {
 	t.Parallel()
 
@@ -143,7 +143,7 @@ func TestSecureBuffer_ErrDestroyed(t *testing.T) {
 		t.Fatalf("Destroy: %v", err)
 	}
 
-	// ReadOnly / ReadWrite must return ErrDestroyed after Destroy.
+	// Both directions of the protection change refuse.
 	if gotErr := buf.ReadOnly(); !errors.Is(gotErr, ErrDestroyed) {
 		skipIfLockRefused(t, gotErr)
 		t.Errorf("ReadOnly() after Destroy = %v, want ErrDestroyed", gotErr)
@@ -244,8 +244,8 @@ func TestSecureBuffer_NilSafe(t *testing.T) {
 	}
 }
 
-// TestErrDestroyed_Sentinel verifies ErrDestroyed is a distinct error and
-// satisfies errors.Is expectations.
+// TestErrDestroyed_Sentinel verifies that ErrDestroyed is matched by identity:
+// an error that only repeats its text does not satisfy errors.Is.
 func TestErrDestroyed_Sentinel(t *testing.T) {
 	t.Parallel()
 
@@ -355,10 +355,7 @@ func TestTruncate_DoesNotModifyRaw(t *testing.T) {
 }
 
 // TestDestroy_StopsCleanup verifies that an explicit Destroy prevents the
-// AddCleanup safety-net from firing on GC. The absence of a crash after
-// forcing GC on a destroyed buffer is the assertion — if Stop() did not work,
-// the cleanup would call secureWipeSlice/freeSecretMem on an already-freed
-// region, causing a crash or data race caught by the race detector.
+// AddCleanup safety net from firing on GC.
 func TestDestroy_StopsCleanup(t *testing.T) {
 	// Not parallel: it reads the default logger's output. A cleanup that
 	// Destroy failed to stop does no damage (it finds its registration gone),
@@ -544,8 +541,8 @@ func BenchmarkNewDestroy(b *testing.B) {
 }
 
 // BenchmarkWithBytesErr measures the overhead of the bufferRWLock rLock/rUnlock
-// cycle per WithBytesErr call. The callback is a no-op so the result isolates
-// lock acquisition cost (sync.Cond-based vs the old sync.RWMutex baseline).
+// cycle per WithBytesErr call. The callback is a no-op, so what is left is the
+// lock and the register clear that ends every borrow.
 func BenchmarkWithBytesErr(b *testing.B) {
 	buf, err := NewEmptyBuffer(32)
 	if err != nil {
@@ -599,9 +596,9 @@ func janitorRegionCount() int {
 }
 
 // TestNewBuffer_WipesInputOnFailure pins the constructor contract on its error
-// paths. The doc warns that raw is zeroed and must not be reused; wiping only on
-// success left the caller's plaintext in an ordinary heap slice they had just
-// been told was gone, so they would not wipe it themselves.
+// paths. The doc says that raw is zeroed. Wiping it only on success would leave
+// the caller's plaintext in an ordinary heap slice that they have been told is
+// gone and so would not wipe themselves.
 //
 // Driven through an allocation the lock budget refuses, which is the only error
 // path reachable without a platform that lacks secure memory: gateInsecure keys

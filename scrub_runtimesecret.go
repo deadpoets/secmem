@@ -9,9 +9,11 @@ package secmem
 
 import "runtime/secret"
 
-// Scrub runs fn with runtime-backed secret hygiene (runtime/secret): the registers and stack
-// used by fn's entire call tree are erased before Scrub returns, and heap
-// allocations made by fn are erased once the GC observes they are unreachable.
+// Scrub runs fn with runtime-backed secret hygiene (runtime/secret): the
+// registers and stack used by fn's entire call tree are erased before Scrub
+// returns, and heap allocations made by fn are erased once the GC observes they
+// are unreachable. Before that they are ordinary memory: Scrub does not hide
+// anything while fn runs.
 //
 // Use it to wrap the "toxic-waste" trees that SecureBuffer cannot reach —
 // decrypt (AEAD open), KDF derivation (Argon2/HKDF), and signing — so the
@@ -25,9 +27,12 @@ import "runtime/secret"
 // grown allocations, copy the result into a caller-allocated buffer to avoid
 // the GC tracking/erase overhead described in runtime/secret.Do.
 //
-// Constraints (inherited from runtime/secret.Do): fn should be allocation-light
-// and goroutine-free, and erasure does NOT extend to globals written by fn or
-// to goroutines fn spawns. Panics from fn propagate (as if from Scrub).
+// Constraints (inherited from runtime/secret.Do): fn should be
+// allocation-light, and erasure does NOT extend to globals written by fn. Built
+// with Go 1.26 it does not extend to goroutines fn spawns either; since Go 1.27
+// such a goroutine is erased as if it ran in a call to Do of its own. Panics
+// from fn propagate (as if from Scrub). If fn calls runtime.Goexit, erasure can
+// be delayed by deferred calls higher up the stack.
 //
 // One constraint of Scrub's own: fn must leave runtime.LockOSThread balanced.
 // Scrub pins the goroutine to its OS thread for the window and blocks the
@@ -44,11 +49,11 @@ func Scrub(fn func()) {
 	if fn == nil {
 		return
 	}
-	// Even here, block the asynchronous register dump for the window:
-	// runtime/secret erases registers and heap on the way OUT, but an
-	// asyncPreempt landing mid-flight has already copied the live register file
-	// onto the stack at an arbitrary instruction. Suppressing it removes that
-	// copy rather than erasing after the fact.
+	// The runtime refuses asynchronous preemption inside secret.Do itself
+	// (isAsyncSafePoint in runtime/preempt.go), so what blocking the signals
+	// adds here is that the kernel does not save the registers to the signal
+	// stack in order to deliver one. It also keeps both Scrub implementations
+	// the same shape.
 	var window preemptWindow
 	suppressAsyncPreempt(&window)
 	defer window.restore()

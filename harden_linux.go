@@ -13,7 +13,7 @@ import (
 // hardenProcess applies Linux process hardening via prctl(2).
 //
 // Applied in order:
-//  1. PR_SET_DUMPABLE=0 — disables /proc/self/core and ptrace attach
+//  1. PR_SET_DUMPABLE=0 — disables core dumps and unprivileged ptrace attach
 //  2. PR_SET_NO_NEW_PRIVS=1 on every thread — prevents privilege escalation
 //     via setuid/capabilities
 //  3. seccomp BPF — reserved; not yet implemented (needs a per-binary policy)

@@ -26,20 +26,16 @@ const inheritedIgnoreChildEnv = "SECMEM_TEST_INHERITED_IGNORE_CHILD"
 // `cmd &` in a non-interactive shell script gives its child. It creates a
 // buffer, installs the default termination wipe, and waits.
 //
-// Measured before the fix: the child reported SIGINT ignored at start, the
-// wipe ran on the signal (the buffer was zeroed), the re-raise "succeeded"
-// — kill(2) accepts a signal the kernel then discards — and the child ran on
-// for as long as it liked, every secret gone,
-// exiting normally with status 0. That is the state WipeAllSecrets does not
-// support and that the installer's documentation said only Windows could
-// reach.
+// The hazard: the wipe runs on the signal, the re-raise "succeeds" — kill(2)
+// accepts a signal the kernel then discards — and the process runs on with every
+// secret gone. That is the state WipeAllSecrets does not support.
 //
-// With the fix the installer records the inherited ignore before Notify and
-// exits the process itself, with the same status it uses on Windows for the
-// same reason. The child's own output carries the two facts the assertion
-// rests on: that SIGINT really was inherited as ignored (or the test would be
-// proving nothing), and that the handler was installed before the parent
-// signalled (or the signal would be discarded before Notify ever saw it).
+// So the installer records the inherited ignore before Notify and exits the
+// process itself, with the same status it uses on Windows for the same reason.
+// The child's own output carries the two facts the assertion rests on: that
+// SIGINT really was inherited as ignored (or the test would be proving nothing),
+// and that the handler was installed before the parent signalled (or the signal
+// would be discarded before Notify ever saw it).
 func TestInstallTerminationWipe_InheritedIgnoredSignalStillExits(t *testing.T) {
 	if os.Getenv(inheritedIgnoreChildEnv) == "1" {
 		inheritedIgnoreChild()

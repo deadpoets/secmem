@@ -7,10 +7,12 @@ import "sync"
 type HardenLevel int
 
 const (
-	// HardenNone means no hardening was applied (unsupported platform or unavailable).
+	// HardenNone means no hardening was applied.
 	HardenNone HardenLevel = 0
 
-	// HardenNoDump indicates PR_SET_DUMPABLE=0 was set — core dumps disabled.
+	// HardenNoDump indicates Linux PR_SET_DUMPABLE=0 was set: the kernel writes
+	// no core dump of the process, and other processes of the same user can
+	// neither attach with ptrace nor read /proc/<pid>/mem.
 	HardenNoDump HardenLevel = 1 << 0
 
 	// HardenNoNewPriv indicates PR_SET_NO_NEW_PRIVS=1 was set on every thread
@@ -31,14 +33,16 @@ const (
 	HardenNoDynamicCode HardenLevel = 1 << 3
 )
 
-// HardenProcess applies process-level hardening mitigations.
-// Returns the bitmask of mitigations that were successfully applied.
+// HardenProcess applies process-level hardening mitigations and returns the
+// bitmask of those that were applied. If one fails it returns the error at once,
+// together with the ones applied before it; later ones are then not attempted.
 //
-// Call this early in main() before any secret loading or privilege
-// acquisition. Applied per platform:
+// It affects the whole process, so it is never called implicitly. Call it early
+// in main() before any secret is loaded. Applied per platform:
 //
 //   - Linux: PR_SET_DUMPABLE=0 (no core dumps, no ptrace attach by
-//     non-privileged peers) and PR_SET_NO_NEW_PRIVS=1. no_new_privs is a
+//     non-privileged peers; a process with CAP_SYS_PTRACE is not stopped, and
+//     an execve resets the flag) and PR_SET_NO_NEW_PRIVS=1. no_new_privs is a
 //     per-thread attribute, so it is set on every thread of the process. A
 //     binary that links cgo cannot do that (the Go runtime does not own
 //     threads C code started): there it is set on the calling thread only,
@@ -84,18 +88,15 @@ func DisableCoreDumps() error {
 // EnsureMemlockLimit raises the locked-memory budget to at least bytes,
 // returning the value actually achieved.
 //
-// Each SecureBuffer locks its page-rounded size (typically 4 KiB minimum). On
-// Linux, a buffer backed by memfd_secret also locks its two guard pages,
-// because the kernel charges the whole secretmem mapping, so a one-page
-// secret costs three pages there. Current systemd-based distributions default
-// the limit to 8 MiB: 2048 one-page buffers on the mmap+mlock tier, but about
-// 680 where memfd_secret is live. Once less than one memfd_secret buffer's
-// budget is left, an allocation falls back to mmap+mlock, which
-// [SecureBuffer.Capabilities] reports. The older raw kernel default of 64 KiB
-// allows only a handful. Do not design against any of these numbers: read the
-// runtime limit. A server holding one buffer per live
-// secret can hit whichever ceiling applies; call EnsureMemlockLimit once at
-// startup, before the first allocation.
+// Each SecureBuffer locks its page-rounded size (typically 4 KiB minimum), and
+// on Linux kernels that charge a whole secretmem mapping, a buffer backed by
+// memfd_secret is charged for its two guard pages too. The package
+// documentation, "RLIMIT_MEMLOCK budget", has the arithmetic. A memfd_secret
+// allocation that does not fit falls back to mmap+mlock, which
+// [SecureBuffer.Capabilities] reports. Do not design against a remembered
+// number: read the runtime limit. A server holding one buffer per live secret
+// can hit the ceiling; call EnsureMemlockLimit once at startup, before the
+// first allocation. It never lowers the budget.
 //
 // # It disarms an implicit guard
 //

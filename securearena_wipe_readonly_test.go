@@ -8,16 +8,13 @@ import (
 
 // TestArena_EmergencyWipeOnReadOnlySlab pins how a read-only slab and the
 // emergency wipe compose. The janitor restores write access to wipe and
-// deliberately leaves the slab that way (so a slot acquired before the wipe
-// can still be released without faulting), but the arena's own readOnly flag
-// used to stay set: Release then refused with ErrReadOnly for a protection
-// that was no longer in force, and the slot could never be returned. And
-// ReadOnly() was still accepted on the dead slab, re-protecting a page the
-// janitor had deliberately left writable so that pre-wipe slots could be
-// released — which, now that Release no longer defers to the stale flag,
-// would have made that release a write to a PROT_READ page.
+// deliberately leaves the slab that way, so that a slot acquired before the wipe
+// can still be released without faulting. Two things follow. Release must not go
+// by the arena's own readOnly flag, which still says read-only, or the slot
+// could never be returned. And ReadOnly must be refused on the dead slab, or it
+// would re-protect the pages that Release is about to write.
 //
-// Now: after WipeAllSecrets, ReadOnly and ReadWrite refuse with ErrWiped like
+// So after WipeAllSecrets, ReadOnly and ReadWrite refuse with ErrWiped like
 // every other state change on a dead object, and Release on a slot acquired
 // before the wipe succeeds.
 func TestArena_EmergencyWipeOnReadOnlySlab(t *testing.T) {

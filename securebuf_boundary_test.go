@@ -87,9 +87,8 @@ func TestTruncate_PastEnd(t *testing.T) {
 	}
 }
 
-// TestTruncate_EmptyTail_NoWipeNeeded verifies that Truncate(len) (empty tail)
-// returns nil without error. This covers the len(tail) > 0 guard: a mutation
-// changing > to >= would attempt to wipe a zero-length slice (harmless but wrong).
+// TestTruncate_EmptyTail_NoWipeNeeded verifies that Truncate(len), whose tail is
+// empty, returns nil and leaves the length alone.
 func TestTruncate_EmptyTail_NoWipeNeeded(t *testing.T) {
 	t.Parallel()
 	const size = 16
@@ -167,9 +166,8 @@ func TestNewEmptyBuffer_SizeZero(t *testing.T) {
 	}
 }
 
-// TestNewEmptyBuffer_SizeOne verifies that size=1 succeeds. This is the valid
-// lower boundary: a mutation changing <= to < would still accept 1, but
-// changing <= to == 0 would accept only 0, so this covers the shape.
+// TestNewEmptyBuffer_SizeOne verifies that size=1, the valid lower boundary,
+// succeeds.
 func TestNewEmptyBuffer_SizeOne(t *testing.T) {
 	t.Parallel()
 	buf, err := NewEmptyBuffer(1)
@@ -229,8 +227,8 @@ func TestSetByteAt_ExactLastIndex(t *testing.T) {
 	}
 }
 
-// TestCopyOut_ExactLastValidOffset verifies Read at offset=len-1 (1 byte available)
-// returns 1 byte, and at offset=len returns an error.
+// TestCopyOut_ExactLastValidOffset verifies that CopyOut at offset=len-1 returns
+// the 1 byte available there, and at offset=len returns an error.
 func TestCopyOut_ExactLastValidOffset(t *testing.T) {
 	t.Parallel()
 	const size = 8
@@ -256,7 +254,7 @@ func TestCopyOut_ExactLastValidOffset(t *testing.T) {
 	}
 }
 
-// TestCopyIn_ExactLastValidOffset verifies Write at offset=len-1 and offset=len.
+// TestCopyIn_ExactLastValidOffset verifies CopyIn at offset=len-1 and offset=len.
 func TestCopyIn_ExactLastValidOffset(t *testing.T) {
 	t.Parallel()
 	const size = 8

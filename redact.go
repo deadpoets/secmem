@@ -1,24 +1,23 @@
 // redact.go makes SecureBuffer, SecureArena, and ArenaSlot redact themselves
 // under every formatting and logging path.
 //
-// Without this, fmt reflects into the guarded, mmap'd struct — and rather than
-// dumping plaintext, it hits a hardware fault reflecting past the guard pages:
-// fmt.Printf("%v", buf), slog.Any("k", buf), %s, %+v, %#v, and %x all crash the
-// process. Implementing fmt.Formatter routes every verb through the same fixed
-// redaction; Stringer/GoStringer/slog.LogValuer cover the non-fmt callers (the
-// standard log package, an error wrapped with %w whose %v chain includes a
-// buffer, ...).
+// Each of these types reaches its state through a pointer, so reflection prints
+// an address rather than the contents; the methods make the output say what it
+// is.
+// Implementing fmt.Formatter routes every fmt verb through the same fixed
+// redaction; Stringer, GoStringer and slog.LogValuer cover callers that look for
+// those. In an unexported struct field fmt cannot call any of them and prints
+// the pointer value.
 //
 // The redaction is the fixed "[REDACTED]" constant already used by [Secret] —
 // it reads no fields, so it never locks, never touches the guarded region, and
 // is safe to call even from inside a WithBytes/WithBytesErr callback.
 //
 // All three use VALUE receivers so both the pointer and an accidental
-// dereference redact — a value copy would otherwise escape these
-// pointer-receiver-only APIs and fall through to raw reflection. The methods
-// read no fields, and the copy a value receiver makes is cheap and harmless:
-// SecureBuffer and SecureArena are one pointer to their shared state (a copy
-// is an alias, see their type docs), and an ArenaSlot is a handle.
+// dereference redact. The methods read no fields, and the copy a value receiver
+// makes is cheap and harmless: SecureBuffer and SecureArena are one pointer to
+// their shared state (a copy is an alias, see their type docs), and an
+// ArenaSlot is a handle.
 
 package secmem
 
@@ -37,7 +36,7 @@ func (s SecureBuffer) String() string { return redacted }
 func (s SecureBuffer) GoString() string { return redacted }
 
 // Format implements [fmt.Formatter], so every verb (%v, %s, %x, %+v, %#v, ...)
-// emits the redaction instead of reflecting into the guarded struct.
+// emits the redaction instead of reflecting into the struct.
 func (s SecureBuffer) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
 
 // LogValue implements [slog.LogValuer], so slog.Any("key", buf) redacts.

@@ -50,8 +50,7 @@ func (oddSignal) String() string { return "odd" }
 func (oddSignal) Signal()        {}
 
 // TestInstallTerminationWipe_ToleratesNonSyscallSignal pins that a caller's
-// own os.Signal implementation is accepted, as it was before the
-// inherited-ignore record existed.
+// own os.Signal implementation is accepted without a panic.
 func TestInstallTerminationWipe_ToleratesNonSyscallSignal(t *testing.T) {
 	uninstall := InstallTerminationWipeNoExit(oddSignal{tags: []string{"x"}}, syscall.SIGTERM)
 	uninstall()

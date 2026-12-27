@@ -3,16 +3,18 @@
 // keyring.go holds the agent's keys. This is the file that earns the word
 // "hardened" in the directory name; the policy it enforces is:
 //
-//  1. Private key material lives ONLY in secmem.SecureBuffer — off the Go
+//  1. Private key material is kept only in secmem.SecureBuffer — off the Go
 //     heap, mlocked (memfd_secret where the kernel offers it), guard-paged,
-//     canaried, excluded from dumps, wiped on Destroy.
+//     canaried, excluded from core dumps, wiped on Destroy. Two things
+//     pass outside one: the wire message a key arrives in, which main.go
+//     wipes, and the copies an ECDSA signature makes when
+//     -allow-heap-transients admits it, which nothing wipes.
 //
 //  2. Keys are SEALED whenever the agent is not actively signing. A sealed
 //     buffer is PROT_NONE — a read primitive anywhere in the process
 //     faults instead of disclosing the key — and its contents are
-//     ciphertext. The unsealed
-//     window is the microseconds of one signature, under the keyring lock.
-//     This is the "dormant-key pattern" from secmem's own test suite.
+//     ciphertext. The unsealed window is one signature, under the keyring
+//     lock. This file calls that the dormant-key pattern.
 //
 //  3. The agent-protocol LOCK passphrase is never stored. Locking stores
 //     an Argon2id derivation (RFC 9106 parameters) in a SecureBuffer;
@@ -520,7 +522,8 @@ func (k *Keyring) Unlock(passphrase []byte) error {
 
 // DestroyAll wipes every key and the lock state, and marks the keyring
 // unusable. Called on shutdown; secmem's termination-wipe handler is the
-// backstop if the process dies without reaching this.
+// backstop for a SIGINT or SIGTERM that ends the process before this runs.
+// A SIGKILL or a crash runs neither; the kernel then reclaims the pages.
 func (k *Keyring) DestroyAll() {
 	k.mu.Lock()
 	defer k.mu.Unlock()

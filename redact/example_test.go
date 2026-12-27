@@ -24,9 +24,9 @@ func ExampleCommonProviderRules() {
 	// Output: token is [REDACTED:github_pat]
 }
 
-// Handler wraps any slog.Handler so every log line is scrubbed automatically —
-// the whole-logger backstop for a secret that slips into a message or an
-// error.
+// Handler wraps any slog.Handler and passes every record's message and
+// attributes through a Sanitizer: a backstop for a secret that slips into a
+// message or an error. It catches the shapes the rules know, not every secret.
 func ExampleNewHandler() {
 	var buf bytes.Buffer
 	inner := slog.NewTextHandler(&buf, &slog.HandlerOptions{

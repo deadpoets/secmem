@@ -1,17 +1,16 @@
-// vecclear_amd64.s — vector-register clear for the AMD64 Scrub window.
-// Prototypes and the reasoning live in vecclear_amd64.go.
+// vecclear_amd64.s — vector- and general-purpose-register clears for the AMD64
+// Scrub window. Prototypes and the reasoning live in vecclear_amd64.go.
 //
 // Every routine is NOSPLIT with an empty frame: no stack is touched, so the
 // clear cannot itself leave a spill behind, and no stack-growth check can move
 // the goroutine between fn's return and the clear.
 //
-// Intel SDM references:
-//   VZEROALL — Vol. 2C §5-568  Zeroes YMM0–YMM15; in 64-bit mode on an
-//              AVX-512 part the full ZMM0–ZMM15 width. Requires AVX.
-//   VPXORQ   — Vol. 2C §5-449  EVEX-encoded XOR; a register with itself is
-//              the canonical zeroing idiom and touches nothing else.
-//              Requires AVX-512F.
-//   PXOR     — Vol. 2B §4-403  SSE2 XOR; the amd64 baseline.
+// The instructions (Intel SDM Vol. 2):
+//   VZEROALL — zeroes YMM0–YMM15; on an AVX-512 part the full ZMM0–ZMM15
+//              width. Requires AVX.
+//   VPXORQ   — EVEX-encoded XOR; a register with itself is the canonical
+//              zeroing idiom and touches nothing else. Requires AVX-512F.
+//   PXOR     — SSE2 XOR; the amd64 baseline.
 
 #include "textflag.h"
 

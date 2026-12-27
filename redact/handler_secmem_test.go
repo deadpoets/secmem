@@ -7,17 +7,13 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// TestHandler_SecmemTypesInUnexportedFieldsNeverReachTheSink is the regression
-// test for the defect that motivated the unexported-field rule, run against the
-// real types. Before the rule, logging a struct that held a *SecureBuffer in an
-// unexported field through this handler either killed the process — the walk
-// printed the buffer's data field byte by byte, then indexed region.outer,
-// whose first element is the PROT_NONE guard page — or, for a secret large
-// enough to hit the render cap first, wrote the secret to the sink as decimal
-// numbers. The stdlib handler alone printed a harmless pointer address.
+// TestHandler_SecmemTypesInUnexportedFieldsNeverReachTheSink runs the
+// unexported-field rule against the real types. A walk that followed the
+// pointer inside a SecureBuffer would print the secret as decimal numbers, or
+// read the PROT_NONE guard page and kill the process.
 //
-// If the rule regresses, this test does not fail gracefully: the binary dies
-// with an unrecoverable fault, which is the correct signal for what it guards.
+// If the rule regresses, this test may therefore not fail gracefully: the
+// binary can die with an unrecoverable fault.
 //
 // The insecure fallback is requested so the test also runs on a platform with
 // no lockable memory; there is no guard page there, but the bytes would still

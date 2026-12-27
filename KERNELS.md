@@ -1,12 +1,16 @@
 # Linux kernel verification log
 
-secmem's most security-critical code path — one `memfd_secret` mapping whose
-edge pages are left `PROT_NONE` as guards — depends on kernel behavior that
-no API stability promise covers beyond the syscall itself. This log records
-every kernel the suite has actually been **executed** on, so the guarantee
-matrix cites evidence, not assumption. Rows recorded before the fix for
-failed-allocation cleanup verified the earlier construction, which mapped the
-file `MAP_FIXED` into an anonymous `PROT_NONE` reservation.
+Every Linux kernel the test suite has been run on, with the result. The parts of
+secmem that matter most depend on kernel behaviour, so this log records what was
+executed rather than what should work. `memfd_secret` is the system call that
+hides memory from every other process; "secretmem" is the kernel's name for the
+feature.
+[ENVIRONMENTS.md](ENVIRONMENTS.md#is-memfd_secret-live-and-how-to-turn-it-on)
+says how to turn it on. Rows older than v1.0.0-rc.3 tested an earlier way of
+building the `memfd_secret` mapping.
+
+The newest row is for v1.0.0-rc.3. No row has been recorded for a later release;
+CI runs the suite on GitHub's Ubuntu runners for every change.
 
 ## What a row means
 
@@ -26,9 +30,9 @@ security proofs beyond unit tests:
 3. **canary** — an in-mapping overflow is detected on Destroy/Release
    ([guard_canary_test.go](guard_canary_test.go))
 
-**secretmem** = whether `memfd_secret(2)` was live (`CONFIG_SECRETMEM=y`, not
-blocked by lockdown) — i.e. the L4 path itself was exercised, not only the
-mmap+mlock (L3) fallback, whose guards and canaries every row verifies.
+**secretmem** = whether `memfd_secret(2)` worked on that machine, so that the
+isolated tier itself was exercised and not only the fallback to `mmap` and
+`mlock`, whose guards and canaries every row verifies.
 
 ## v1.0.0-rc.3 — verified kernels
 
@@ -105,16 +109,19 @@ Twelve rows — the full table is in this file's git history — covered amd64
 kernels 5.10 → 7.0.8 plus a custom 7.1.3 mainline build (Hetzner cx23 across
 Debian 11/12, Rocky 9, Ubuntu 24.04, Fedora 44; WSL2; a local Hyper-V VM) and
 arm64 6.8 → 6.17 on OCI Ampere A1.Flex (Ubuntu 22.04/24.04, Oracle Linux 9/10
-UEK). All PASS. The durable finding: **`secretmem` availability is a
-kernel-config property, not a version.** Debian 12 (6.1) and Rocky 9 (5.14)
-ship without `CONFIG_SECRETMEM`; Oracle Linux 9's UEK 6.12 has it live while
-OL10's same-version UEK reports fallback. Kernel version alone never
-guarantees the L4 path — the library reports the truth per allocation.
+UEK). All PASS.
+
+Debian 12 (6.1), Rocky Linux 9 (5.14) and Oracle Linux 10 (UEK 6.12) ran on the
+fallback tier. **Corrected 2026-12-27:** this page used to say that the first two
+kernels ship without `CONFIG_SECRETMEM`. Both have it, but before Linux 6.5 it is
+off unless the kernel is booted with `secretmem.enable=y`. Booted that way in QEMU,
+with a small test program and not the suite, both kernels provide `memfd_secret`.
+Their results stay valid for the tier they ran on. Why Oracle Linux 10 fell
+back, when Oracle Linux 9's UEK of the same version did not, was not established.
 
 ## arm64: `CONFIG_SECRETMEM=y` is not enough — `can_set_direct_map()` gates it
 
-The pre-release finding above ("availability is a kernel-config property, not a
-version") has a sharper form on arm64, measured 2026-08-06 on an **NVIDIA
+On arm64 a second condition applies, measured 2026-08-06 on an **NVIDIA
 Jetson Orin Nano (Tegra 234, Cortex-A78AE, kernel 6.8.12-1021-tegra)**:
 
 | Fact | Value |
@@ -131,12 +138,11 @@ needs that map to be splittable at page granularity. On arm64
 `can_set_direct_map()` is true only when `rodata_full` is on, or
 `DEBUG_PAGEALLOC` is on, or KFENCE needs it. This kernel has none of the three,
 so secretmem disables itself at init and the syscall reports `ENOSYS` **even
-though `CONFIG_SECRETMEM=y`** — the config symbol everyone greps for is present
-and the feature is still inert.
+though `CONFIG_SECRETMEM=y`**.
 
 The practical consequences:
 
-- **Do not infer the L4 path from `CONFIG_SECRETMEM`, or from `uname -r`.**
+- **Do not infer `memfd_secret` from `CONFIG_SECRETMEM`, or from `uname -r`.**
   6.8.12 is comfortably past 5.14 and the symbol is compiled in; the path is
   still unavailable. Only the syscall's own answer settles it, which is what
   `Probe()` and `SecureBuffer.Capabilities()` report.
@@ -172,32 +178,26 @@ What the design isolates, stated as the comparison it came from:
   in-process): 8 MiB → exactly 2048, 1 MiB → exactly 256, same hardware and
   binary. Stronger than either cross-box pair, since nothing else moves.
 
-The ceiling is exactly `RLIMIT_MEMLOCK / pagesize`, with no other term, and it
-holds across both allocation tiers — the Jetson reaches it through mmap+mlock,
-the Renegade through memfd_secret. Behaviour at the ceiling was clean on all
-three: a real `ENOMEM` from `mlock`, no panic, `VmLck` rising by exactly one
-page per buffer (so no silent fallback to unlocked pages), nothing left
-half-locked by the failing allocation, and the entire budget returned to the
-baseline after `Destroy`.
+In these runs the ceiling was exactly `RLIMIT_MEMLOCK / pagesize` on both
+allocation tiers. That still holds for mmap+mlock. For `memfd_secret` it now
+depends on the kernel, because the guard pages have since become part of the
+secretmem mapping:
 
-> **Superseded for the memfd_secret tier.** These measurements predate the fix
-> that maps the guard pages as part of the secretmem mapping. The kernel
-> charges that whole mapping, so a one-page memfd_secret buffer now costs three
-> pages and the ceiling there is about `RLIMIT_MEMLOCK / (3 × pagesize)`. The
-> mmap+mlock figures are unchanged.
+- a kernel that charges the mapping at `mmap` counts three pages for a one-page
+  buffer, so the ceiling is about `RLIMIT_MEMLOCK / (3 × pagesize)`;
+- a kernel with "mm/secretmem: properly account locked pages" (mainline
+  97d34aa65c29, September 2026, backported to stable kernels) charges a page when
+  it is first faulted, so the buffer costs one page. The charge is per user,
+  `CAP_IPC_LOCK` does not lift it, and a fault over the limit is a `SIGBUS`. The
+  mapping is not `VM_LOCKED` there, so `lo` is absent from its `VmFlags`; the
+  pages stay unevictable.
 
-> **Kernel-dependent since 2026-11.** "mm/secretmem: properly account locked
-> pages" (mainline 97d34aa65c29, backported to stable kernels as a security
-> fix) stops charging the mapping at mmap and charges each page when it is
-> first faulted, per user, with no `CAP_IPC_LOCK` exemption and `SIGBUS` on a
-> fault over the limit. The guards are never faulted, so on such a kernel a
-> one-page memfd_secret buffer costs one page again. The secretmem VMA is no
-> longer `VM_LOCKED` there either, so `lo` is absent from its `VmFlags`; the
-> folios stay unevictable. First observed on GitHub's `ubuntu-latest` runners
-> when they moved to Ubuntu 26.04 with 7.0.0-1019-azure: the 7.0.0-1010-azure
-> row above predates the backport. The allocator now faults every page in
-> before returning a memfd_secret allocation, which makes an over-budget
-> request an error on both kinds of kernel.
+[ENVIRONMENTS.md](ENVIRONMENTS.md#privilege-and-the-memlock-budget--measured)
+says what secmem does about the second kind.
+
+Behaviour at the ceiling was clean on all three boxes: an `ENOMEM` from `mlock`,
+no panic, `VmLck` rising by one page per buffer, nothing left half-locked by the
+failing allocation, and the whole budget returned after `Destroy`.
 
 Kernel-recorded VMA flags were checked against `Capabilities` on all three
 rather than trusting that `madvise` returned 0: `lo` (VM_LOCKED), `dd`
@@ -207,12 +207,10 @@ take effect on a **secretmem** VMA on 6.18.35/arm64 and 7.0.0/amd64.
 
 Cache geometry, which the wipe's 64-byte flush stride depends on: every data
 and unified cache level reported a 64-byte line on all three boxes
-(Cortex-A78AE, Cortex-A53, x86_64). That assumption is now asserted by
-[wipe_cacheline_linux_test.go](wipe_cacheline_linux_test.go) rather than
-carried silently.
+(Cortex-A78AE, Cortex-A53, x86_64).
+[wipe_cacheline_linux_test.go](wipe_cacheline_linux_test.go) checks it.
 
-The same three boxes are where the `Scrub` window's two new layers were
-executed. Reported posture, verbatim from `Probe().String()`:
+What `Probe().String()` reported on each:
 
 | Box | `Capabilities` |
 |---|---|
@@ -226,14 +224,10 @@ line with the build's `GOOS/GOARCH`, and add the `vector-clear`, `gp-clear`
 and `destroy-quarantine` flags, plus `closed-at-rest` on a buffer built with
 `WithClosedAtRest` (listed only when on; `Probe` never reports it).
 
-`frame-scrub` is new on arm64: the stack-frame wipe was real assembly on amd64
-and a **no-op stub** on arm64 until this run, so every arm64 build without
-`GOEXPERIMENT=runtimesecret` reserved no headroom and erased no residue while
-reporting a `Scrub`. Both arm64 rows above execute the new
-[scrubframe_arm64.s](scrubframe_arm64.s) and its dead-stack proof — on an
-in-order Cortex-A53 and an out-of-order Cortex-A78AE. `preempt-suppress` is the
-SIGURG/SIGPROF block, checked against the kernel's own `SigBlk` for the calling
-thread on all three.
+Both arm64 rows execute [scrubframe_arm64.s](scrubframe_arm64.s) and its
+dead-stack proof, on an in-order Cortex-A53 and an out-of-order Cortex-A78AE.
+`preempt-suppress` is the SIGURG/SIGPROF block, checked against the kernel's own
+`SigBlk` for the calling thread on all three.
 
 ## Out-of-process extraction battery
 
@@ -268,11 +262,10 @@ It runs each stage a row is defined by the way CI runs it, through the same
 skip audit, and prints a stage table and a draft row. It needs the pinned Go,
 a C compiler, and passwordless sudo for the root lane and for lifting
 `RLIMIT_MEMLOCK` where CI lifts it; a stage it could not run is reported as
-not run, never as passed. For the counted proofs alone, with no toolchain on
-the target:
+not run, never as passed.
 
-The suite compiles to one self-contained binary; the target machine needs no
-Go toolchain:
+For the core tests and counted proofs alone, the suite compiles to one binary, and
+the target needs no Go toolchain:
 
 ```sh
 GOOS=linux GOARCH=amd64 go test -c -o secmem.test .   # or GOARCH=arm64

@@ -14,7 +14,7 @@
 //
 // Contrast with the common pattern this replaces:
 //
-//	hash, _ := argon2.IDKey(password, salt, ...)   // BAD: derivation on GC heap
+//	hash := argon2.IDKey(password, salt, ...)      // BAD: derivation on GC heap
 //	if bytes.Equal(hash, stored) { ... }           // BAD: not constant-time
 //	// ... and `password` is never wiped at all.
 //
@@ -128,8 +128,8 @@ func register(user string, password *secmem.SecureBuffer) error {
 		return err
 	}
 
-	// Derive straight into secure memory: the derivation never exists as
-	// a plain []byte the GC could copy or that could linger unwiped.
+	// Derive straight into secure memory. The hex record written below is a
+	// heap copy, made on purpose; it is what goes to disk.
 	derived, err := secmem.NewEmptyBuffer(keyLen)
 	if err != nil {
 		return err
@@ -178,8 +178,8 @@ func register(user string, password *secmem.SecureBuffer) error {
 func login(user string, password *secmem.SecureBuffer) error {
 	// Whether the user exists is decided here and acted on only at the very
 	// end: an unknown user gets the dummy record and the same derivation and
-	// comparison a real one gets, so the two refusals differ by one
-	// predictable branch, not by a 64 MiB Argon2id derivation.
+	// comparison a real one gets, so the two refusals differ by a
+	// file read and parse, not by a 64 MiB Argon2id derivation.
 	salt, stored, known, err := loadRecord(user)
 	if err != nil {
 		return err
@@ -252,15 +252,15 @@ var errPasswordNotEnded = errors.New("the input ended before the password did: e
 // readPassword reads one line from in into secure memory with terminal echo
 // disabled, a byte at a time.
 //
-// The obvious version leaks the password three times over:
+// The obvious version leaves three copies of the password behind:
 //
 //	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')  // 4 KiB buffer keeps a copy
-//	password := []byte(strings.TrimRight(line, "\r\n"))    // via two immutable strings
+//	password := []byte(strings.TrimRight(line, "\r\n"))    // the string, then a copy of it
 //
-// A Go string cannot be wiped and neither copy is reachable to try, so the
-// plaintext outlives the program's care by however long the GC takes. Reading
-// straight into a SecureBuffer keeps it in memory this program can erase, which
-// is the whole claim the example is making.
+// A Go string cannot be wiped, and the reader's buffer is not reachable to
+// try, so the plaintext outlives the program's care by however long the GC
+// takes. Reading straight into a SecureBuffer keeps it in memory this program
+// can erase, which is the whole claim the example is making.
 //
 // Raw mode also means the terminal edits nothing, so the keys a person uses
 // to fix a typo are handled here: backspace removes the last character (all

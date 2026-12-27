@@ -30,10 +30,10 @@ import (
 // On Windows, prefer [SecureBuffer.Seal] for a dormant key. A no-access page
 // there is not locked: VirtualLock does not survive PAGE_NOACCESS, so while a
 // closed-at-rest buffer is closed its PLAINTEXT is in pageable memory and can
-// be written to the pagefile. Seal encrypts the contents for that reason; this
-// option does not, which makes it a trade on Windows (inaccessible between
-// uses, but no longer locked) where on Linux and macOS, whose lock is
-// unaffected, it only adds protection.
+// be written to the pagefile. A sealed buffer is unlocked in the same way, but
+// what it leaves in the page is ciphertext. That makes this option a trade on
+// Windows (inaccessible between uses, but no longer locked) where on Linux and
+// macOS, whose lock is unaffected, it only adds protection.
 //
 // The option applies to SecureBuffer constructors. [NewArena] refuses it: an
 // arena's slots share pages, so one borrow would open all of them.

@@ -4,11 +4,11 @@ import "testing"
 
 // TestArena_ReuseIsFIFO pins the order slots come back in: a released slot
 // goes to the END of the free list, so it is the last to be handed out again.
-// The list used to be LIFO, which made the slot a caller had just released the
-// very next one acquired, by anyone: a slice wrongly retained from the old
-// tenant's callback then pointed at the new tenant's secret at once. FIFO
-// does not prevent that (see "No isolation between slots" on SecureArena), it
-// only puts every other free slot in between.
+// A LIFO list would make the slot a caller has just released the very next one
+// acquired, by anyone: a slice wrongly retained from the old tenant's callback
+// would point at the new tenant's secret at once. FIFO does not prevent that
+// (see "No isolation between slots" on SecureArena), it only puts every other
+// free slot in between.
 func TestArena_ReuseIsFIFO(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

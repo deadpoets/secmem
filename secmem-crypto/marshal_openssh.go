@@ -1,12 +1,12 @@
 // marshal_openssh.go is the egress: an Ed25519Signer rendered as an OpenSSH
 // private-key file, unencrypted or passphrase-protected, assembled entirely
-// inside SecureBuffers. Earlier versions went through ssh.MarshalPrivateKey
-// and encoding/pem, each of which builds heap intermediates around the key
-// (the marshal scratch, the padded key block, base64's 1 KiB encoder window)
-// that are unreachable and unwiped; the doc comment named that limit. The
-// container is now written in place by openssh_wire.go, so the only heap
-// objects a marshal creates hold public data or ciphertext — and, for the
-// encrypted form, the AES key schedule, which aeswipe.go clears.
+// inside SecureBuffers. It does not go through ssh.MarshalPrivateKey and
+// encoding/pem, because each builds heap intermediates around the key (the
+// marshal scratch, the padded key block, base64's 1 KiB encoder window) that
+// nothing outside them can wipe. The container is written in place by
+// openssh_wire.go, so the only heap objects a marshal creates hold public
+// data or ciphertext — and, for the encrypted form, the AES key schedule,
+// which aeswipe.go clears.
 
 package secmemcrypto
 
@@ -23,15 +23,16 @@ import (
 )
 
 // MarshalOpenSSHPrivateKey renders s as an unencrypted OpenSSH private-key
-// PEM file (the "-----BEGIN OPENSSH PRIVATE KEY-----" format ssh-keygen and
-// authorized_keys tooling expect) and returns it in a fresh SecureBuffer —
-// the caller owns it and must call Destroy. This is the egress point for
-// persisting a generated key: writing it to disk, registering it with a
-// cloud provider's SSH-key API, or handing it to another process. AsSSH
-// covers the complementary case — signing over a live connection without
-// ever exporting key material at all; use that when you don't actually need
-// a portable file. [Ed25519Signer.MarshalOpenSSHPrivateKeyWithPassphrase]
-// writes the same file passphrase-protected.
+// PEM file (the "-----BEGIN OPENSSH PRIVATE KEY-----" format ssh-keygen
+// writes and ssh reads) and returns it in a fresh SecureBuffer — the caller
+// owns it and must call Destroy. This is the egress point for persisting a
+// generated key: writing it to disk or handing it to another process.
+// Services that register an SSH key want the public half, which [AsSSH]
+// gives. AsSSH covers the complementary case — signing over a live connection
+// without ever exporting key material at all; use that when you don't
+// actually need a portable file.
+// [Ed25519Signer.MarshalOpenSSHPrivateKeyWithPassphrase] writes the same file
+// passphrase-protected.
 //
 // The file is assembled in place: the container is written into one
 // SecureBuffer straight from the seed buffer, and the PEM armour into the
@@ -54,14 +55,15 @@ func (s *Ed25519Signer) MarshalOpenSSHPrivateKey(comment string) (*secmem.Secure
 	return out, nil
 }
 
-// MarshalOpenSSHPrivateKeyWithPassphrase is [Ed25519Signer.MarshalOpenSSHPrivateKey]
-// with the private block encrypted under passphrase the way ssh-keygen does
-// by default: aes256-ctr with a key and IV from bcrypt_pbkdf at
-// [OpenSSHKDFRounds] rounds over a fresh 16-byte salt. ssh-keygen,
-// ssh-agent, x/crypto/ssh and [ParsePrivateKeyWithPassphrase] all open the
-// result. An empty passphrase is an error, not an unencrypted file.
-// [Ed25519Signer.MarshalOpenSSHPrivateKeyWithPassphraseParams] takes the
-// cost as an argument.
+// MarshalOpenSSHPrivateKeyWithPassphrase is
+// [Ed25519Signer.MarshalOpenSSHPrivateKey] with the private block encrypted
+// under passphrase with ssh-keygen's default cipher and KDF: aes256-ctr with
+// a key and IV from bcrypt_pbkdf at [OpenSSHKDFRounds] rounds over a fresh
+// 16-byte salt.
+// ssh-keygen, ssh-add, x/crypto/ssh and [ParsePrivateKeyWithPassphrase] all
+// open the result. An empty passphrase is an error, not an unencrypted file.
+// [Ed25519Signer.MarshalOpenSSHPrivateKeyWithPassphraseParams] takes the cost
+// as an argument.
 //
 // The KDF runs on this module's fork of bcrypt_pbkdf with its whole working
 // state in a SecureBuffer (see internal/bcryptpbkdf), the key and IV and the
@@ -73,8 +75,9 @@ func (s *Ed25519Signer) MarshalOpenSSHPrivateKey(comment string) (*secmem.Secure
 // on the running toolchain the call fails rather than leave it behind.
 //
 // The passphrase is only read — pass a SecureBuffer's borrow — and the
-// returned file, being ciphertext, is safe to write anywhere, though it is
-// handed back in a SecureBuffer like the unencrypted form.
+// returned file is only as safe as the passphrase is hard to guess: whoever
+// has the file can try passphrases offline, and aes256-ctr authenticates
+// nothing. It is handed back in a SecureBuffer like the unencrypted form.
 func (s *Ed25519Signer) MarshalOpenSSHPrivateKeyWithPassphrase(comment string, passphrase []byte) (*secmem.SecureBuffer, error) {
 	return s.MarshalOpenSSHPrivateKeyWithPassphraseParams(comment, passphrase, OpenSSHPassphraseParams{Rounds: OpenSSHKDFRounds})
 }

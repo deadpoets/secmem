@@ -45,8 +45,8 @@ var residueFrozen = struct {
 }{m: map[int][]win.Handle{}}
 
 // residueSuspendThread is SuspendThread, which x/sys/windows declares no
-// wrapper for (it has ResumeThread). It returns the thread's previous
-// suspend count, or -1 on failure.
+// wrapper for (it has ResumeThread). The previous suspend count it returns is
+// dropped; -1 becomes the error.
 func residueSuspendThread(h win.Handle) error {
 	r, _, err := residueProcSuspendThr.Call(uintptr(h))
 	if int32(r) == -1 {
@@ -149,16 +149,9 @@ func residueReadableProtect(protect uint32) bool {
 // residueWSEntry mirrors PSAPI_WORKING_SET_EX_INFORMATION: a page address and
 // the flags the kernel reports for it. It is declared here rather than using
 // x/sys/windows' own type because that type's address field is a Pointer,
-// which a remote process's address is not (golang/go#74493, still open). Read
-// the bits directly, as below.
-//
-// Shared, Locked, LargePage and Bad used to test `b&(1<<n) == 1`, which a bit
-// at n > 0 can never equal, so all four always reported false; fixed in
-// golang/go#81797, released in x/sys v0.50.0. That bug is not why this type
-// exists, though: the address problem above stands on its own, and
-// residueLockedPages below bypasses x/sys/windows.QueryWorkingSetEx entirely
-// for an unrelated reason (see its comment), so this type's own bit reads
-// never went through the broken accessors in the first place.
+// which a remote process's address is not (golang/go#74493, still open). The
+// bits are read directly, below: before x/sys v0.50.0 the type's Shared,
+// Locked, LargePage and Bad accessors always reported false (golang/go#81797).
 type residueWSEntry struct {
 	addr  uintptr
 	attrs uint64

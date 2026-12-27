@@ -7,8 +7,8 @@ import "testing"
 //
 //   - open: an ordinary buffer, readable at rest;
 //   - closed-at-rest: WithClosedAtRest, no-access between borrows;
-//   - seal-per-borrow: Unseal, borrow, Seal by hand, which on Windows also
-//     encrypts the contents while dormant.
+//   - seal-per-borrow: Unseal, borrow, Seal by hand, which also encrypts the
+//     contents and authenticates them while dormant.
 //
 // The callback reads one byte, so what is measured is the borrow itself.
 func BenchmarkBorrow(b *testing.B) {

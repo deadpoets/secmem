@@ -28,12 +28,11 @@ func isZero(b []byte) bool {
 	return true
 }
 
-// TestWorkspaceWipe is the fork's acceptance criterion made deterministic:
-// the test owns the Workspace, so after Derive it can look at every region
-// the algorithm used. The first half is the control — each region must be
-// non-zero after Derive, or the wipe assertion would be vacuous; the second
-// half wipes and requires all of them zero, and requires that the passphrase
-// and the derived key are then nowhere in the Workspace.
+// TestWorkspaceWipe: the test owns the Workspace, so after Derive it can look
+// at every region the algorithm used. The first half is the control — each
+// region must be non-zero after Derive, or the wipe assertion would be
+// vacuous; the second half wipes and requires all of them zero, and requires
+// that the passphrase and the derived key are then nowhere in the Workspace.
 func TestWorkspaceWipe(t *testing.T) {
 	ws := NewWorkspace()
 	password := []byte("the passphrase itself, verbatim")

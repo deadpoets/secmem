@@ -3,8 +3,8 @@
 package secmem
 
 // archFrameScrub: this architecture has a real wipeScratchFrameFull
-// implementation (scrubframe_amd64.s / scrubframe_arm64.s), so Scrub reserves
-// stack headroom and burns the band its call tree used.
+// implementation (scrubframe_amd64.s / scrubframe_arm64.s), so Scrub makes room
+// for it and wipes the 32 KiB band below its callback's frame.
 const archFrameScrub = true
 
 // archVectorClear: this architecture has a real clearVectorRegs implementation

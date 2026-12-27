@@ -8,11 +8,11 @@ import "testing"
 // when built WITH GOEXPERIMENT=runtimesecret on a supported platform, the erasure
 // layer is active and AssertRuntimeSecret must pass at startup (outside any Do).
 //
-// This is the regression guard for the fail-closed brick: a prior implementation
-// used runtime/secret.Enabled() — which reports whether Do is on the CURRENT
-// stack — so it returned false at startup and refused to start every correctly
-// built production binary. RuntimeSecretActive must reflect "experiment compiled
-// in", which the build tag on this file already guarantees.
+// RuntimeSecretActive must not be implemented with runtime/secret.Enabled():
+// that reports whether Do is on the CURRENT stack, so it is false at startup and
+// a caller of AssertRuntimeSecret would refuse to start a correctly built
+// binary. RuntimeSecretActive must reflect "experiment compiled in", which the
+// build tag on this file already guarantees.
 func TestRuntimeSecretActive_TrueUnderExperiment(t *testing.T) {
 	t.Parallel()
 	if !RuntimeSecretActive() {

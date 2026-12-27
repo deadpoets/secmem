@@ -11,16 +11,16 @@ import (
 	"github.com/deadpoets/secmem"
 )
 
-// The AES key schedule is the one piece of an OpenSSH passphrase
-// decryption that no caller-owned workspace can hold: crypto/aes expands
-// the key into a heap object it allocates itself, and exposes nothing to
-// clear it. Like the parsed ECDH scalar (rsa.go), the round keys are
-// reachable only through the type's unexported fields, so they are wiped by
-// reflection, pinned to the toolchain by a tripwire test, and the wipe fails
-// loud rather than silently doing nothing when the layout it expects is not
-// there. The reflection runs once per concrete Block type: the field
-// offsets are cached, so the wipe itself allocates nothing (the proof in
-// parse_proof_encrypted_test.go would flag it).
+// The AES key schedule is the one piece of reading or writing a
+// passphrase-protected key file that no caller-owned workspace can hold:
+// crypto/aes expands the key into a heap object it allocates itself, and
+// exposes nothing to clear it. [WithAESGCM] has the same problem. The round
+// keys are reachable only through the type's unexported fields, so they are
+// wiped by reflection, pinned to the toolchain by a tripwire test, and the
+// wipe fails loud rather than silently doing nothing when the layout it
+// expects is not there. The reflection runs once per concrete Block type: the
+// field offsets are cached, so the wipe itself allocates nothing (the proof
+// in parse_proof_encrypted_test.go would flag it).
 
 // aesRoundKeyFields names the two [60]uint32 arrays of the expanded key
 // inside crypto/internal/fips140/aes.Block ("enc" and "dec" in go1.26's

@@ -1,15 +1,25 @@
 # Security policy
 
-secmem is a security-focused library — vulnerability reports get priority
-handling, and the process is designed to keep a report private until a fix
-is ready.
+## Supported versions
+
+Fixes go into the latest release of each module. The three modules are versioned
+separately.
+
+| Module | Receives security fixes |
+|---|---|
+| `secmem` | the latest `v0.8` release and the latest `v1.0.0` release candidate |
+| `secmem-crypto` | the latest release |
+| `secmem-lint` | the latest release |
+
+Once `secmem` v1.0.0 is released, `v0.8` gets security fixes for another 90 days
+and then no more. The date will be stated here.
+
+[CHANGELOG.md](CHANGELOG.md) lists what each release fixed.
 
 ## Audit status
 
-secmem has **not** had an independent third-party security audit. What has
-been verified — per-claim tests, kernel-matrix runs, out-of-process
-extraction proofs — is documented in [TESTING.md](TESTING.md);
-self-verification is not an audit.
+secmem has **not** had an independent third-party security audit. The project's
+own tests are described in [TESTING.md](TESTING.md).
 
 ## Reporting a vulnerability
 
@@ -33,20 +43,21 @@ In scope:
 - A protection the [guarantee matrix](README.md#the-platform-guarantee-matrix)
   claims is provided but is not — e.g. a secret reachable through
   `/proc/self/mem` when `memfd_secret` is reported live, a wipe the compiler
-  can elide, a guard page that doesn't fault.
+  can elide, a guard page that does not fault.
 - A case where `Capabilities`/`Probe` report a protection as active when it
   is not, or where `WithInsecureFallback()` is *not* required but a secret
   ends up on the unprotected heap anyway.
-- Anything in [THREAT-MODEL.md](THREAT-MODEL.md)'s "what secmem does NOT
-  protect against" section is explicitly **out of scope** — those are
-  disclosed, accepted limits, not bugs (cold-boot/full-RAM capture, a
-  privileged reader on platforms without `memfd_secret`, code already
-  executing inside your process, etc). If you think one of those framings is
-  wrong, that's a design discussion — open a public issue for it, not a
-  security report.
+- A copy of key material left outside locked memory by an entry point that
+  [PROTECTION.md](PROTECTION.md) calls *Protected*.
+
+Out of scope: the limits listed in
+[THREAT-MODEL.md](THREAT-MODEL.md#what-secmem-does-not-protect-against--on-any-platform),
+such as cold-boot capture, a privileged reader on a platform without
+`memfd_secret`, or code already running inside your process. If you think one of
+them is wrong or can be closed, open a public issue.
 
 ## Response
 
-Expect an initial response within a few days. Fix timeline depends on
-severity and whether a platform-specific workaround exists in the meantime;
-you'll be kept in the loop through the private advisory thread.
+Expect a first response within a few days. How long a fix takes depends on its
+severity and on whether there is a workaround. Updates go in the private advisory
+thread.

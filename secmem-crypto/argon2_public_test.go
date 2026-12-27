@@ -13,8 +13,8 @@ import (
 
 // TestArgon2Into_RFC9106Vectors runs the three RFC 9106 §5 vectors through
 // the public API. They need the secret key K and associated data X, which
-// golang.org/x/crypto/argon2 cannot express; before the fork this package
-// could only check x/crypto against itself.
+// golang.org/x/crypto/argon2 cannot express, so no comparison with it covers
+// them.
 func TestArgon2Into_RFC9106Vectors(t *testing.T) {
 	password := bytes.Repeat([]byte{0x01}, 32)
 	salt := bytes.Repeat([]byte{0x02}, 16)
@@ -50,7 +50,7 @@ func TestArgon2Into_RFC9106Vectors(t *testing.T) {
 // TestArgon2Into_MatchesXCrypto pins that Argon2IDKeyInto and Argon2Into
 // with Mode Argon2i are byte-identical to x/crypto's IDKey and Key, at a
 // multi-lane, multi-pass profile and at an odd output length that takes the
-// blake2b.New fallback in H'.
+// forked portable BLAKE2b finalisation in H' (upstream uses blake2b.New).
 func TestArgon2Into_MatchesXCrypto(t *testing.T) {
 	password, salt := []byte("password"), []byte("0123456789abcdef")
 	for _, size := range []int{32, 40, 64, 100} {

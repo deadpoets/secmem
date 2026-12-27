@@ -1,7 +1,7 @@
 //go:build !amd64 && !arm64
 
-// Portable fallback for platforms other than amd64 and arm64. On amd64 the real implementations
-// live in wipe_amd64.s / wipe_amd64.go / wipe_init_amd64.go.
+// Portable wipe for architectures other than amd64 and arm64, whose assembly is
+// in wipe_amd64.s and wipe_arm64.s.
 
 package secmem
 
@@ -49,10 +49,9 @@ var (
 // NOT a cache-line flush: archWipeFlushed is false here and Capabilities says
 // so.
 //
-// This replaces an earlier subtle.ConstantTimeSelect(1, 0, b[i]) formulation,
-// which read as a barrier but was not one: with a constant selector the whole
-// expression folds to a constant 0 at compile time, leaving exactly the plain
-// zeroing loop it was meant to protect.
+// Do not replace it with subtle.ConstantTimeSelect(1, 0, b[i]), which reads as a
+// barrier but is not one: with a constant selector the expression folds to a
+// constant 0 at compile time, leaving a plain zeroing loop.
 //
 //go:noinline
 func secureWipe(ptr unsafe.Pointer, length uintptr) {
@@ -88,6 +87,6 @@ func cpuid(_, _ uint32) (uint32, uint32, uint32, uint32) { return 0, 0, 0, 0 }
 func setCLFLUSHOPTFlag(_ byte) {}
 
 // archWipeFlushed: the portable wipe is a store loop behind a compiler barrier
-// with no cache-line flush — the zeros are written but lines may linger in
-// cache.
+// with no cache-line flush. Every core sees the zeros, but the old contents can
+// stay in DRAM until the cache writes the zeros back.
 const archWipeFlushed = false

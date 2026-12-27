@@ -2,8 +2,8 @@
 // value's own storage is inside the closure, but a slice, pointer or map held
 // in one of its fields or elements is wherever that reference points — so a
 // local struct is not a blanket "inside": what was stored in the field
-// decides. An earlier version of the analyzer treated every local struct or
-// array as inside before looking, and every write in aliasesOuter was silent.
+// decides. Treating every local struct or array as inside, without looking,
+// would leave every write in aliasesOuter unreported.
 package aggregates
 
 import "github.com/deadpoets/secmem"

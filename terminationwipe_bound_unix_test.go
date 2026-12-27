@@ -15,12 +15,11 @@ import (
 // handler with a real signal while one buffer sits inside a borrowing callback
 // that does not return.
 //
-// The handler used to call WipeAllSecrets synchronously, and that call waits
-// for every borrow. One parked callback therefore kept the handler from ever
-// reaching the re-raise, while its Notify registration went on suppressing the
-// default disposition: every other secret was zeroed, the process ran on, and
-// each later signal was swallowed. The wait is now bounded, so the re-raise
-// has to arrive while the borrow is still held.
+// WipeAllSecrets waits for every borrow. If the handler called it with no bound,
+// one parked callback would keep the handler from ever reaching the re-raise,
+// while its Notify registration went on suppressing the default disposition: the
+// process would run on and each later signal would be swallowed. The wait is
+// bounded, so the re-raise has to arrive while the borrow is still held.
 //
 // SIGUSR1 for the reason the rearm test gives: with no channel registered the
 // runtime ignores it, so nothing here can take the test binary down.

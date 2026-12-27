@@ -206,8 +206,8 @@ func TestSecureArena_CopyIsAnAlias(t *testing.T) {
 // TestZeroValues_BehaveAsDestroyed pins that a SecureBuffer, SecureArena or
 // ArenaSlot that was declared rather than constructed is an already-destroyed
 // one: every method returns what it returns after Destroy (or Release), and
-// none of them panics. A nil pointer was always handled; the zero value used to
-// dereference its nil lock.
+// none of them panics. The zero value has no lock, so a method that skipped
+// the check would dereference a nil one.
 func TestZeroValues_BehaveAsDestroyed(t *testing.T) {
 	noPanic := func(name string, fn func()) {
 		t.Helper()

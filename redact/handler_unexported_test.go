@@ -43,19 +43,18 @@ type openConn struct {
 	Key *vault
 }
 
-// decimalBytes is how fmt prints a []byte element by element — the form the
-// walk used to emit for a secret it had taken apart.
+// decimalBytes is how fmt prints a []byte element by element — the form a
+// secret would have if the walk took it apart.
 func decimalBytes(b []byte) string {
 	s := fmt.Sprintf("%d", b)
 	return strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
 }
 
-// TestHandler_UnexportedSelfRenderingFieldIsNotWalked pins the rule that closed
-// a real leak: a value reached through an unexported field cannot have its
-// Format/String called, and the walk used to take it apart field by field
-// instead — printing a SecureBuffer's bytes as decimals, then reading into its
-// guard page and faulting. A type that has such a method is now replaced by a
-// fixed tag and never descended into, however it was reached.
+// TestHandler_UnexportedSelfRenderingFieldIsNotWalked: a value reached through
+// an unexported field cannot have its Format or String called, and taking it
+// apart field by field instead would print what those methods exist to hide. A
+// type that has such a method is replaced by a fixed tag and never descended
+// into, however it was reached.
 func TestHandler_UnexportedSelfRenderingFieldIsNotWalked(t *testing.T) {
 	t.Parallel()
 	secret := []byte("vaultsecret-0123456789abcdef")

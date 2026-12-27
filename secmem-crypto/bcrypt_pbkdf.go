@@ -98,7 +98,8 @@ const MaxBcryptPBKDFKeyLen = bcryptpbkdf.MaxKeyLen
 // empty password; an empty or oversized salt; and a workspace that cannot
 // be allocated or locked. The input bounds are checked before the workspace
 // is allocated, by the same function the fork checks them with, so a
-// rejected call costs nothing and leaves out untouched.
+// rejected call costs nothing and leaves out untouched. Where Go's FIPS 140-3
+// mode is on, the call may be refused with [ErrFIPSMode].
 //
 // opts may carry [BufferOptions] for the workspace.
 func BcryptPBKDFInto(password, salt []byte, rounds int, out *secmem.SecureBuffer, opts ...Option) error {

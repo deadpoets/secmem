@@ -7,9 +7,10 @@ package secmem
 
 import "unsafe"
 
-// secureWipe zeroes length bytes at ptr, then evicts all cache lines via DC CIVAC.
+// secureWipe zeroes length bytes at ptr, then flushes the cache lines they
+// occupy with DC CIVAC, so the zeros reach memory.
 // The 5-step sequence: DMB ISHST → zero loop → DMB ISH → DC CIVAC loop → DSB ISH + ISB.
-// NOSPLIT in the assembly prevents stack growth that could copy secret data.
+// NOSPLIT in the assembly: the wipe must not itself grow (and so copy) the stack.
 //
 //go:noescape
 func secureWipe(ptr unsafe.Pointer, length uintptr)

@@ -1,11 +1,8 @@
-# Windows verification log
+# secmem on Windows
 
-secmem's Windows path (`VirtualAlloc`/`VirtualLock`, `WerRegisterExcludedMemoryBlock`,
-`CryptProtectMemory`-backed `Seal`, ACG + strict-handle process hardening) has
-no kernel-version axis the way Linux does, so this log tracks **edition**
-instead — Server vs. client, and which client builds — following the same
-rule as [`KERNELS.md`](KERNELS.md): a row is recorded only when the full
-suite ran on real hardware or a real VM, never cross-compiled-and-assumed.
+How secmem behaves on Windows where it differs from Linux, which editions the
+test suite has run on, and a Go runtime bug worth knowing about. A row is
+recorded only when the full suite ran on real hardware or a real virtual machine.
 
 ## Verified
 
@@ -21,17 +18,28 @@ test-compiles (no arm64 Windows runner exists to execute on).
 
 ## Behaviour that differs from Linux
 
-The guarantee matrix in [README.md](README.md) has the per-protection view;
-these are the operational differences a Windows deployment has to plan for.
+The guarantee matrix in [README.md](README.md#the-platform-guarantee-matrix) has
+the per-protection view; these are the operational differences a Windows
+deployment has to plan for.
 
 - **The lock budget is the working set, not an rlimit.** `VirtualLock` is
   bounded by the process minimum working-set size (minus a small kernel
   overhead), and the default is small: on a stock Windows 11 workstation a
-  1 MiB `SecureBuffer` was refused until the budget was raised. Call
+  1 MiB `SecureBuffer` was refused until the budget was raised, and one process got
+  44 one-page buffers before the next was refused. Call
   `EnsureMemlockLimit` once at startup, before the first allocation; on
   Windows it raises the minimum working set (`SetProcessWorkingSetSizeEx`)
   and returns what was achieved. Anything sized in MiB — an
   `Argon2Workspace` at the package default is 64 MiB — needs this.
+- **A locked page is not written to the pagefile.** Microsoft's [`VirtualLock`
+  documentation](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtuallock)
+  guarantees that for as long as the page stays locked, and Raymond Chen [wrote
+  in 2014](https://devblogs.microsoft.com/oldnewthing/20140207-00/?p=1833) that
+  this holds when every thread is blocked. For a **suspended** process there is
+  no such promise: he was told that locked pages stay locked there too, but not
+  whether that is contractual, and advised against relying on it. Two things do
+  put secrets on disk: hibernation, which writes all of RAM, and a page that has
+  lost its lock (the two items on closed and sealed pages below).
 - **The termination wipe exits the process itself.** Windows cannot
   re-raise a console signal (`os.Process.Signal` supports only `os.Kill`, and
   the console event has already been consumed), so after wiping,
@@ -41,28 +49,28 @@ these are the operational differences a Windows deployment has to plan for.
   can tell a wrapped process from an unwrapped one. `InstallTerminationWipeNoExit`
   leaves the process running and stays armed, so every later Ctrl-C or
   Ctrl-Break wipes again.
-- **Dump exclusion covers WER only.** `WerRegisterExcludedMemoryBlock` keeps
-  the pages out of Windows Error Reporting dumps; a debugger-driven
-  `MiniDumpWriteDump` still captures them. There is no process-wide
-  equivalent of `RLIMIT_CORE=0`, so `DisableCoreDumps` returns
-  `errors.ErrUnsupported` here. For a dormant secret, `Seal` encrypts the
-  contents in place, last with `CryptProtectMemory`, whose key is not in the
-  process, so a dump of the process taken while sealed
-  holds ciphertext it cannot decrypt; `Seal` fails closed (stays sealed) if the cipher rollback
-  on a protection failure also fails.
+- **Dump exclusion covers WER only.** `WerRegisterExcludedMemoryBlock` keeps the
+  pages out of Windows Error Reporting dumps; a debugger-driven
+  `MiniDumpWriteDump` still captures them. There is no process-wide equivalent
+  of `RLIMIT_CORE=0`, so `DisableCoreDumps` returns `errors.ErrUnsupported`
+  here. For a dormant secret, `Seal` encrypts the contents in place, last with
+  `CryptProtectMemory`, whose key is not in the process, so a dump of the
+  process taken while sealed holds ciphertext and not the key. If `Seal` cannot
+  change the page's protection and cannot undo its encryption either, the buffer
+  stays sealed.
 - **`WithClosedAtRest` leaves plaintext pageable while closed; use `Seal`
   for a dormant key.** The option makes the page `PAGE_NOACCESS` between
   borrows, and for the reason in the next item that page is no longer locked.
   Unlike `Seal` it does not encrypt, so what can reach the pagefile is the
   secret itself. Each borrow locks the page again before the callback reads
-  it. On Linux and macOS the lock survives the protection change and the
-  option has no such cost.
+  it. `Warnings` on such a buffer says so. On Linux and macOS the lock survives the
+  protection change and the option has no such cost.
 - **A sealed page is not locked.** `PAGE_NOACCESS` takes the page out of the
   working set, and Windows drops its `VirtualLock` when it does. While sealed
-  the page holds `CryptProtectMemory` ciphertext and may be paged out as
-  such; `Capabilities().Mlocked` describes the unsealed state. `Unseal` locks
-  the page again before it decrypts, and fails (staying sealed) if the lock
-  is refused.
+  the page holds ciphertext (secmem's own cipher, then `CryptProtectMemory`) and
+  may be paged out as such; `Capabilities().Mlocked` describes the unsealed
+  state. `Unseal` locks the page again before it decrypts, and fails (staying
+  sealed) if the lock is refused.
 - **Asynchronous preemption cannot be suppressed.** The runtime preempts by
   `SuspendThread` and `SetThreadContext`, which nothing in userspace masks.
   `Scrub` still runs the frame wipe (`Capabilities.FrameScrub`), but
@@ -86,10 +94,9 @@ these are the operational differences a Windows deployment has to plan for.
   not expected to differ, but `WerRegisterExcludedMemoryBlock` behavior, ACG
   enforcement, and `CryptProtectMemory`'s backing key store have varied by
   edition and build historically — this is a disclosed gap, not an assumed-fine.
-- **Windows Server vs. Windows client, for the hardening-specific APIs
-  specifically** (ACG, strict handle policy) — CI covers Server 2025, the row
-  above covers Windows 11 Pro client; a Windows 10 client run would close the
-  remaining edition gap.
+- **Windows Server vs. Windows client, for the hardening APIs** (ACG, strict
+  handle policy) — CI covers Server 2025, the row above covers Windows 11 Pro
+  client; a Windows 10 client run would close the remaining edition gap.
 - **windows/arm64** — build and test-binary compile only (the `cross-compile`
   job); nothing has executed there. A windows/arm64 build gets the same
   arm64 wipe and frame-scrub assembly that runs on linux/arm64, and one
@@ -117,11 +124,7 @@ an unrelated frame: `fatal error: stack not a power of 2`,
 unrecovered fault crashes the process anyway, so the corruption matters only
 where faults are recovered.
 
-**How it reached this project.** The `test (windows-latest)` job died twice
-(2026-08-17 and 2026-08-19) with those messages, in innocuous frames. The
-suite's guard-page proofs take thousands of deliberate,
-`SetPanicOnFault`-recovered faults per run, which is exactly the path above.
-Measured across 1,600 fresh `windows-latest` VMs with a standalone
+**Measurements.** Across 1,600 fresh `windows-latest` VMs with a standalone
 reproducer containing no secmem code: 117 of 226 jobs on the two AMX models
 crashed, 0 of 1,374 on every other CPU in the pool (EPYC 7763/9V74/9V45, Xeon
 8370C), on go1.26.6 through go1.27.0, with and without `-race`, with
@@ -131,40 +134,28 @@ Ultra 7 265KF, 1.7 KiB exception context) and a Hyper-V Server 2025 guest on
 it never reproduce it. The full-dump analysis and the CPU table are posted on
 the upstream issue.
 
-**Upstream status at the time of writing.** The issue is open.
-[CL 824724](https://go.dev/cl/824724) (merged 2026-08-31) turns some overruns
-into a deterministic throw but does not catch this one; the reporter showed
-the reproducer still corrupts under it. [CL 828724](https://go.dev/cl/828724),
-sent by this project's maintainer on 2026-09-07, sizes the reserve from the
-host's actual exception-context length at startup and is under review. Check
-the issue for the current state rather than this paragraph.
+**Upstream status on 2026-12-27.** The issue is open. [CL
+824724](https://go.dev/cl/824724) (merged 2026-08-31) turns some overruns into a
+deterministic throw but does not catch this one; the reporter showed the
+reproducer still corrupts under it. [CL 828724](https://go.dev/cl/828724), sent
+by this project's maintainer on 2026-09-07, sizes the reserve from the host's
+actual exception-context length at startup and is under review. Check the issue
+for the current state.
 
 **What it means for secmem users.** secmem's library code never takes a
 deliberate fault and never arms `SetPanicOnFault`, so the library adds no
 fault-recovery path of its own; the bug is reachable by any Go program that
-recovers a fault on an AMX host. Two things are still worth knowing. First,
-secmem's guard pages and `Seal` deliberately turn a stray access into a
-fault, so an application that arms `SetPanicOnFault` itself and then touches
-a guard page or a sealed buffer on an AMX Windows host takes the affected
-path — that is the runtime bug behaving as described, not an additional
-exposure created by secmem, but it is where such a program would meet it.
-Second, the `-race` Windows CI job in this repository used to die of the
-bug when it landed on an AMX host — twice in its history — which is why the
-fault proofs now run out-of-process (below).
+recovers a fault on an AMX host. But secmem's guard pages and `Seal` deliberately
+turn a stray access into a fault, so an application that arms `SetPanicOnFault`
+itself and then touches a guard page or a sealed buffer on such a host takes the
+affected path.
 
-**Mitigation, in place.** The guard-page proofs now run out-of-process
-(`fault_probe_test.go`): each probe re-execs the test binary, announces the
-address it will read, reads it, and lets the runtime kill the child. The
-parent counts a "must fault" case as proven only when the child exited with
-the runtime's throw status and its `unexpected fault address` line names the
-announced address; a child that dies any other way is reported as
-inconclusive, and two control cases pin that. Nothing in the suite recovers a
-fault in-process on the affected path any more — the remaining
-`SetPanicOnFault` guard, in the redaction tests, never fires in a passing run.
-The out-of-process form measured 0 crashes in 250 CI-shaped runs, 28 of them
-on AMX hosts. The daily soak workflow was retired with this change; it
-existed to sample a crash that is now understood. Fold the probes back
-in-process once the upstream fix is in the Go release CI pins.
+**In the test suite.** The guard-page proofs run in child processes
+(`fault_probe_test.go`), so no test recovers a fault on the affected path. Each
+child announces the address it will read, reads it, and is killed by the runtime.
+The parent counts the case as proven only when the child exited with the
+runtime's fatal status and named that address. This form had 0 crashes in 250
+CI-shaped runs, 28 of them on AMX hosts.
 
 ## Reproducing a run
 

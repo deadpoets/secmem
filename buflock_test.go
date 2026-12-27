@@ -90,7 +90,7 @@ func TestBufferRWLock_WriterBlocksUntilReadersDrain(t *testing.T) {
 }
 
 // TestBufferRWLock_WriterPreference verifies that new readers block while a
-// writer is waiting. This prevents reader starvation of Destroy.
+// writer is waiting, so a stream of readers cannot starve Destroy.
 func TestBufferRWLock_WriterPreference(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newBufferRWLock()
@@ -104,7 +104,7 @@ func TestBufferRWLock_WriterPreference(t *testing.T) {
 		}()
 		synctest.Wait()
 
-		// Start a writer — it will set writerWaiting and block on cond.Wait.
+		// Start a writer — it will raise writersWaiting and block on cond.Wait.
 		writerDone := make(chan struct{})
 		go func() {
 			l.lock()
@@ -113,7 +113,7 @@ func TestBufferRWLock_WriterPreference(t *testing.T) {
 		}()
 		synctest.Wait()
 
-		// Now try a new reader — it should block because writerWaiting is true.
+		// Now try a new reader — it should block because a writer is waiting.
 		var newReaderEntered atomic.Bool
 		go func() {
 			l.rLock()
@@ -209,10 +209,9 @@ func TestBufferRWLock_Mutex_Semantics(t *testing.T) {
 	})
 }
 
-// TestBufferRWLock_TryLock pins tryLock's refusal contract directly (it was
-// previously exercised only through the emergency-wipe path): it must fail
-// while a reader holds the lock, while a writer holds it, and while a writer
-// is merely WAITING — and succeed, exactly once, on an idle lock.
+// TestBufferRWLock_TryLock pins tryLock's refusal contract: it must fail while
+// a reader holds the lock, while a writer holds it, and while a writer is
+// merely WAITING — and succeed, exactly once, on an idle lock.
 func TestBufferRWLock_TryLock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := newBufferRWLock()

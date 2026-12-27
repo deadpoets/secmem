@@ -23,15 +23,15 @@ import (
 
 // Regression guard for the legacy Scrub stack scrub on every architecture where
 // wipeScratchFrameFull is real assembly — amd64 (scrubframe_amd64.s) and arm64
-// (scrubframe_arm64.s). It was amd64-only while arm64 still had the no-op stub;
-// the arm64 implementation is the reason this now covers both, and the reason
-// it must: hand-written frame assembly that is never executed is a liability,
-// and the arm64 prologue stores its saved link register INSIDE the frame the
-// wipe clears, so an off-by-eight there is a crash rather than a silent miss. It pins the reserve-then-wipe fix:
-// Scrub must reach the residue a SHALLOW call tree leaves, with NO manual
-// stack pre-growth — the exact case a single deferred wipe silently missed,
-// because allocating the 32 KiB wipe frame relocated the stack out from under
-// it. Without the entry-side reserve this test fails (markers survive).
+// (scrubframe_arm64.s). Running it is part of the point: the arm64 prologue
+// stores its saved link register INSIDE the frame the wipe clears, so an
+// off-by-eight there is a crash rather than a silent miss.
+//
+// Scrub must reach the residue a SHALLOW call tree leaves, with NO manual stack
+// pre-growth by the caller. The hazard is a wipe that itself grows the stack:
+// allocating its 32 KiB frame would copy the stack elsewhere, and the wipe would
+// clear the copy and leave the markers in the old segment. The stack therefore
+// has to have that room before fn runs.
 //
 // Inspecting dead stack requires raw pointer reads: Go zero-initializes every
 // local, so there is no safe-Go way to observe uninitialized/residual stack.
@@ -66,11 +66,10 @@ func plantMarkers(depth int) uintptr {
 // nocheckptr: reading an address held across calls is exactly what checkptr
 // forbids, and it is intentional here.
 //
-// It is NOT unconditionally safe, which an earlier version of this comment
-// claimed: "stack segments are pooled, not unmapped" holds only while the
-// segment is still this goroutine's. After a stack shrink it returns to the
-// pool and may be scavenged, so the caller is responsible for keeping the
-// collector out of the window — see TestScrub_ScrubsShallowCallTree.
+// It is safe only while the segment is still this goroutine's. After a stack
+// shrink it returns to the pool and may be scavenged, so the caller is
+// responsible for keeping the collector out of the window — see
+// TestScrub_ScrubsShallowCallTree.
 //
 //go:nocheckptr
 //go:noinline

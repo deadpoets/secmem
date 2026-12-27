@@ -4,13 +4,14 @@
 //
 //  1. INTEROP — the agent speaks the real protocol. Every test drives it
 //     through golang.org/x/crypto/ssh/agent's CLIENT, the reference Go
-//     implementation, over a real unix socket. If these pass, ssh-add and
-//     ssh work, because they speak the same wire format.
+//     implementation, over a real unix socket. OpenSSH's own ssh-add
+//     and ssh are not run here.
 //
-//  2. SECURITY PROPERTIES — the hardening claims are checked, not
-//     asserted: keys are sealed (PROT_NONE) whenever the agent is idle,
-//     including immediately after signing; the lock stores no passphrase;
-//     signatures verify with the standard library.
+//  2. SECURITY PROPERTIES — the hardening claims are checked, not asserted:
+//     keys are sealed (PROT_NONE) whenever the agent is idle, including
+//     immediately after signing; an expired key's buffer is destroyed;
+//     signatures verify with x/crypto/ssh. That the lock stores a derivation
+//     and not the passphrase is tested in lock_test.go.
 package main
 
 import (
@@ -251,8 +252,7 @@ func TestInterop_LockUnlock(t *testing.T) {
 		t.Fatal("keys visible after failed unlock")
 	}
 
-	// PROPERTY: locking stored a derivation, not the passphrase, and the
-	// keys remained sealed throughout.
+	// PROPERTY: the keyring is still locked and the keys are sealed.
 	if !keyring.Locked() {
 		t.Fatal("keyring does not report locked")
 	}
@@ -300,7 +300,7 @@ func TestKeyring_SignUnknownKeyFails(t *testing.T) {
 // TestConstraint_Lifetime_DestroysKey proves the -t constraint is enforced
 // by destruction, not concealment: after the deadline the key is gone from
 // List AND its SecureBuffer is destroyed (wiped + unmapped), and signing
-// with it fails. This is the socket-side control closed in the core.
+// with it fails.
 func TestConstraint_Lifetime_DestroysKey(t *testing.T) {
 	client, keyring := startAgent(t)
 
@@ -330,7 +330,7 @@ func TestConstraint_Lifetime_DestroysKey(t *testing.T) {
 		t.Fatalf("before its lifetime elapsed the key answers %v, want ErrSealed", err)
 	}
 
-	// Wait past the deadline, then force the lazy sweep via List.
+	// Wait past the deadline. List sweeps too, if the timer has not already.
 	time.Sleep(1200 * time.Millisecond)
 	if ids, _ := client.List(); len(ids) != 0 {
 		t.Fatalf("expired key still listed: %+v", ids)

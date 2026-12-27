@@ -6,12 +6,12 @@ import (
 	"testing"
 )
 
-// TestSignalWipe_NoUseAfterMunmap covers the emergency-wipe path (H1). The wipe
-// must clear a live buffer's secret but leave the region MAPPED, so a goroutine
-// still touching the buffer during the shutdown window reads zeros rather than
-// faulting on freed memory. This drives the per-region in-place wipe for one
-// buffer in isolation; before the fix the region was unmapped and the access
-// below SIGSEGV'd the process.
+// TestSignalWipe_NoUseAfterMunmap covers the emergency wipe's per-region step,
+// for one buffer in isolation. The wipe must clear a live buffer's secret but
+// leave the region MAPPED, so that code still holding a slice of it reads zeros
+// rather than faulting on freed memory. Only wipeAndFree runs here, which does
+// not mark the buffer wiped; that is why the borrow below is still allowed.
+// After a real WipeAllSecrets it is refused with ErrWiped.
 func TestSignalWipe_NoUseAfterMunmap(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -25,7 +25,7 @@ func TestSignalWipe_NoUseAfterMunmap(t *testing.T) {
 	defer func() { _ = buf.Destroy() }()
 
 	// Reproduce the emergency-wipe path for just this buffer: take it out of the
-	// registry (as wipeInPlace does) and wipe WITHOUT unmapping.
+	// registry and wipe WITHOUT unmapping.
 	region, ok := emergencyJanitor.take(buf.janitorKey)
 	if !ok {
 		t.Fatal("buffer not registered with the emergency janitor")
@@ -53,10 +53,9 @@ func TestSignalWipe_NoUseAfterMunmap(t *testing.T) {
 	}
 }
 
-// TestTruncate_OnSealedBufferReturnsErrSealed covers H2: Truncate must reject a
-// sealed (PROT_NONE) buffer with ErrSealed instead of wiping the freed tail
-// into protected memory, which faulted. Then the buffer stays usable after
-// Unseal.
+// TestTruncate_OnSealedBufferReturnsErrSealed: Truncate must reject a sealed
+// (PROT_NONE) buffer with ErrSealed, because wiping the tail would write to
+// protected memory and fault. The buffer stays usable after Unseal.
 func TestTruncate_OnSealedBufferReturnsErrSealed(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")

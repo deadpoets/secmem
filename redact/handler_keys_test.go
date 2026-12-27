@@ -23,8 +23,7 @@ func sinks(opts ...redact.HandlerOption) (text, js *slog.Logger, tbuf, jbuf *byt
 
 // TestHandler_RedactsBySensitiveKey: an attribute whose KEY is
 // credential-shaped is redacted whatever its value looks like. The values
-// here are chosen so that no value rule would catch them — they are plain
-// words — which is exactly the case the value rules used to let through.
+// here are plain words, chosen so that no value rule would catch them.
 func TestHandler_RedactsBySensitiveKey(t *testing.T) {
 	t.Parallel()
 	attrs := []struct {
@@ -190,9 +189,9 @@ type withUnexported struct {
 	inner struct{ token string }
 }
 
-// TestHandler_AnyValuesSanitized: values of kind Any used to pass through the
-// handler untouched in both text and JSON output. They are now rendered to
-// text, walked for sensitive keys, sanitized and emitted as one string.
+// TestHandler_AnyValuesSanitized: values of kind Any are rendered to text,
+// walked for sensitive keys, sanitized and emitted as one string, in both text
+// and JSON output.
 func TestHandler_AnyValuesSanitized(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -246,8 +245,8 @@ func TestHandler_AnyWalkAppliesCustomKeys(t *testing.T) {
 	}
 }
 
-// TestHandler_AnyRenderingIsOneString documents the shape trade: the JSON
-// handler writes a string where it used to write an object.
+// TestHandler_AnyRenderingIsOneString documents the shape trade: a value the
+// bare JSON handler would write as an object comes out as a string.
 func TestHandler_AnyRenderingIsOneString(t *testing.T) {
 	t.Parallel()
 	_, js, _, jbuf := sinks()

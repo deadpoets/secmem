@@ -41,13 +41,13 @@ import (
 //     %+v-like form, by a reflection walk that applies the key set to struct
 //     field names and map keys along the way and treats bytes as text
 //     ([]byte, a defined byte-slice type with no method of its own, and a
-//     byte array alike); the
-//     sanitized rendering is then emitted as ONE STRING attribute. The
-//     structured shape of an Any value is therefore lost at the sink — a
-//     JSON handler writes a string where it used to write an object or an
-//     array, and a []byte is written as text rather than base64. That trade
-//     is deliberate: a struct or map passed through untouched carried its
-//     secrets straight to the sink in both text and JSON output.
+//     byte array alike); the sanitized rendering is then emitted as ONE
+//     STRING attribute. The structured shape of an Any value is therefore
+//     lost at the sink — a JSON handler writes a string where it would
+//     otherwise write an object or an array, and a []byte is written as text
+//     rather than base64. That trade is deliberate: a struct or map passed
+//     through untouched would carry its secrets straight to the sink in both
+//     text and JSON output.
 //
 //     The walk follows the pointers it can Interface() at every depth,
 //     which is more than fmt does (fmt prints a nested pointer as an
@@ -74,19 +74,21 @@ import (
 //     A type that redacts itself in print — secmem's SecureBuffer, Secret
 //     and ArenaSlot among them — is therefore never taken apart field by
 //     field, whichever way it was reached, and neither is anything behind
-//     an unexported pointer. The one shape left is the one fmt shares: a defined type over such a struct
-//     ("type mine secmem.SecureBuffer") has no methods, and held BY VALUE
-//     in a nested struct it is a plain struct to the walk and to fmt alike.
-//     Rendering stops at a fixed size, so a very large value costs a
-//     bounded amount of text before the Sanitizer truncates it.
+//     an unexported pointer. A defined type over such a struct ("type mine
+//     secmem.SecureBuffer") has none of its methods and is walked like any
+//     other struct; for secmem's types that shows "<ptr>", because they hold
+//     their state behind an unexported pointer. Rendering stops at a fixed
+//     size, so a very large value costs a bounded amount of text before the
+//     Sanitizer truncates it.
 //
 // Same honesty caveat as the package: this reduces blast radius, it does not
-// guarantee no secret ever escapes. What it cannot see: a credential split
-// across two attributes ("k", "password=", "v", "hunter2" — neither key is
-// sensitive and neither value is credential-shaped on its own); a secret
+// guarantee no secret ever escapes. What it does not catch: a secret in an
+// attribute KEY or a group name, which are forwarded as they are; a credential
+// split across two attributes ("k", "password=", "v", "hunter2" — neither key
+// is sensitive and neither value is credential-shaped on its own); a secret
 // under an innocent key with no recognizable shape; whatever the inner
-// handler's own ReplaceAttr or a custom Marshaler adds after this handler
-// is done. Prefer [github.com/deadpoets/secmem.Secret] for values you hold; use Handler as the
+// handler's own ReplaceAttr adds after this handler is done. Prefer
+// [github.com/deadpoets/secmem.Secret] for values you hold; use Handler as the
 // backstop.
 type Handler struct {
 	inner     slog.Handler
@@ -199,8 +201,7 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	// record attribute is emitted by the inner handler at whatever nesting it
 	// has reached by then, so the example above would produce
 	// {"db":{"req":...,"table":...}} instead of {"req":...,"db":{"table":...}}.
-	// This handler once did exactly that. Delegating to inner.WithAttrs pins
-	// each attribute where it was added, which is the inner handler's job.
+	// Delegating to inner.WithAttrs pins each attribute where it was added.
 	sanitized := make([]slog.Attr, len(attrs))
 	for i, a := range attrs {
 		sanitized[i] = h.sanitizeAttr(h.path, h.redactAll, a)
@@ -452,14 +453,11 @@ func (h *Handler) renderValue(b *strings.Builder, rv reflect.Value, path []strin
 	} else if selfRendering(rv.Type()) {
 		// Reached through an unexported field, so none of the methods above
 		// can be called — and the type has one, so it must not be taken
-		// apart instead. This is what keeps a *secmem.SecureBuffer (whose
-		// Format redacts, and whose fields are slices over guarded, possibly
-		// PROT_NONE memory) or a secmem.Secret in an unexported field from
-		// being printed byte by byte, or faulting on the guard page, by the
-		// very handler installed to stop secrets reaching the log. (Before
-		// this rule and the "<ptr>" one below, the walk did take such values
-		// apart: it printed the buffer's bytes, then read into the guard page
-		// and faulted.)
+		// apart instead. With the "<ptr>" rule below this is what keeps the
+		// walk out of a *secmem.SecureBuffer or a secmem.Secret in an
+		// unexported field: followed far enough, those lead to slices over
+		// guarded, possibly inaccessible memory, which the walk would print or
+		// fault on.
 		b.WriteString(unexportedTag)
 		return
 	}
@@ -474,9 +472,8 @@ func (h *Handler) renderValue(b *strings.Builder, rv reflect.Value, path []strin
 			// this walk cannot Interface(): print a marker, do not follow.
 			// The pointee's methods cannot be called from here, so a type
 			// that would redact itself cannot; and a pointee whose fields are
-			// views over guarded memory — a *SecureBuffer with its methods
-			// stripped by a type definition — would be taken apart and read
-			// into its guard page. Exported pointers are still followed,
+			// views over guarded memory (the state behind a SecureBuffer)
+			// would be taken apart. Exported pointers are still followed,
 			// because there the pointee's methods can be honoured and a
 			// secret two structs down is still a secret. fmt prints an
 			// address here; the marker carries no information at all.

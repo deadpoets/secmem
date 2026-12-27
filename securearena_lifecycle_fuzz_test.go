@@ -7,14 +7,10 @@ import (
 
 // FuzzArenaLifecycle drives a SecureArena and its slots through arbitrary
 // operation sequences, checking against a model. It is the arena analog of
-// FuzzBufferLifecycle, added because the arena had the same shape of gap: its
-// state machine — acquire, release, read-only, destroy, and the per-slot
-// borrow — was covered only by hand-written cases, and a Release on a
-// read-only arena wrote to the PROT_READ slab and faulted the process instead
-// of refusing. The named regression is
-// TestArena_ReleaseWhileReadOnlyRefusesInsteadOfFaulting.
+// FuzzBufferLifecycle, over acquire, release, read-only, destroy and the
+// per-slot borrow.
 //
-// Invariants asserted on every step, for every input:
+// Invariants asserted on every step:
 //
 //  1. No operation ever panics or faults.
 //  2. Acquire fills up to Cap and then returns ErrArenaFull; on a destroyed

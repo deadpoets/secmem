@@ -322,7 +322,7 @@ func bitLen(b []byte) int {
 // unwiped. Everything else is written from the wire bytes straight into the
 // buffer, and dp and dq are copied into their final position in it; no heap
 // copy of any integer is made here, which the parser's allocation proof
-// (parse_proof_test.go) now covers for this container too. The DER is
+// (parse_proof_test.go) covers for this container too. The DER is
 // byte-identical to x509.MarshalPKCS1PrivateKey's for the same key
 // (parse_openssh_test.go pins that).
 func pkcs1DER(b bufferOptions, n, e, d, p, q, iqmp []byte) (*secmem.SecureBuffer, error) {

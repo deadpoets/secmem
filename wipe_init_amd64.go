@@ -7,8 +7,7 @@ import "unsafe"
 
 // supportsCLFLUSHOPT caches the CPUID result: whether the CPU has CLFLUSHOPT,
 // which the wipe loop uses for a pipelined flush when present.
-// The assembly GLOBL ·hasCLFLUSHOPT is set in parallel so the wipe loop
-// can read it without a CGo/unsafe boundary.
+// The assembly keeps its own copy in ·hasCLFLUSHOPT for the wipe loop.
 var supportsCLFLUSHOPT bool //nolint:gochecknoglobals // CPU feature flag — set once during init, read-only thereafter.
 
 func init() { //nolint:gochecknoinits // CPU feature detection must run before any secureWipe call.
@@ -28,19 +27,16 @@ type cpuidFunc func(eax, ecx uint32) (a, b, c, d uint32)
 
 // detectCLFLUSHOPT reports whether the processor answering query supports
 // CLFLUSHOPT: CPUID leaf 7, sub-leaf 0, EBX bit 23.
-// Reference: Intel SDM Vol. 2A §3-141, Table 3-8.
+// Reference: Intel SDM Vol. 2, CPUID and CLFLUSHOPT.
 //
 // Leaf 7 is queried only after leaf 0 has confirmed the processor implements
-// it. CPUID with EAX above the maximum basic leaf (CPUID.(EAX=0):EAX) neither
-// faults nor returns zeros: it returns the data of the highest basic leaf the
-// processor does implement (SDM Vol. 2A §3-191, CPUID, "input EAX larger than
-// the maximum"). A processor whose maximum basic leaf is below 7 — AMD K8 and
-// K10 report 1 and 5, and both are valid GOAMD64=v1 targets — would therefore
-// answer an unguarded leaf-7 query with leaf 1's or leaf 5's EBX, in which bit
-// 23 is a byte of the logical-processor count or of the MONITOR line size, and
-// a 1 there would send secureWipe down the CLFLUSHOPT path on a processor that
-// has no such instruction. Absent leaf, absent feature: the strictly-ordered
-// CLFLUSH the whole amd64 baseline guarantees is the correct fallback.
+// it. For EAX above the maximum basic leaf (CPUID.(EAX=0):EAX), an Intel
+// processor returns the data of its HIGHEST basic leaf, not zeros (AMD
+// processors return zeros). An unguarded leaf-7 query on an Intel processor
+// whose maximum is lower would therefore read bit 23 of an unrelated EBX, and a
+// 1 there would send secureWipe down the CLFLUSHOPT path on a processor that has
+// no such instruction. Absent leaf, absent feature: CLFLUSH, which every amd64
+// processor has, is the fallback.
 func detectCLFLUSHOPT(query cpuidFunc) bool {
 	maxLeaf, _, _, _ := query(0, 0)
 	if maxLeaf < 7 {

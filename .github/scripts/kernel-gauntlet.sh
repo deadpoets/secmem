@@ -7,11 +7,13 @@
 # Run it from the root of a checkout, on the Linux box under test, as an
 # ordinary user. It needs the pinned Go, a C compiler (for -race and -asan),
 # and passwordless sudo for two things only: lifting RLIMIT_MEMLOCK where CI
-# lifts it, and the root isolation lane. Without sudo those two stages are
-# reported as "not run", never as passed.
+# lifts it, and the root isolation lane. Without sudo every stage that needs
+# either — each secmem-crypto stage, and root — is reported as "NOT RUN", never
+# as passed.
 #
-# Every stage is one CI lane, run the way CI runs it and piped through
-# internal/skipaudit against the same allowlist, so a proof that stops
+# The stages follow CI's lanes and use the same allowlists, but are not all the
+# same runs: CI has no -asan lane, and it runs runtimesecret with -race, which
+# this does not. Each is piped through internal/skipaudit, so a proof that stops
 # running on this kernel fails the stage instead of vanishing:
 #
 #   race           core, secmem-crypto, secmem-lint under -race
@@ -28,7 +30,8 @@
 # way a consumer builds it; use that on a checkout of a released tag.
 #
 # It prints a stage table and a draft KERNELS.md row, and leaves every log in
-# the output directory. It exits non-zero if any stage failed. The row is a
+# the output directory. It exits non-zero if any stage failed; a stage that was
+# NOT RUN makes the verdict INCOMPLETE but does not fail the exit. The row is a
 # draft: a human reads the logs before it goes in the file.
 
 set -uo pipefail

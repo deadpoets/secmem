@@ -1,10 +1,11 @@
-# golangci-lint configuration for secmem — applied to BOTH modules in this
+# golangci-lint configuration for secmem — applied to every module in this
 # repo (golangci-lint finds this file by searching upward from the analyzed
 # directory, so runs inside secmem-crypto/ use it too; that includes the
 # _test.go exclusions below, accepted deliberately for the crypto module's
 # tests as well). CI runs it per module via golangci-lint-action; locally,
-# `make lint` loops over both modules. The set is curated, not maximal —
-# trust is inversely proportional to surface, tooling included.
+# `make lint` loops over core, secmem-crypto and secmem-lint. The set is
+# curated, not maximal — trust is inversely proportional to surface, tooling
+# included.
 version: "2"
 
 linters:

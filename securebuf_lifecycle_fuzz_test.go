@@ -7,30 +7,23 @@ import (
 )
 
 // FuzzBufferLifecycle drives a SecureBuffer through an arbitrary sequence of
-// operations and checks it against a model of what its state should be. It
-// closes the coverage gap the crypto and redaction fuzzers leave open: the
-// core buffer STATE MACHINE — the interaction of destroy, seal, read-only,
-// truncate, and the access methods — where a use-after-destroy, a sealed-window
-// disclosure, or a protected-page write fault would live if one existed.
+// operations and checks it against a model of what its state should be: the
+// interaction of destroy, seal, read-only, truncate and the access methods,
+// where a use-after-destroy, a sealed-window disclosure or a write to a
+// protected page would live if one existed. Named cases for the read-only state
+// are in securebuf_readonly_test.go.
 //
-// It exists because it found real bugs: a mutating method called after
-// ReadOnly() wrote to the PROT_READ page and crashed the process with SIGSEGV
-// instead of returning an error. The named regressions are in
-// securebuf_readonly_test.go.
+// It asserts these invariants on every operation:
 //
-// The fuzzer asserts these invariants, on every operation, for every input:
-//
-//  1. No operation ever panics or faults. Misuse returns an error; it never
-//     crashes — the whole reason ReadFrom is in the opcode set (it mutates the
-//     buffer, and the original harness omitted it, so the read-only fault it
-//     also had went uncaught).
+//  1. No operation panics or faults. Misuse returns an error. A write to a
+//     PROT_READ page would crash the process, so every method that writes to
+//     the buffer has to be in the opcode set, ReadFrom included.
 //  2. Access is refused whenever the model says the buffer is unusable —
 //     destroyed always, sealed for the access/mutate methods, read-only for the
 //     mutators — and the refusal unwraps to the right sentinel (ErrDestroyed /
 //     ErrSealed / ErrReadOnly).
 //  3. A destroyed buffer STAYS destroyed: no sequence of later operations
-//     resurrects it into a readable state. This is the use-after-destroy guard,
-//     checked structurally rather than by a single hand-written case.
+//     resurrects it into a readable state.
 //  4. Reported length never exceeds the live capacity, and equals the model
 //     length whenever the buffer is readable.
 //
@@ -224,8 +217,7 @@ func step(t *testing.T, buf *SecureBuffer, m *model, opByte byte, next func() (b
 	case opReadFrom:
 		src := make([]byte, arg()%(m.capacity+2))
 		_, err := buf.ReadFrom(bytes.NewReader(src))
-		// ReadFrom mutates the buffer, so it carries the mutator contract — the
-		// read-only case is exactly the fault the opcode set originally missed.
+		// ReadFrom mutates the buffer, so it carries the mutator contract.
 		checkMutate(t, "ReadFrom", m, err)
 
 	case opExpose:
@@ -267,10 +259,9 @@ func checkRead(t *testing.T, op string, m *model, err error) {
 	}
 }
 
-// checkMutate asserts the refusal contract for a mutating method, including the
-// read-only guard the fuzzer originally exposed as a SIGSEGV: destroyed →
+// checkMutate asserts the refusal contract for a mutating method: destroyed →
 // ErrDestroyed, sealed → ErrSealed, read-only → ErrReadOnly. In every blocked
-// state a mutator MUST refuse — never fault, never silently write.
+// state a mutator MUST refuse rather than fault.
 func checkMutate(t *testing.T, op string, m *model, err error) {
 	t.Helper()
 	switch {

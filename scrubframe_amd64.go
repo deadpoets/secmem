@@ -6,10 +6,9 @@
 package secmem
 
 // wipeScratchFrameFull allocates a 32 KiB local frame and zeros it via
-// REP STOSB + SFENCE. Scrub/ScrubErr call it on entry (reserve + pre-clean)
-// and call it again on the legacy path once fn's frames are dead, to scrub
-// register spills and callee frame data (scrub_legacy.go). Must NOT be inlined —
-// inlining would merge the frame into the caller's frame.
+// REP STOSB + SFENCE. A window calls it before fn, to clean the band of older
+// residue, and again once fn's frames are dead, to erase what they left
+// (scrub_legacy.go).
 //
 //go:noescape
 //go:noinline

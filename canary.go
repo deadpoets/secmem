@@ -1,16 +1,18 @@
 // canary.go implements the overflow canary: the page-rounded slack between a
 // buffer's usable bytes and its mapping boundary (and the inter-slot strips
 // of a SecureArena) is filled with a random pattern that is verified before
-// the memory is wiped. An overflow that stays INSIDE the mapping — too short
-// to reach the guard page — corrupts the pattern and is reported as
-// ErrCanaryViolation instead of passing silently.
+// the memory is wiped. A WRITE that overruns the buffer but stays INSIDE the
+// mapping — too short to reach the guard page — corrupts the pattern and is
+// reported as ErrCanaryViolation when the region is destroyed, the slot
+// released, or everything wiped by WipeAllSecrets. It is not noticed earlier,
+// and an out-of-bounds read is never noticed.
 //
 // HONESTY: the canary is a memory-safety bug-catcher, NOT a confidentiality
 // control. It detects accidental overwrites by the process itself; it does
 // nothing against an attacker who can read process memory (that is
 // memfd_secret's job), and an in-process attacker who can read the pattern
 // can forge it. The pattern is process-global, generated once from
-// crypto/rand — the same design as OpenBSD malloc and glibc stack canaries.
+// crypto/rand.
 
 package secmem
 
@@ -21,9 +23,10 @@ import (
 	"sync"
 )
 
-// canaryLen is the length of the repeating canary pattern. 16 bytes makes an
-// accidental match of an overwritten strip 2^-128 per block — negligible —
-// while keeping arena inter-slot strips cheap.
+// canaryLen is the length of the repeating canary pattern. An overwrite goes
+// unnoticed only if it writes the bytes already there: for random data that is
+// 1 in 256 for a single byte and 2^-128 for a whole 16-byte strip. 16 keeps
+// arena inter-slot strips cheap.
 const canaryLen = 16
 
 var (
@@ -60,13 +63,9 @@ func fillCanary(b []byte) error {
 // canaryLayout enumerates the [start,end) ranges of a region's inner bytes that
 // fillCanary armed — WITHOUT materializing them.
 //
-// It is a descriptor rather than a [][2]int because an arena's zones used to
-// cost more memory than the secrets they guard. A SecureArena arms one strip
-// per slot plus a page-rounding tail, so the materialized form was 16 bytes of
-// ordinary, swappable, GC-visible Go heap per slot — for a 32-byte slot, a third
-// of the per-slot heap bookkeeping and comfortably larger than the strip it
-// described. The layout is perfectly regular, so a descriptor regenerates it in
-// O(1) space.
+// It is a descriptor rather than a [][2]int because an arena arms one strip per
+// slot: a materialized list would cost 16 bytes of Go heap per slot, and the
+// layout is regular enough to regenerate in O(1) space.
 //
 // A SecureBuffer has exactly one zone (the page slack past its usable bytes)
 // and uses tail alone.
@@ -143,10 +142,9 @@ func (c canaryLayout) arm(inner []byte) error {
 	return err
 }
 
-// intact reports whether every zone still holds the pattern arm wrote. Like the
-// loop it replaces it stops at the first violated zone: which zone was hit is
-// already reported to the caller as a single boolean, and the per-zone
-// comparison remains constant-time (see canaryIntact).
+// intact reports whether every zone still holds the pattern arm wrote. It stops
+// at the first violated zone: the caller gets a single boolean either way, and
+// the comparison within a zone is constant-time (see canaryIntact).
 func (c canaryLayout) intact(inner []byte) bool {
 	ok := true
 	c.forEachZone(func(lo, hi int) bool {

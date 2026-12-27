@@ -21,11 +21,10 @@ func TestEnsureMemlockLimit_NeverLowers(t *testing.T) {
 	}
 
 	// Ask for a budget derived from the limit actually in force, not a magic
-	// number. A fixed 256 KiB request used to be "above the 64 KiB Linux
-	// default", but current systemd distributions default RLIMIT_MEMLOCK to
-	// 8 MiB (measured: Ubuntu 26.04/amd64 and Armbian/arm64 both 8 MiB), which
-	// silently turned this into a test of the already-sufficient branch on
-	// every modern box. Probe the live limit so the log says which branch ran.
+	// number. Many distributions default RLIMIT_MEMLOCK to 8 MiB (measured:
+	// Ubuntu 26.04/amd64 and Armbian/arm64), so a fixed 256 KiB request would
+	// test only the already-sufficient branch there. Probe the live limit so
+	// the log says which branch ran.
 	want := uint64(256 * 1024)
 	if cur, err := EnsureMemlockLimit(0); err == nil && cur > 0 {
 		t.Logf("RLIMIT_MEMLOCK in force: %d bytes", cur)

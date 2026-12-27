@@ -60,12 +60,11 @@ func mustEqualContents(t *testing.T, buf *SecureBuffer, want []byte) {
 	}
 }
 
-// TestSeal_FlipWhileSealedIsRefused is the regression test for the tag. The
-// unfixed behaviour is reproduced in-test by the opt-out: with
-// WithUnauthenticatedSeal, exactly what every buffer did before, the flipped
-// secret comes back as if nothing happened. Every byte class of the region
-// is covered: first and last secret byte, first and last byte of the canary
-// slack.
+// TestSeal_FlipWhileSealedIsRefused flips one byte of a sealed buffer and
+// requires Unseal to refuse it. The opt-out is the control: with
+// WithUnauthenticatedSeal the flipped secret comes back as if nothing happened.
+// Every byte class of the region is covered: first and last secret byte, first
+// and last byte of the canary slack.
 func TestSeal_FlipWhileSealedIsRefused(t *testing.T) {
 	const n = 64
 	buf, want := newSealedBuffer(t, n)
@@ -361,12 +360,11 @@ func TestSealComputeTag_KnownAnswer(t *testing.T) {
 }
 
 // TestSealKeyring_PrekeyOnPagesLargerThanItself gives the keyring a region
-// one page longer than the prekey, the shape every allocation has on a
-// kernel whose pages are larger than 16 KiB. The keyring used to refuse it
-// ("allocation is not page-exact"), so every Seal failed on a 64 KiB-page
-// kernel; found by the gauntlet on 7.0.0-38-generic-64k, arm64. The prekey
-// must be exactly sealPrekeyLen random bytes and the rest of the region
-// must stay zero.
+// one page longer than the prekey. The prekey's region is longer than the
+// prekey on any kernel whose pages are larger than 16 KiB (64 KiB pages on
+// arm64), and a keyring that refused such a region would make every Seal fail
+// there. The prekey must be exactly sealPrekeyLen random bytes and the rest of
+// the region must stay zero.
 func TestSealKeyring_PrekeyOnPagesLargerThanItself(t *testing.T) {
 	var k sealKeyring
 	k.mu.Lock()

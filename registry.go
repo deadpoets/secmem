@@ -82,23 +82,18 @@ func init() { //nolint:gochecknoinits // Emergency janitor must be initialized b
 // nextJanitorKey mints registration identities. It is a counter, deliberately,
 // and NOT the mapping's base address.
 //
-// The base address is unique for a mapping's lifetime but emphatically not
-// across lifetimes: free a region and the OS is free to hand the very same base
-// back to the next allocation. A key derived from it therefore aliases two
-// unrelated buffers, and every lookup that resolves a key to a region after
-// having released the janitor lock can be handed a DIFFERENT buffer than the
-// one it looked up. wipeInPlace does exactly that — it waits on one buffer's
-// lock and then re-resolves the key — so the aliasing turned into a wipe of a
-// live buffer whose lock was never held. A counter cannot be reused, so the
-// resolution can only ever return the registration the key was minted for.
+// The base address is unique for a mapping's lifetime but not across lifetimes:
+// free a region and the OS may hand the very same base to the next allocation.
+// wipeInPlace waits on one buffer's lock and then re-resolves the key; with an
+// address as the key it could be handed a DIFFERENT, live buffer whose lock it
+// does not hold, and wipe that. A counter is not reused, so the resolution can
+// only return the registration the key was minted for.
 //
 // Starts at 1 so a zero janitorKey stays recognisable as "never registered".
 //
 // 64 bits wide end to end — the maps, the owners' fields, the AddCleanup
-// argument, LockOrder. It was truncated to uintptr at the mint, which on a
-// 32-bit target wraps after 2^32 registrations: register then overwrote a
-// live entry, and the long-lived buffer whose key had been reused would, on
-// its Destroy, wipe and unmap a DIFFERENT live buffer with no lock held. A
+// argument, LockOrder. Do not narrow it to uintptr anywhere: on a 32-bit target
+// that wraps after 2^32 registrations and brings the same aliasing back. A
 // 64-bit counter cannot be exhausted in practice, and register checks anyway.
 var nextJanitorKey atomic.Uint64 //nolint:gochecknoglobals // identity source for the crash registry.
 
@@ -110,11 +105,10 @@ var errJanitorKeyCollision = errors.New("secmem: janitor key space exhausted (re
 
 // janitorWipeTestHook, when non-nil, runs inside the emergency wipe passes'
 // critical section: region lock held, region moved to the wiped set, wipe
-// done, lock not yet released. It lets a test park a pass at exactly the point a
-// concurrent GC cleanup used to consult the registry and find nothing (see
+// done, lock not yet released. It lets a test park a pass there while a GC
+// cleanup runs against the same region (see
 // TestJanitorRelease_ConcurrentWithWipePass_ReclaimsMapping). Nil in
-// production; the passes are cold paths, so the nil check costs nothing that
-// matters.
+// production.
 var janitorWipeTestHook func() //nolint:gochecknoglobals // test seam, nil in production.
 
 // register records one live secret mapping and returns its janitor key.
@@ -169,9 +163,10 @@ func (j *janitor) takeAny(key uint64) (janitorRegion, bool) {
 
 // peekAny returns one region WITHOUT removing it, so a caller can inspect its
 // lock before committing to take it. Both sets are searched: a region the
-// emergency path already wiped in place is still MAPPED and its owner is still
-// usable, so it can hold a secret written since — a later wipe must not skip
-// it just because the first one moved it.
+// emergency path already wiped in place is still MAPPED, and although its owner
+// refuses every write, a slice wrongly kept from an earlier callback can still
+// put a secret there — a later wipe must not skip it just because the first one
+// moved it.
 func (j *janitor) peekAny(key uint64) (janitorRegion, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -228,16 +223,11 @@ func (j *janitor) takeAnyIf(key uint64, mu *bufferRWLock) (janitorRegion, bool) 
 // identity rule as takeAnyIf — the caller must hold the region's exclusive
 // lock and passes it so a registration it did not lock is never touched.
 //
-// The passes used to do this as two operations with the wipe in between, and
-// for the length of that window the registration was in NEITHER set. That
-// window was invisible to the passes and to Destroy, which all take the
-// region lock first, but not to the GC cleanup, which used to consult the
-// registry lock-free: it found nothing, returned, and was consumed — and the
-// retain that landed afterwards parked the mapping where only that cleanup or
-// a Destroy on an unreachable wrapper could ever reclaim it. A locked mapping
-// leaked for the life of the process. The cleanup now also locks first (see
-// release), and this keeps the registry itself gap-free so that no path,
-// present or future, can look in between.
+// One operation, not a removal now and an insertion after the wipe: between
+// the two the registration would be in NEITHER set, and a GC cleanup that
+// looked then would find nothing, return, and never run again, leaking a locked
+// mapping for the life of the process. The cleanup also takes the region lock
+// first (see release), so it is protected twice.
 //
 // The stored entry has its canary zones and seal-cipher flag cleared: the
 // wipe destroys the canary pattern, and re-verifying zeroed slack would
@@ -327,7 +317,8 @@ var errWipeSkipped = errors.New("secmem: janitor: write access could not be rest
 //  2. verify canary zones — BEFORE the wipe destroys the evidence.
 //  3. wipe — unconditionally: a canary violation reports a bug, it never
 //     leaves secret memory mapped.
-//  4. madvise + unmap — only when unmap is true.
+//  4. madvise + retire (quarantine, or unmap where there is none) — only when
+//     unmap is true.
 //
 // unmap is false ONLY on the emergency-wipe path (see WipeAllSecrets): there the
 // process is exiting imminently and the kernel reclaims every mapping on exit,
@@ -448,17 +439,14 @@ func markWiped(region janitorRegion) {
 //
 // lockHeld is true from Destroy, which already holds that lock and so is
 // serialized against every pass; it may take from the registry directly. The
-// GC cleanup passes false and must NOT: it used to take first and lock
-// second, and a wipe pass that held the lock at that moment could be between
-// removing the region and parking it in the wiped set — so the cleanup found
-// nothing, returned nil, and was consumed forever, leaving the mapping in the
-// wiped set with nothing left to reclaim it (the wrapper was unreachable —
-// that is why the cleanup ran). It now peeks, locks, then re-resolves under
-// its own exclusive lock, matched on the lock it holds: the same order as
-// wipeInPlace and tryWipeInPlace, for the same reason. Between the peek and
-// the lock the region can only move between the two sets, never leave them
-// (moveToWipedIf), so the re-resolution finds it unless a Destroy released it
-// first — in which case there is nothing left to do.
+// GC cleanup passes false and must NOT: it runs only once, so if it ever found
+// nothing because a wipe pass was at work on the region, nobody would be left to
+// reclaim the mapping. It peeks, locks, then re-resolves under its own exclusive
+// lock, matched on the lock it holds: the same order as wipeInPlace and
+// tryWipeInPlace. Between the peek and the lock the region can only move
+// between the two sets, never leave them (moveToWipedIf), so the re-resolution
+// finds it unless a Destroy released it first — in which case there is nothing
+// left to do.
 func (j *janitor) release(key uint64, lockHeld bool) error {
 	if lockHeld {
 		region, ok := j.takeAny(key)
@@ -482,9 +470,9 @@ func (j *janitor) release(key uint64, lockHeld bool) error {
 
 // wipeInPlace wipes the region for key exactly once WITHOUT unmapping it,
 // moving it to the wiped set so a later release can reclaim the mapping (the
-// move is exclusive, so it never races Destroy into a double-free). Used by WipeAllSecrets:
-// unmapping there would risk a use-after-munmap fault against a goroutine still
-// holding the buffer (see wipeAndFree).
+// move is exclusive, so it never races Destroy into a double-free). Used by
+// WipeAllSecrets: unmapping there would risk a use-after-munmap fault against a
+// goroutine still using a slice it kept (see wipeAndFree).
 //
 // This blocks until the region's exclusive lock is free — i.e. until any
 // in-flight borrowing callback returns. Callers that must not stall behind a
@@ -574,26 +562,24 @@ func (j *janitor) tryWipeInPlace(key uint64) (done bool, err error) {
 // loop would let that one borrow hold the whole emergency wipe hostage in
 // registry-map order.
 //
-// The second pass must not be a sequential loop, which is the bug this shape
-// fixes. tryWipeInPlace reports "not done" for a lock held at the instant it
-// looks, including a momentary one, so a buffer that is merely mid-WithBytes
-// during the first pass lands in deferred alongside the genuinely stuck one.
-// Blocking on those in slice order — which is map-iteration order, i.e. random —
-// then serializes an innocent buffer behind the long borrow, recreating exactly
-// the hostage situation the two-pass split exists to prevent. Waiting on each
-// region independently makes the ordering irrelevant.
+// The second pass must not be a sequential loop. tryWipeInPlace reports "not
+// done" for a lock held at the instant it looks, including a momentary one, so
+// a buffer that is merely mid-WithBytes during the first pass lands in deferred
+// alongside a genuinely stuck one. Waiting on those one after another would
+// leave it unwiped behind the stuck borrow. Waiting on each region
+// independently makes the ordering irrelevant.
 //
 // The cost is one goroutine per region still locked at the end of the first
 // pass. That set is normally empty and is bounded by the number of live
-// registrations; bounding it with a worker pool would reintroduce the bug as
-// soon as the stuck borrows outnumbered the workers.
+// registrations; a worker pool would bring the problem back as soon as the
+// stuck borrows outnumbered the workers.
 //
-// The already-wiped set is swept too. Those regions are still mapped and their
-// owners are still usable, so anything written to one since the last wipe is a
-// live secret; skipping them would let a second WipeAllSecrets report success
-// over plaintext it never touched. Re-wiping a region that really is still
-// zeroed costs one memclr and reports nothing (moveToWipedIf cleared its canary
-// zones, so there is no stale pattern to fail against).
+// The already-wiped set is swept too. Those regions are still mapped, and a
+// slice wrongly kept from an earlier callback can have written a secret to one
+// since the last wipe; skipping them would let a second WipeAllSecrets report
+// success over plaintext it never touched. Re-wiping a region that is still
+// zeroed reports nothing (moveToWipedIf cleared its canary zones, so there is
+// no stale pattern to fail against).
 func (j *janitor) wipeAllInPlace() error {
 	j.mu.Lock()
 	keys := make([]uint64, 0, len(j.regions)+len(j.wiped))
@@ -639,10 +625,12 @@ func (j *janitor) wipeAllInPlace() error {
 	return errs
 }
 
-// WipeAllSecrets immediately wipes the contents of every live [SecureBuffer] and
-// [SecureArena] registered in this process, then returns. It is an emergency /
-// pre-termination wipe you can call from your OWN shutdown or panic-recovery
-// handler:
+// WipeAllSecrets wipes the contents of every live [SecureBuffer] and
+// [SecureArena] in this process, and the prekey [SecureBuffer.Seal] encrypts
+// with. It does not reach copies of a secret anywhere else: on stacks, on the Go
+// heap, or in a [SecureBuffer.WriteTo] or [SecureBuffer.ReadFrom] in progress.
+// It is an emergency / pre-termination wipe you can call from your OWN shutdown
+// or panic-recovery handler:
 //
 //	sig := make(chan os.Signal, 1)
 //	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
@@ -682,7 +670,9 @@ func (j *janitor) wipeAllInPlace() error {
 //   - The error joins what the passes found: [ErrCanaryViolation] for a region
 //     whose canary slack was overwritten, and an error for any region whose
 //     write access could not be restored and so was left unwiped. Neither
-//     stops the wipe of any other region.
+//     stops the wipe of any other region. A sealed buffer is wiped without
+//     checking its canary or its seal tag, so an overwrite there is not
+//     reported.
 //
 // # It can block
 //
@@ -702,7 +692,9 @@ func (j *janitor) wipeAllInPlace() error {
 //
 // A callback also blocks it by calling back into its own buffer while this
 // call is queued: Len, MappedLen, IsSealed and IsDestroyed take the same read
-// lock the access methods do, and the lock prefers the waiting writer.
+// lock the access methods do, and the lock prefers the waiting writer. And
+// calling WipeAllSecrets from inside a borrowing callback deadlocks: it waits
+// for the very borrow it was called from.
 //
 // secmem installs NO signal handler on its own. For automatic wiping on
 // termination signals, call [InstallTerminationWipe] once at startup, or wire
