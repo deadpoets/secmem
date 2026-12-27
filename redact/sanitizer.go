@@ -439,6 +439,10 @@ const (
 	tokenNames    = `(?:token|(?:\b|_)bearer)`                                                                             //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 	apiKeyNames   = `(?:\b|_)api[_-]?key`                                                                                  //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 	authNames     = `auth`
+
+	// The two header rules below have value patterns of their own.
+	authorizationNames = `(?:\b|_)(?:proxy[_-])?authorization`
+	cookieNames        = `(?:\b|_)(?:set[_-])?cookies?`
 )
 
 // ── Generic default rules (provider-agnostic) ────────────────────────────────
@@ -460,9 +464,9 @@ var (
 	// encodes one (["Bearer x"]), and stopping at the first space there
 	// redacted the scheme and left the credential. The scheme may likewise
 	// follow an opening bracket or quote whose closer was cut off.
-	authorizationRe = regexp.MustCompile(`(?i)(?:\b|_)(?:proxy[_-])?authorization` + credSep +
+	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + credSep +
 		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\[[^\]]*\]|(?:[\["']*[a-z0-9_-]+\s+)?\S+)`)
-	cookieRe = regexp.MustCompile(`(?i)(?:\b|_)(?:set[_-])?cookies?` + credSep +
+	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + credSep +
 		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;]+(?:;\s*[^\s;]+)*)`)
 	// userinfo password: scheme://user:PASSWORD@host. Group 1 (scheme, user
 	// and the colon) is re-emitted by the tag so the URL stays readable.

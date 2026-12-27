@@ -135,7 +135,8 @@ func DefaultSensitiveKeys() []string {
 		"api_key", "apikey", "x_api_key",
 		"authorization", "auth", "bearer",
 		"cookie", "cookies", "set_cookie", "session",
-		"private_key", "privatekey", "signing_key", "secret_access_key",
+		"private_key", "privatekey", "signing_key", "signingkey", "secret_access_key",
+		"secretkey", "secretaccess", "secretaccesskey",
 		"credential", "credentials",
 	}
 }

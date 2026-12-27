@@ -3,6 +3,8 @@ package redact_test
 import (
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/deadpoets/secmem/redact"
 )
@@ -23,6 +25,8 @@ func FuzzSanitize(f *testing.F) {
 		// so truncation creates the boundary that made rules non-idempotent.
 		strings.Repeat("a", 6000) + "r" + strings.Repeat("a", 6000),
 		"\x1b[31mred\x1b[0m",
+		"\u009b31mred", // the one-character C1 form of the same escape
+		"cut \xc2",     // not UTF-8: half of a C1 character
 	} {
 		f.Add(seed)
 	}
@@ -40,8 +44,12 @@ func FuzzSanitize(f *testing.F) {
 		}
 
 		// No control characters may survive (they are the injection vector).
+		// The same byte can be one in Latin-1, so the output must be UTF-8.
+		if !utf8.ValidString(out) {
+			t.Fatalf("invalid UTF-8 survived sanitization of %q -> %q", in, out)
+		}
 		for _, r := range out {
-			if r < 32 || r == 127 {
+			if unicode.IsControl(r) { // C0, DEL and C1
 				t.Fatalf("control char %#x survived sanitization of %q -> %q", r, in, out)
 			}
 		}

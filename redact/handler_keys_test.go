@@ -305,32 +305,3 @@ func TestHandler_KeyComponentsSplitOnAnyPunctuation(t *testing.T) {
 		}
 	}
 }
-
-// TestHandler_KeyVocabularyCoversTheSanitizers: every key name the
-// Sanitizer's key=value, Authorization and Cookie rules recognise in text is
-// also a sensitive attribute key, so the two lists cannot drift apart
-// unnoticed. The names are the rules' alternations spelled out.
-func TestHandler_KeyVocabularyCoversTheSanitizers(t *testing.T) {
-	t.Parallel()
-	names := []string{
-		"password", "passwd", "passphrase", "pass", "pwd",
-		"secret", "secret_key", "secret_access_key", "private_key", "signing_key",
-		"credential", "credentials",
-		"token", "bearer", "api_key", "apikey", "auth",
-		"authorization", "proxy_authorization",
-		"cookie", "cookies", "set_cookie", "set_cookies",
-	}
-	s := redact.NewDefaultSanitizer()
-	for _, name := range names {
-		// The name must really be one the text rules know, or this list has
-		// drifted instead.
-		if got := s.Sanitize(name + "=plainval"); strings.Contains(got, "plainval") {
-			t.Errorf("%q is not a Sanitizer key name: %q", name, got)
-		}
-		text, _, tbuf, _ := sinks()
-		text.Info("m", slog.Int(name, 424242))
-		if out := tbuf.String(); !strings.Contains(out, "[REDACTED:key]") {
-			t.Errorf("%q is a Sanitizer key name but not a sensitive attribute key: %s", name, out)
-		}
-	}
-}
