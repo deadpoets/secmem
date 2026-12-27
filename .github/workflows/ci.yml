@@ -459,10 +459,9 @@ jobs:
         with:
           version: v2.14.0
           working-directory: examples
-      # Built from .github/tools/staticcheck, not the staticcheck action: see
-      # that module's README for why and when to go back.
-      - name: build staticcheck
-        run: go build -C .github/tools/staticcheck -o "$RUNNER_TEMP/staticcheck" honnef.co/go/tools/cmd/staticcheck
+      # The same version as the lint job's; see the note there.
+      - name: install staticcheck
+        run: GOBIN="$RUNNER_TEMP" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
       - name: staticcheck (examples)
         working-directory: examples
         run: '"$RUNNER_TEMP/staticcheck" ./...'
@@ -618,13 +617,14 @@ jobs:
         with:
           version: v2.14.0
           working-directory: secmem-crypto
-      # Built from .github/tools/staticcheck, not the staticcheck action: see
-      # that module's README for why and when to go back. GOWORK is off for
-      # the build only; the tool module is not part of the workspace.
-      - name: build staticcheck
+      # v0.8.2 is Staticcheck 2026.2.2. Staticcheck reads the compiler's export
+      # data, so it must be built by the Go that wrote it and know its format: a
+      # new Go minor can need a newer Staticcheck. Bump it here and in the
+      # examples job together.
+      - name: install staticcheck
         env:
-          GOWORK: "off"
-        run: go build -C .github/tools/staticcheck -o "$RUNNER_TEMP/staticcheck" honnef.co/go/tools/cmd/staticcheck
+          GOWORK: "off" # tool install, not a workspace build
+        run: GOBIN="$RUNNER_TEMP" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
       - name: staticcheck (core)
         run: '"$RUNNER_TEMP/staticcheck" ./...'
       - name: staticcheck (secmem-crypto)
