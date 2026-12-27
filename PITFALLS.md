@@ -322,7 +322,7 @@ YAML and TOML decoders copy tokens internally, so a secret in those formats is a
 residual to record, or a reason to deliver it through a file or descriptor
 instead.
 
-`Len()` in the example is what arrived. Up to `v0.8.3` and `v1.0.0-rc.5`,
+`Len()` in the example is what arrived. Before `v0.8.4`, and in `v1.0.0-rc.5`,
 `NewBufferFromReader` returns no error when the connection drops part-way. A
 JSON document cut short does not parse, but a bare key read this way comes back
 shortened: compare its length with what you expect.

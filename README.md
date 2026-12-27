@@ -105,9 +105,9 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.5
   - `Secret.Buffer` and `Secret.WithBytesErr`.
   - In `secmem-crypto`: `Seal` and `Unseal` on every key type, key files for
     ML-DSA, ML-KEM and X25519, and writing PKCS#8 files.
-- **In no release yet, and a fix you may need:** up to and including `v0.8.3` and
-  `v1.0.0-rc.5`, `ReadFrom` and `NewBufferFromReader` accept a secret cut short by
-  a dropped connection. Compare the length with what you expect.
+- **In `v0.8.4`, but not in `v1.0.0-rc.5`:** a fix for `ReadFrom` and
+  `NewBufferFromReader`, which accepted a secret cut short by a dropped
+  connection. On the release candidate, compare the length with what you expect.
 
 [CHANGELOG.md](CHANGELOG.md) says what is in which release, and lists the
 security fixes with the versions they affect.

@@ -31,7 +31,7 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem`
 
 | Affected | Fixed in | What was wrong | Advisory |
 |---|---|---|---|
-| 0.8.3 and before; 1.0.0-rc.1 to rc.5 | 0.8.4 and the next 1.0.0 release candidate; **not released yet** | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. Until the fix is out, compare the length with what you expect | |
+| before 0.8.4; 1.0.0-rc.1 to rc.5 | 0.8.4; the next 1.0.0 release candidate, **not released yet** | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. On a release candidate, compare the length with what you expect | [GHSA-9m7h-5h3v-x3fm](https://github.com/deadpoets/secmem/security/advisories/GHSA-9m7h-5h3v-x3fm) |
 | before 0.8.3; 1.0.0-rc.1 to rc.4 | 0.8.3, 1.0.0-rc.5 | Legacy builds: a garbage collection inside `Scrub` could leave the key in freed stack memory | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
 | before 0.8.0 | 0.8.0 | Windows: after `Seal` and `Unseal` a buffer was no longer locked, and could be written to the pagefile | [GHSA-3r5h-2wp7-397v](https://github.com/deadpoets/secmem/security/advisories/GHSA-3r5h-2wp7-397v) |
 | before 0.8.0 | 0.8.0 | After `WipeAllSecrets`, reads succeeded and returned zeros, so a surviving process could sign or encrypt under an all-zero key | |
@@ -251,7 +251,7 @@ These could end the process or refuse to work, and exposed nothing:
   connection drops in the middle of a response, so a key fetched over HTTP could
   come back shortened, with a nil error. An error returned together with the last
   bytes was lost too. Both functions now return every error but `io.EOF`, and
-  store nothing. Every release since `v0.1.0` is affected. If you fill a buffer
+  store nothing. Every release before `v0.8.4` is affected, and `rc.1` to `rc.5`. If you fill a buffer
   from a network source, upgrade, or compare the length with what you expect. A
   source that ends early with a plain `io.EOF` is still not an error.
 - **`ArenaSlot.IsLive` returned true after the arena was destroyed or wiped.** It
@@ -297,6 +297,23 @@ No effect on users of the modules.
   `bash .github/scripts/install-hooks.sh` again.
 - **Staticcheck is 2026.2.2**, installed as released. The separate tool module is
   gone.
+
+## [0.8.4] - 2026-12-27
+
+A maintenance release from the `release/v0.8` branch: the one fix below, on
+top of 0.8.3. Every program that fills a buffer with `ReadFrom` or
+`NewBufferFromReader` should take it.
+
+### Fixed
+
+- **`ReadFrom` and `NewBufferFromReader` report a source that was cut off.** They
+  took `io.ErrUnexpectedEOF` for a normal end, and that is what `net/http`
+  returns when a connection drops partway through a response. A shortened secret
+  was stored with no error; only the byte count showed it. Now any error but a
+  plain `io.EOF` is returned and nothing is stored. That includes an error that
+  arrives with the last bytes. A source that ends early with `io.EOF` still
+  succeeds, so keep checking the count.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.5`.
 
 ## [secmem-crypto/v0.12.0] - 2026-12-26
 
