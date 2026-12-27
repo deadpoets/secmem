@@ -306,11 +306,6 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // locked the call fails. The residue test finds neither the key, nor the key
 // XORed into either pad, nor either digest state, outside locked memory.
 //
-// h must return a fresh digest, as those constructors do. The comparison on a
-// fixed input is made once per digest type and size in a process, so a later
-// h that returns one of these digests with input already absorbed is computed
-// as the plain hash, without an error.
-//
 // Over any other hash, and over one of these whose constructor returns a
 // digest with input already absorbed, crypto/hmac's heap object holds the
 // padded key and both digest states, where nothing here can wipe them. On a build without

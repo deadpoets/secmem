@@ -113,7 +113,7 @@ func newDestroyWipeBuffer(t *testing.T, prepare func(*SecureBuffer) error, opts 
 // TestDestroy_WipesTheRegion reads the buffer's memory back at the last moment
 // it can be read, for every state a buffer can be destroyed in. The arena and
 // emergency-wipe tests do not cover this wipe: it is a different call, and
-// with it removed they all still passed.
+// they pass with it removed.
 func TestDestroy_WipesTheRegion(t *testing.T) {
 	for _, tier := range destroyWipeTiers {
 		for _, state := range destroyWipeStates {

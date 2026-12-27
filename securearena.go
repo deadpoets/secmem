@@ -932,7 +932,7 @@ func (s *ArenaSlot) Index() int {
 // else, once [SecureArena.Destroy] has been called, and after [WipeAllSecrets]
 // has wiped the arena. It takes no lock, so another goroutine can end the slot's
 // life right after it returns true; the error from [ArenaSlot.WithBytes] is
-// what decides. A handle that is not live must still be released if nobody has.
+// what decides. Releasing a handle that is not live is safe.
 func (s *ArenaSlot) IsLive() bool {
 	if s == nil || s.arena == nil {
 		return false

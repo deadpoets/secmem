@@ -11,8 +11,7 @@
 //     keys are sealed (PROT_NONE) whenever the agent is idle, including
 //     immediately after signing; an expired key's buffer is destroyed;
 //     signatures verify with x/crypto/ssh. That the lock stores a derivation
-//     and not the passphrase is not tested; see Keyring.Lock for the code
-//     that does it.
+//     and not the passphrase is tested in lock_test.go.
 package main
 
 import (

@@ -19,10 +19,11 @@ import (
 //
 // L2 (exit.go) and E5 (copyout.go) are on by default; strict mode widens both.
 //
-// Besides N1 and L1 below (the codes are in README.md's tables), strict mode also reports the cases the default
-// checks stay silent on because they cannot decide them: a borrowing closure
-// the analyzer cannot resolve to a body, a closure passed through a variable
-// that is only sometimes a borrowing method value, and a SecureArena.Destroy /
+// Besides N1 and L1 below (the codes are in README.md's tables), strict mode
+// also reports the cases the default checks stay silent on because they cannot
+// decide them: a borrowing closure the analyzer cannot resolve to a body, a
+// closure passed through a variable that is only sometimes a borrowing method
+// value, and a SecureArena.Destroy /
 // ReadOnly / ReadWrite inside a slot borrow whose arena it cannot identify.
 var strict bool //nolint:gochecknoglobals // go/analysis flag state is package-level by convention.
 

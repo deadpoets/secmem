@@ -1,5 +1,4 @@
-# CodeQL static analysis over the core, secmem-crypto and examples. secmem-lint
-# is NOT analyzed; see below.
+# CodeQL static analysis over all four Go modules.
 #
 # build-mode: manual, because Go's extractor supports only autobuild and
 # manual (build-mode: none is rejected at init), and autobuild stops at the

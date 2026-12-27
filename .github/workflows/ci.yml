@@ -13,8 +13,7 @@ name: CI
 # and tests against the sibling core tree at this commit rather than the pinned
 # release — a core change is exercised against its dependents before it is tagged.
 #
-# examples/ is a fourth, illustrative module (runnable programs, not
-# published); .github/tools/staticcheck is a fifth, which only pins a linter.
+# examples/ is a fourth, illustrative module (runnable programs, not published).
 # Unlike the library modules it pins core + crypto via replace directives, so
 # it builds against this checkout WITHOUT the workspace: its job runs with
 # GOWORK=off and skips setup-workspace (which would write a go.work that omits

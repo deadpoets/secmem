@@ -2,10 +2,6 @@
 # Compare one module's exported API with its newest release, using gorelease,
 # and append the report to the job summary.
 #
-# "Highest" is git's version sort, which puts v1.0.0-rc.5 ABOVE v1.0.0: once a
-# release follows its candidates, the base stays the last candidate until a
-# higher version is tagged.
-#
 # usage: apicompat.sh <module-dir> <tag-prefix>
 #   core:          apicompat.sh . ''
 #   nested module: apicompat.sh secmem-crypto 'secmem-crypto/'

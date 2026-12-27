@@ -10,10 +10,9 @@ import (
 )
 
 // FuzzSanitize checks three invariants on arbitrary input: Sanitize does not
-// panic, its output is idempotent (a second pass is a no-op), and no C0 control
-// byte or DEL survives — the CWE-117 backstop that must hold even when every
-// content rule misses. C1 is not checked here; TestSanitize_C1AndInvalidUTF8
-// covers it with fixed inputs.
+// panic, its output is idempotent (a second pass is a no-op), and no control
+// character (C0, DEL or C1) and no invalid UTF-8 survives — the CWE-117 backstop
+// that must hold even when every content rule misses.
 func FuzzSanitize(f *testing.F) {
 	for _, seed := range []string{
 		"",

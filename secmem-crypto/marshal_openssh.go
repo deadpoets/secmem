@@ -59,7 +59,7 @@ func (s *Ed25519Signer) MarshalOpenSSHPrivateKey(comment string) (*secmem.Secure
 // [Ed25519Signer.MarshalOpenSSHPrivateKey] with the private block encrypted
 // under passphrase with ssh-keygen's default cipher and KDF: aes256-ctr with
 // a key and IV from bcrypt_pbkdf at [OpenSSHKDFRounds] rounds over a fresh
-// 16-byte salt (ssh-keygen itself has written 24 rounds since OpenSSH 9.4).
+// 16-byte salt.
 // ssh-keygen, ssh-add, x/crypto/ssh and [ParsePrivateKeyWithPassphrase] all
 // open the result. An empty passphrase is an error, not an unencrypted file.
 // [Ed25519Signer.MarshalOpenSSHPrivateKeyWithPassphraseParams] takes the cost

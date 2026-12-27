@@ -36,8 +36,8 @@ func TestSecureBuffer_New(t *testing.T) {
 	}
 }
 
-// TestSecureBuffer_NewEmpty verifies the empty constructor and its length. It
-// does not check that the contents are zero.
+// TestSecureBuffer_NewEmpty verifies the empty constructor: the length, and that
+// the contents are zero.
 func TestSecureBuffer_NewEmpty(t *testing.T) {
 	t.Parallel()
 

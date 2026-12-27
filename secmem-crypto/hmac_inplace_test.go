@@ -321,8 +321,7 @@ func TestInPlaceHash_PreSeededConstructor(t *testing.T) {
 
 // TestHMACHKDF_PreSeededAfterThePlainHash: once a process has used SHA-256, a
 // constructor that returns a SHA-256 digest with input already absorbed must
-// still be told apart from it, on every call. It used to be computed as plain
-// SHA-256, without an error. It takes the standard library's route: refused
+// still be told apart from it, on every call. It takes the standard library's route: refused
 // under a refusing policy, and otherwise what crypto/hmac and x/crypto/hkdf
 // compute.
 func TestHMACHKDF_PreSeededAfterThePlainHash(t *testing.T) {

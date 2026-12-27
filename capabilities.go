@@ -267,7 +267,7 @@ func probeWith(alloc func(int) (secRegion, []byte, allocInfo, error)) Capabiliti
 // Warnings returns a human-readable line for every default protection NOT in
 // force, and for the [WithUnauthenticatedSeal] opt-out, roughly most severe
 // first. An empty slice means none is missing; it says nothing about the opt-in
-// ones ([WithClosedAtRest], [HardenProcess]), nor that the secret is safe from
+// ones ([WithClosedAtRest], [HardenProcess]) being absent, nor that the secret is safe from
 // everything (see THREAT-MODEL.md). Intended for startup logging:
 //
 //	for _, w := range secmem.Probe().Warnings() {

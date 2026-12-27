@@ -512,8 +512,8 @@ func readSource(r io.Reader, dst []byte) (n int, err error) {
 // [SecureBuffer.ReadFrom], which follows [io.ReaderFrom] and reports (0, nil),
 // a constructor can say so. Any other read error is returned with no buffer,
 // [io.ErrUnexpectedEOF] from a source that was cut off included. The data passes
-// through the Go heap on the way, as described at ReadFrom. Errors from allocating the
-// buffer are those of [NewEmptyBuffer].
+// through the Go heap on the way, as described at ReadFrom. Errors from
+// allocating the buffer are those of [NewEmptyBuffer].
 func NewBufferFromReader(r io.Reader, size int, opts ...Option) (*SecureBuffer, error) {
 	buf, err := NewEmptyBuffer(size, opts...)
 	if err != nil {

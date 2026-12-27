@@ -210,9 +210,9 @@ func (k *X25519Key) WithScalar(fn func(scalar []byte) error) error {
 // scalar bytes. Two scalars that differ only in the bits X25519 clamps away make
 // the same public key but compare unequal.
 //
-// If either key cannot be read it returns false and an error: one
-// wrapping [secmem.ErrDestroyed] for a nil or destroyed key, or
-// [secmem.ErrSealed] for a sealed one. Check the error first; without it, two
+// If either key cannot be read it returns false and an error: one wrapping
+// [secmem.ErrDestroyed] for a nil or destroyed key, or [secmem.ErrSealed] for
+// a sealed one. Check the error first; without it, two
 // copies of one key would look like different keys whenever one is sealed.
 func (k *X25519Key) ConstantTimeEqual(other *X25519Key) (bool, error) {
 	if k == nil || other == nil || k.scalarBuf == nil || other.scalarBuf == nil {
