@@ -15,7 +15,8 @@ prefix="$2"
 : "${GITHUB_STEP_SUMMARY:=/dev/null}"
 
 pattern="${prefix}v*"
-base=$(git tag --list "$pattern" --sort=-v:refname | head -1)
+# The suffix setting sorts v1.0.0-rc.5 below v1.0.0; git's default is above.
+base=$(git -c versionsort.suffix=- tag --list "$pattern" --sort=-v:refname | head -1)
 if [ -z "$base" ]; then
   echo "no ${pattern} tag published yet — nothing to compare against" |
     tee -a "$GITHUB_STEP_SUMMARY"
