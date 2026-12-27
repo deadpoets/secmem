@@ -11,6 +11,7 @@ package secmem
 
 import (
 	"crypto/subtle"
+	"fmt"
 	"io"
 	"log/slog"
 )
@@ -21,9 +22,16 @@ import (
 const redacted = "[REDACTED]"
 
 // Secret wraps a [SecureBuffer] as a value that is safe to embed in structs
-// that get logged, formatted, or marshalled: every such path produces
-// "[REDACTED]" instead of the contents. Access the real bytes only through
-// [Secret.WithBytes].
+// that get logged, formatted, or marshalled: fmt, log/slog, encoding/json and
+// users of [encoding.TextMarshaler] print "[REDACTED]" for it. In an UNEXPORTED
+// struct field fmt cannot call its methods and prints a pointer value instead,
+// and encoding/json skips the field. No such path prints the contents.
+//
+// Use Secret for a token or password that is a field of a configuration or
+// request struct. Use the *[SecureBuffer] itself for a key that a function
+// works with: it can be sealed, truncated, filled and written to, and it is
+// what the rest of the library takes. [Secret.Buffer] gets from the first to
+// the second.
 //
 // Methods use a value receiver so fmt and encoding/json pick up the
 // redaction whether a field is Secret or *Secret. The value holds a pointer
@@ -36,10 +44,12 @@ const redacted = "[REDACTED]"
 // [ErrDestroyed], redaction still works, nothing panics.
 //
 // UnmarshalJSON and UnmarshalText are intentionally NOT provided: they would
-// silently land plaintext on the GC heap during decoding. To ingest a secret
-// from a decoded document, unmarshal into a []byte and hand it to [NewSecret],
-// which wipes the input — the transient heap copy is then explicit at the
-// call site instead of hidden inside a decoder.
+// silently land plaintext on the GC heap during decoding. Do not unmarshal a
+// token into a string, which cannot be wiped, nor into a []byte, which
+// encoding/json decodes as base64. Give the field a type of your own whose
+// UnmarshalJSON passes the bytes between the quotes to [NewSecret]: those are
+// bytes of the document itself, and NewSecret wipes them there. The example
+// for NewSecret shows it.
 type Secret struct {
 	buf *SecureBuffer
 }
@@ -69,6 +79,31 @@ func (s Secret) WithBytes(fn func([]byte)) error {
 	return s.buf.WithBytes(fn)
 }
 
+// WithBytesErr calls fn with the secret's bytes and returns fn's error. It
+// follows the contract of [SecureBuffer.WithBytesErr], including the errors it
+// returns without calling fn: [ErrDestroyed] for a zero-value or destroyed
+// Secret, [ErrWiped], and [ErrSealed].
+func (s Secret) WithBytesErr(fn func([]byte) error) error {
+	return s.buf.WithBytesErr(fn)
+}
+
+// Buffer returns the buffer that holds the secret, for a function that takes a
+// *SecureBuffer, such as the constructors of the httpauth subpackage, and for
+// the operations Secret does not have, such as [SecureBuffer.Seal].
+//
+// It is the same buffer, not a copy: whatever is done to one is done to the
+// other, and destroying either destroys both. Destroy it once, through
+// whichever of the two you own.
+//
+// Buffer never returns nil. For the zero-value Secret it returns a destroyed
+// buffer, whose methods report [ErrDestroyed].
+func (s Secret) Buffer() *SecureBuffer {
+	if s.buf == nil {
+		return new(SecureBuffer) // its zero value is a destroyed buffer
+	}
+	return s.buf
+}
+
 // ConstantTimeEqual reports whether s and other hold the same bytes, in
 // constant time with respect to the contents — the same name and guarantee
 // as [SecureBuffer.ConstantTimeEqual]. Differing lengths return false
@@ -76,18 +111,21 @@ func (s Secret) WithBytes(fn func([]byte)) error {
 // backing store (value copies of each other) are equal without comparing
 // bytes.
 //
-// A zero-value or destroyed Secret is equal to nothing, including another
-// zero-value Secret: there are no bytes to compare, and false is the
-// conservative answer.
-func (s Secret) ConstantTimeEqual(other Secret) bool {
+// The error says why the contents could not be read: [ErrDestroyed] when
+// either Secret is destroyed or the zero value, [ErrWiped] after
+// [WipeAllSecrets], [ErrSealed] when either is sealed. The result is then
+// false, but it is not an answer: check the error first, or a sealed secret
+// reads as a wrong one.
+func (s Secret) ConstantTimeEqual(other Secret) (bool, error) {
 	if s.buf == nil || other.buf == nil {
-		return false
+		return false, ErrDestroyed
 	}
 	if s.buf == other.buf {
 		// Same backing store — trivially equal if still accessible. Comparing
 		// through nested WithBytes here would read-lock the same buffer twice,
 		// which the borrowing contract forbids (writer-preference deadlock).
-		return s.buf.WithBytes(func([]byte) {}) == nil
+		err := s.buf.WithBytes(func([]byte) {})
+		return err == nil, err
 	}
 	// Acquire the two read locks in a FIXED GLOBAL ORDER. Taking them in
 	// argument order is an ABBA deadlock: a.ConstantTimeEqual(b) and
@@ -114,7 +152,7 @@ func (s Secret) ConstantTimeEqual(other Secret) bool {
 			return nil
 		})
 	})
-	return err == nil && equal
+	return equal && err == nil, err
 }
 
 // WriteTo implements [io.WriterTo]. It writes the PLAINTEXT secret to w —
@@ -132,6 +170,11 @@ func (s Secret) WriteTo(w io.Writer) (int64, error) {
 func (s Secret) Destroy() error {
 	return s.buf.Destroy()
 }
+
+// Format implements [fmt.Formatter], so that verbs that are not for strings,
+// such as %d, print "[REDACTED]" too. fmt never asks the value for %T and %p:
+// they print the type, and an address.
+func (s Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
 
 // String implements [fmt.Stringer]. It always returns "[REDACTED]".
 func (s Secret) String() string { return redacted }
