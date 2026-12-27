@@ -54,12 +54,9 @@ func TestFakeSigner(t *testing.T) {
 	if _, err := s.Sign(nil, []byte("message"), crypto.Hash(0)); !errors.Is(err, errFake) {
 		t.Errorf("Sign = %v, want the fake's error", err)
 	}
-	defer func() {
-		if recover() == nil {
-			t.Error("a method the fake does not define did not panic")
-		}
-	}()
-	_ = s.Seal()
+	// A method the fake does not define dereferences nil. That is not called
+	// here: recovering a hardware fault can crash the process on Windows
+	// (golang/go#81238).
 }
 
 func TestFakeDecapsulationKey(t *testing.T) {
