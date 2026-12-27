@@ -142,7 +142,7 @@ func DefaultSensitiveKeys() []string {
 
 // NewHandler wraps inner so all output is sanitized by s. A nil inner discards
 // output; a nil s uses [NewDefaultSanitizer]. opts adjust the sensitive key
-// set.
+// set; a nil option is ignored.
 func NewHandler(inner slog.Handler, s *Sanitizer, opts ...HandlerOption) *Handler {
 	if inner == nil {
 		inner = discardHandler{}
@@ -152,7 +152,9 @@ func NewHandler(inner slog.Handler, s *Sanitizer, opts ...HandlerOption) *Handle
 	}
 	var cfg handlerConfig
 	for _, opt := range opts {
-		opt(&cfg)
+		if opt != nil {
+			opt(&cfg)
+		}
 	}
 	var names []string
 	if !cfg.noDefaults {
