@@ -307,8 +307,9 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // neither the key, nor the key XORed into either pad, nor either digest
 // state, outside locked memory.
 //
-// Over any other hash, crypto/hmac's heap object holds the padded key and
-// both digest states, where nothing here can wipe them. On a build without
+// Over any other hash, and over one of these whose constructor returns a
+// digest with input already absorbed, crypto/hmac's heap object holds the
+// padded key and both digest states, where nothing here can wipe them. On a build without
 // GOEXPERIMENT=runtimesecret that returns an error wrapping
 // [ErrHeapTransients] unless opts include [AllowHeapTransients]; on a
 // runtimesecret build the objects are erased at the first garbage collection

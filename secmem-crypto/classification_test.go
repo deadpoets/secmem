@@ -197,6 +197,26 @@ func TestClassification_Contained_HKDFHMAC(t *testing.T) {
 	}
 }
 
+// TestClassification_Contained_HMACEveryHash is the same for HMAC over every
+// hash that runs in place: finding out that the constructor's digest is empty
+// must cost no allocation, whatever its type.
+func TestClassification_Contained_HMACEveryHash(t *testing.T) {
+	key, info := []byte("key"), []byte("info")
+	for _, h := range inPlaceHashes {
+		out, err := secmem.NewEmptyBuffer(h.id.size())
+		if err != nil {
+			t.Skipf("NewEmptyBuffer: %v", err)
+		}
+		probeOnly := testing.AllocsPerRun(100, func() { classificationSink = h.new() })
+		op := func() { _ = HMACInto(h.new, key, info, out) }
+		op()
+		if got := testing.AllocsPerRun(100, op); got != probeOnly {
+			t.Errorf("HMACInto over %s: %.1f allocs/op, want %.1f (the hash probe alone)", h.name, got, probeOnly)
+		}
+		_ = out.Destroy()
+	}
+}
+
 // TestClassification_EncapsulationKeyBytesDoesNotExpand pins the cache:
 // the public key costs one allocation (the returned copy), where an expansion
 // would add a goroutine and its closure.

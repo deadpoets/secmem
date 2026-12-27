@@ -318,3 +318,72 @@ func TestInPlaceHash_PreSeededConstructor(t *testing.T) {
 		t.Errorf("after a pre-seeded digest was refused, plain sha256.New is identified as %d, want SHA-256", id)
 	}
 }
+
+// TestHMACHKDF_PreSeededAfterThePlainHash: once a process has used SHA-256, a
+// constructor that returns a SHA-256 digest with input already absorbed must
+// still be told apart from it, on every call. It used to be computed as plain
+// SHA-256, without an error. It takes the standard library's route: refused
+// under a refusing policy, and otherwise what crypto/hmac and x/crypto/hkdf
+// compute.
+func TestHMACHKDF_PreSeededAfterThePlainHash(t *testing.T) {
+	key, info := randBytes(t, 32), []byte("info")
+	for _, h := range inPlaceHashes {
+		t.Run(h.name, func(t *testing.T) {
+			seeded := func() hash.Hash {
+				d := h.new()
+				d.Write([]byte("absorbed before"))
+				return d
+			}
+			out, err := secmem.NewEmptyBuffer(h.id.size())
+			if err != nil {
+				t.Skipf("NewEmptyBuffer: %v", err)
+			}
+			defer out.Destroy()
+			prime := func() {
+				t.Helper()
+				if err := HMACInto(h.new, key, info, out); err != nil { // the cache now knows the hash
+					skipIfLockRefused(t, err)
+					t.Fatal(err)
+				}
+			}
+			mac := hmac.New(seeded, key)
+			mac.Write(info)
+			wantMAC := mac.Sum(nil)
+			wantKDF := make([]byte, h.id.size())
+			if _, err := io.ReadFull(hkdf.New(seeded, key, nil, info), wantKDF); err != nil {
+				t.Fatal(err)
+			}
+
+			for range 2 {
+				prime()
+				before := readOut(t, out)
+				withPolicy(t, false, func() {
+					if err := HMACInto(seeded, key, info, out); !errors.Is(err, ErrHeapTransients) {
+						t.Errorf("HMACInto under a refusing policy: %v, want ErrHeapTransients", err)
+					}
+					if err := HKDFInto(seeded, key, nil, info, out); !errors.Is(err, ErrHeapTransients) {
+						t.Errorf("HKDFInto under a refusing policy: %v, want ErrHeapTransients", err)
+					}
+				})
+				if !bytes.Equal(readOut(t, out), before) {
+					t.Error("a refused call wrote to the output buffer")
+				}
+				if err := HMACInto(seeded, key, info, out, AllowHeapTransients()); err != nil {
+					t.Fatal(err)
+				}
+				if got := readOut(t, out); !bytes.Equal(got, wantMAC) {
+					t.Errorf("HMACInto = %x, crypto/hmac %x", got, wantMAC)
+				}
+				if err := HKDFInto(seeded, key, nil, info, out, AllowHeapTransients()); err != nil {
+					t.Fatal(err)
+				}
+				if got := readOut(t, out); !bytes.Equal(got, wantKDF) {
+					t.Errorf("HKDFInto = %x, x/crypto/hkdf %x", got, wantKDF)
+				}
+				if id := inPlaceHashOf(h.new()); id != h.id {
+					t.Errorf("afterwards the plain hash is identified as %d, want %d", id, h.id)
+				}
+			}
+		})
+	}
+}
