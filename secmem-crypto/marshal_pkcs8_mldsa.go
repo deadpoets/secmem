@@ -12,11 +12,11 @@ import (
 func mldsaPKCS8(params mldsa.Parameters) pkcs8Seed {
 	switch params {
 	case mldsa.MLDSA44():
-		return pkcs8Seed{oidMLDSA44, seedOnlyTag}
+		return pkcs8Seed{oidMLDSA44, seedOnlyTag, mldsa.PrivateKeySize, ErrBadSeedLength}
 	case mldsa.MLDSA65():
-		return pkcs8Seed{oidMLDSA65, seedOnlyTag}
+		return pkcs8Seed{oidMLDSA65, seedOnlyTag, mldsa.PrivateKeySize, ErrBadSeedLength}
 	default: // NewMLDSASigner accepts no fourth
-		return pkcs8Seed{oidMLDSA87, seedOnlyTag}
+		return pkcs8Seed{oidMLDSA87, seedOnlyTag, mldsa.PrivateKeySize, ErrBadSeedLength}
 	}
 }
 
@@ -38,5 +38,15 @@ func (s *MLDSASigner) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*
 	if s == nil {
 		return nil, errMarshalNilKey()
 	}
-	return marshalPKCS8Encrypted(s.seedBuf, s.buf, mldsaPKCS8(s.params), passphrase)
+	return marshalPKCS8Encrypted(s.seedBuf, s.buf, mldsaPKCS8(s.params), passphrase, PKCS8PassphraseParams{KDF: PKCS8PBKDF2})
+}
+
+// MarshalPKCS8PrivateKeyWithPassphraseParams is
+// [MLDSASigner.MarshalPKCS8PrivateKeyWithPassphrase] with the key derivation
+// chosen by the caller; see [PKCS8PBKDF2] and [PKCS8Scrypt].
+func (s *MLDSASigner) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
+	if s == nil {
+		return nil, errMarshalNilKey()
+	}
+	return marshalPKCS8Encrypted(s.seedBuf, s.buf, mldsaPKCS8(s.params), passphrase, p)
 }

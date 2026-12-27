@@ -105,11 +105,12 @@ crossings this repository has a helper for:
 | File or stream into a buffer | `NewBufferFromReader`, `SecureBuffer.ReadFrom` |
 | Key file into a signer | `ParsePrivateKey`, `ParsePrivateKeyWithPassphrase`; RSA and EC key files need `AllowHeapTransients()` on a build without `GOEXPERIMENT=runtimesecret`, and opting in is a residual to record |
 | ML-KEM key file into a key | `ParseDecapsulationKey`, `ParseDecapsulationKeyWithPassphrase` |
+| X25519 key file into a key | `ParseX25519Key`, `ParseX25519KeyWithPassphrase` |
 | Terminal or form input that arrives as `[]byte` | `NewBuffer`, which wipes its input |
 | Decoded document field | a `json.Unmarshaler` on the field type; see pitfall 9 |
 | Password into a key | `Argon2Into` and the other `*Into` KDFs; `Argon2Workspace` for the working state; `BcryptPBKDFInto` only where a format names bcrypt_pbkdf |
 | Buffer into an HTTP header | `httpauth` |
-| Buffer into a key file | `MarshalOpenSSHPrivateKey`, `MarshalOpenSSHPrivateKeyWithPassphrase`, `…WithPassphraseParams`; `MarshalPKCS8PrivateKey`, `MarshalPKCS8PrivateKeyWithPassphrase` |
+| Buffer into a key file | `MarshalOpenSSHPrivateKey`, `MarshalOpenSSHPrivateKeyWithPassphrase`, `…WithPassphraseParams`; `MarshalPKCS8PrivateKey`, `MarshalPKCS8PrivateKeyWithPassphrase`, `…WithPassphraseParams` for scrypt |
 | Buffer into a socket or file | `SecureBuffer.WriteTo`, on the raw writer; a `bufio.Writer` in between keeps a copy |
 | Buffer into a log | never. `Secret` redacts itself; `redact` is the backstop for text that was assembled anyway |
 
@@ -200,7 +201,7 @@ where:
   the budget.
 - **Transients** are the buffers helpers allocate for one call. The
   passphrase paths of `ParsePrivateKeyWithPassphrase`,
-  `ParseDecapsulationKeyWithPassphrase`,
+  `ParseDecapsulationKeyWithPassphrase`, `ParseX25519KeyWithPassphrase`,
   `MarshalOpenSSHPrivateKeyWithPassphrase` (and its `Params` form) and
   `MarshalPKCS8PrivateKeyWithPassphrase` take a
   scratch of a couple of pages plus the decoded key (for a PKCS#8 PBES2 file
@@ -217,7 +218,9 @@ where:
   opens such files raises the budget first; without it the call fails at
   the allocation, with the platform's error, and does not report a wrong
   passphrase. If the files come from outside, budget for the cap rather
-  than for the default, times the parses that can run at once.
+  than for the default, times the parses that can run at once. Writing one
+  with `PKCS8Scrypt` takes a little over 16 MiB in the same way, and fails
+  rather than use PBKDF2 when it cannot have them.
 - **Headroom.** A quarter over the computed peak is a reasonable default; the
   cost of being generous is locked RAM that is otherwise idle, the cost of
   being exact is an allocation failure under load.

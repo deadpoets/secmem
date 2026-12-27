@@ -12,9 +12,12 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+
+	xscrypt "golang.org/x/crypto/scrypt"
 
 	"github.com/deadpoets/secmem"
 )
@@ -23,7 +26,7 @@ import (
 type pkcs8Exporter interface {
 	MarshalPKCS8PrivateKey() (*secmem.SecureBuffer, error)
 	MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*secmem.SecureBuffer, error)
-	WithSeed(fn func(seed []byte) error) error
+	MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error)
 	Destroy() error
 }
 
@@ -31,6 +34,7 @@ var (
 	_ pkcs8Exporter = (*Ed25519Signer)(nil)
 	_ pkcs8Exporter = (*MLKEM768Key)(nil)
 	_ pkcs8Exporter = (*MLKEM1024Key)(nil)
+	_ pkcs8Exporter = (*X25519Key)(nil)
 )
 
 // pkcs8ExportCase is a key type and a file that another program wrote for a key
@@ -41,7 +45,7 @@ type pkcs8ExportCase struct {
 	open func(data []byte, passphrase []byte) (pkcs8Exporter, error)
 	// marshal is what MarshalPKCS8PrivateKeyWithPassphrase calls, with its
 	// choices given.
-	marshal func(k pkcs8Exporter, passphrase, salt, iv []byte, iter int) (*secmem.SecureBuffer, error)
+	marshal func(k pkcs8Exporter, passphrase []byte, f pbes2File) (*secmem.SecureBuffer, error)
 }
 
 // extraPKCS8Exports adds ML-DSA's cases, where Go has it.
@@ -71,26 +75,40 @@ func pkcs8ExportCases(t testing.TB) []pkcs8ExportCase {
 	cases := []pkcs8ExportCase{
 		{
 			"Ed25519", pem.EncodeToMemory(&pem.Block{Type: pkcs8PEMType, Bytes: der}), openSignerForExport,
-			func(k pkcs8Exporter, passphrase, salt, iv []byte, iter int) (*secmem.SecureBuffer, error) {
+			func(k pkcs8Exporter, passphrase []byte, f pbes2File) (*secmem.SecureBuffer, error) {
 				s := k.(*Ed25519Signer)
-				return marshalPBES2(s.seedBuf, s.buf, ed25519PKCS8, passphrase, salt, iv, iter)
+				return marshalPBES2(s.seedBuf, s.buf, ed25519PKCS8, passphrase, f)
 			},
 		},
 		{
 			"ML-KEM-768", file768, openKEM,
-			func(k pkcs8Exporter, passphrase, salt, iv []byte, iter int) (*secmem.SecureBuffer, error) {
+			func(k pkcs8Exporter, passphrase []byte, f pbes2File) (*secmem.SecureBuffer, error) {
 				d := k.(*MLKEM768Key)
-				return marshalPBES2(d.seedBuf, d.buf, pkcs8Seed{oidMLKEM768, seedOnlyTag}, passphrase, salt, iv, iter)
+				return marshalPBES2(d.seedBuf, d.buf, mlkem768PKCS8, passphrase, f)
 			},
 		},
 		{
 			"ML-KEM-1024", file1024, openKEM,
-			func(k pkcs8Exporter, passphrase, salt, iv []byte, iter int) (*secmem.SecureBuffer, error) {
+			func(k pkcs8Exporter, passphrase []byte, f pbes2File) (*secmem.SecureBuffer, error) {
 				d := k.(*MLKEM1024Key)
-				return marshalPBES2(d.seedBuf, d.buf, pkcs8Seed{oidMLKEM1024, seedOnlyTag}, passphrase, salt, iv, iter)
+				return marshalPBES2(d.seedBuf, d.buf, mlkem1024PKCS8, passphrase, f)
 			},
 		},
 	}
+	fileX25519, _ := seedKeyFixture(t, "pkcs8-x25519", "x25519")
+	cases = append(cases, pkcs8ExportCase{
+		"X25519", fileX25519,
+		func(data, passphrase []byte) (pkcs8Exporter, error) {
+			if passphrase == nil {
+				return ParseX25519Key(data)
+			}
+			return ParseX25519KeyWithPassphrase(data, passphrase)
+		},
+		func(k pkcs8Exporter, passphrase []byte, f pbes2File) (*secmem.SecureBuffer, error) {
+			x := k.(*X25519Key)
+			return marshalPBES2(x.scalarBuf, x.buf, x25519PKCS8, passphrase, f)
+		},
+	})
 	if extraPKCS8Exports != nil {
 		cases = append(cases, extraPKCS8Exports(t)...)
 	}
@@ -144,7 +162,16 @@ func exportedFile(t *testing.T, buf *secmem.SecureBuffer, err error) []byte {
 func exportedSeed(t *testing.T, k pkcs8Exporter) []byte {
 	t.Helper()
 	var out []byte
-	if err := k.WithSeed(func(p []byte) error {
+	var borrow func(func([]byte) error) error
+	switch k := k.(type) {
+	case *X25519Key:
+		borrow = k.WithScalar
+	case interface {
+		WithSeed(func([]byte) error) error
+	}:
+		borrow = k.WithSeed
+	}
+	if err := borrow(func(p []byte) error {
 		out = bytes.Clone(p) //nolint:secmem-lint // as above
 		return nil
 	}); err != nil {
@@ -162,11 +189,7 @@ type (
 			Params struct {
 				KDF struct {
 					ID     asn1.ObjectIdentifier
-					Params struct {
-						Salt []byte
-						Iter int
-						PRF  pkix.AlgorithmIdentifier
-					}
+					Params asn1.RawValue
 				}
 				Scheme struct {
 					ID asn1.ObjectIdentifier
@@ -176,38 +199,68 @@ type (
 		}
 		Data []byte
 	}
+	pbkdf2Params struct {
+		Salt []byte
+		Iter int
+		PRF  pkix.AlgorithmIdentifier
+	}
+	scryptParams struct {
+		Salt    []byte
+		N, R, P int
+	}
 )
 
+// foreignFile is what decryptWithStdlib found in a file.
+type foreignFile struct {
+	salt, iv, plain []byte // plain has its padding
+	cost            string // of the KDF
+}
+
 // decryptWithStdlib opens an exported encrypted file with nothing of this
-// package's, and returns the parameters and the padded plaintext.
-func decryptWithStdlib(t *testing.T, file []byte, passphrase string) (pbes2Outer, []byte) {
+// package's.
+func decryptWithStdlib(t *testing.T, file []byte, passphrase string) foreignFile {
 	t.Helper()
 	block, rest := pem.Decode(file)
 	if block == nil || len(rest) != 0 || block.Type != "ENCRYPTED PRIVATE KEY" {
 		t.Fatal("not one ENCRYPTED PRIVATE KEY block")
 	}
-	var f pbes2Outer
-	if rest, err := asn1.Unmarshal(block.Bytes, &f); err != nil || len(rest) != 0 {
-		t.Fatalf("not PBES2 over PBKDF2 and AES-CBC: %v", err)
-	}
-	params := f.Algorithm.Params
-	for _, id := range []struct {
-		got  asn1.ObjectIdentifier
-		want string
-	}{
-		{f.Algorithm.ID, "1.2.840.113549.1.5.13"},
-		{params.KDF.ID, "1.2.840.113549.1.5.12"},
-		{params.KDF.Params.PRF.Algorithm, "1.2.840.113549.2.9"},
-		{params.Scheme.ID, "2.16.840.1.101.3.4.1.42"},
-	} {
-		if id.got.String() != id.want {
-			t.Fatalf("algorithm %s, want %s", id.got, id.want)
+	unmarshal := func(der []byte, v any) {
+		t.Helper()
+		if rest, err := asn1.Unmarshal(der, v); err != nil || len(rest) != 0 {
+			t.Fatalf("not a PBES2 file: %v", err)
 		}
 	}
-	if !bytes.Equal(params.KDF.Params.PRF.Parameters.FullBytes, []byte{5, 0}) {
-		t.Error("the PRF's parameters are not NULL")
+	wantOID := func(got asn1.ObjectIdentifier, want string) {
+		t.Helper()
+		if got.String() != want {
+			t.Fatalf("algorithm %s, want %s", got, want)
+		}
 	}
-	key, err := pbkdf2.Key(sha256.New, passphrase, params.KDF.Params.Salt, params.KDF.Params.Iter, 32)
+	var f pbes2Outer
+	unmarshal(block.Bytes, &f)
+	params := f.Algorithm.Params
+	wantOID(f.Algorithm.ID, "1.2.840.113549.1.5.13")
+	wantOID(params.Scheme.ID, "2.16.840.1.101.3.4.1.42")
+
+	out := foreignFile{iv: params.Scheme.IV}
+	var key []byte
+	var err error
+	if params.KDF.ID.String() == "1.3.6.1.4.1.11591.4.11" {
+		var p scryptParams
+		unmarshal(params.KDF.Params.FullBytes, &p)
+		out.salt, out.cost = p.Salt, fmt.Sprintf("scrypt N=%d r=%d p=%d", p.N, p.R, p.P)
+		key, err = xscrypt.Key([]byte(passphrase), p.Salt, p.N, p.R, p.P, 32)
+	} else {
+		wantOID(params.KDF.ID, "1.2.840.113549.1.5.12")
+		var p pbkdf2Params
+		unmarshal(params.KDF.Params.FullBytes, &p)
+		wantOID(p.PRF.Algorithm, "1.2.840.113549.2.9")
+		if !bytes.Equal(p.PRF.Parameters.FullBytes, []byte{5, 0}) {
+			t.Error("the PRF's parameters are not NULL")
+		}
+		out.salt, out.cost = p.Salt, fmt.Sprintf("pbkdf2 %d", p.Iter)
+		key, err = pbkdf2.Key(sha256.New, passphrase, p.Salt, p.Iter, 32)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,12 +268,12 @@ func decryptWithStdlib(t *testing.T, file []byte, passphrase string) (pbes2Outer
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(f.Data) == 0 || len(f.Data)%16 != 0 || len(params.Scheme.IV) != 16 {
-		t.Fatal("the ciphertext or the IV has the wrong length")
+	if len(f.Data) == 0 || len(f.Data)%16 != 0 || len(out.iv) != 16 || len(out.salt) != 16 {
+		t.Fatal("the ciphertext, the IV or the salt has the wrong length")
 	}
-	plain := make([]byte, len(f.Data))
-	cipher.NewCBCDecrypter(blk, params.Scheme.IV).CryptBlocks(plain, f.Data)
-	return f, plain
+	out.plain = make([]byte, len(f.Data))
+	cipher.NewCBCDecrypter(blk, out.iv).CryptBlocks(out.plain, f.Data)
+	return out
 }
 
 // TestMarshalPKCS8PrivateKey: the export of a key read from a file Go or
@@ -241,43 +294,52 @@ func TestMarshalPKCS8PrivateKey(t *testing.T) {
 	}
 }
 
-// TestMarshalPKCS8PrivateKeyWithPassphrase checks the encrypted file as
-// another program reads it: decrypted by the standard library it is the
-// unencrypted export with PKCS#7 padding, the cost and the lengths are the
-// documented ones, and no two files share a salt or an IV.
+// TestMarshalPKCS8PrivateKeyWithPassphrase checks the encrypted files as
+// another program reads them: decrypted by the standard library each is the
+// unencrypted export with PKCS#7 padding, the cost is the documented one, and
+// no two share a salt or an IV.
 func TestMarshalPKCS8PrivateKeyWithPassphrase(t *testing.T) {
+	_, _ = secmem.EnsureMemlockLimit(256 << 20) // scrypt's 16 MiB, in parallel
+	pass := []byte(testPassphrase)
 	for _, c := range pkcs8ExportCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			k := c.mustOpen(t, c.file, nil)
 			seed := exportedSeed(t, k)
-			plain, _ := pem.Decode(c.file)
-			var files []pbes2Outer
-			for range 2 {
-				buf, err := k.MarshalPKCS8PrivateKeyWithPassphrase([]byte(testPassphrase))
+			block, _ := pem.Decode(c.file)
+			pad := 16 - len(block.Bytes)%16
+			plain := append(bytes.Clone(block.Bytes), bytes.Repeat([]byte{byte(pad)}, pad)...)
+			used := map[string]bool{string(make([]byte, 16)): true} // as if never filled
+			for _, call := range []struct {
+				cost    string
+				marshal func() (*secmem.SecureBuffer, error)
+			}{
+				{"pbkdf2 600000", func() (*secmem.SecureBuffer, error) { return k.MarshalPKCS8PrivateKeyWithPassphrase(pass) }},
+				{"pbkdf2 600000", func() (*secmem.SecureBuffer, error) {
+					return k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: PKCS8PBKDF2})
+				}},
+				{"scrypt N=16384 r=8 p=5", func() (*secmem.SecureBuffer, error) {
+					return k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: PKCS8Scrypt})
+				}},
+			} {
+				buf, err := call.marshal()
 				file := exportedFile(t, buf, err)
-				f, text := decryptWithStdlib(t, file, testPassphrase)
-				pad := 16 - len(plain.Bytes)%16
-				if !bytes.Equal(text, append(bytes.Clone(plain.Bytes), bytes.Repeat([]byte{byte(pad)}, pad)...)) {
+				f := decryptWithStdlib(t, file, testPassphrase)
+				if !bytes.Equal(f.plain, plain) {
 					t.Fatal("the file does not decrypt to the unencrypted export and its padding")
 				}
-				p := f.Algorithm.Params
-				if p.KDF.Params.Iter != PKCS8KDFIterations || PKCS8KDFIterations < 600_000 || len(p.KDF.Params.Salt) != 16 {
-					t.Errorf("%d iterations, %d bytes of salt", p.KDF.Params.Iter, len(p.KDF.Params.Salt))
+				if f.cost != call.cost {
+					t.Errorf("%s, want %s", f.cost, call.cost)
 				}
-				files = append(files, f)
-
-				back := c.mustOpen(t, file, []byte(testPassphrase))
-				if !bytes.Equal(exportedSeed(t, back), seed) {
+				for _, v := range [][]byte{f.salt, f.iv} {
+					if used[string(v)] {
+						t.Error("a salt or an IV was used before, or never filled")
+					}
+					used[string(v)] = true
+				}
+				if !bytes.Equal(exportedSeed(t, c.mustOpen(t, file, pass)), seed) {
 					t.Fatal("the file opens as another key")
 				}
-			}
-			a, b := files[0].Algorithm.Params, files[1].Algorithm.Params
-			if bytes.Equal(a.KDF.Params.Salt, b.KDF.Params.Salt) || bytes.Equal(a.Scheme.IV, b.Scheme.IV) {
-				t.Error("two files share a salt or an IV")
-			}
-			if bytes.Equal(a.KDF.Params.Salt, make([]byte, 16)) || bytes.Equal(a.Scheme.IV, make([]byte, 16)) {
-				t.Error("the salt or the IV was never filled")
 			}
 		})
 	}
@@ -292,6 +354,9 @@ func TestMarshalPKCS8PrivateKey_Refusals(t *testing.T) {
 		for i, call := range []func() (*secmem.SecureBuffer, error){
 			k.MarshalPKCS8PrivateKey,
 			func() (*secmem.SecureBuffer, error) { return k.MarshalPKCS8PrivateKeyWithPassphrase(pass) },
+			func() (*secmem.SecureBuffer, error) {
+				return k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: PKCS8Scrypt})
+			},
 		} {
 			if buf, err := call(); buf != nil || !errors.Is(err, want) {
 				t.Errorf("call %d: got %v, %v, want %v", i, buf, err, want)
@@ -300,6 +365,7 @@ func TestMarshalPKCS8PrivateKey_Refusals(t *testing.T) {
 	}
 	for _, k := range []pkcs8Exporter{
 		(*Ed25519Signer)(nil), new(Ed25519Signer), (*MLKEM768Key)(nil), new(MLKEM768Key), (*MLKEM1024Key)(nil), new(MLKEM1024Key),
+		(*X25519Key)(nil), new(X25519Key),
 	} {
 		both(t, k, secmem.ErrDestroyed)
 	}
@@ -309,6 +375,11 @@ func TestMarshalPKCS8PrivateKey_Refusals(t *testing.T) {
 			for _, empty := range [][]byte{nil, {}} {
 				if buf, err := k.MarshalPKCS8PrivateKeyWithPassphrase(empty); buf != nil || err == nil || !strings.Contains(err.Error(), "empty passphrase") {
 					t.Errorf("empty passphrase: %v, %v", buf, err)
+				}
+			}
+			for _, kdf := range []PKCS8KDF{0, -1, PKCS8Scrypt + 1} {
+				if buf, err := k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: kdf}); buf != nil || err == nil || !strings.Contains(err.Error(), "KDF") {
+					t.Errorf("KDF %d: %v, %v", kdf, buf, err)
 				}
 			}
 			_ = k.Destroy()
@@ -339,8 +410,10 @@ func TestMarshalPKCS8PrivateKey_FailuresReleaseBuffers(t *testing.T) {
 	defer func() { newScratchBuffer = orig }()
 	newScratchBuffer = func(bufferOptions, int) (*secmem.SecureBuffer, error) { return nil, boom }
 	releasesBuffers(t, func() {
-		if buf, err := k.MarshalPKCS8PrivateKeyWithPassphrase([]byte(testPassphrase)); buf != nil || !errors.Is(err, boom) {
-			t.Fatalf("got %v, %v", buf, err)
+		for _, kdf := range []PKCS8KDF{PKCS8PBKDF2, PKCS8Scrypt} {
+			if buf, err := k.MarshalPKCS8PrivateKeyWithPassphraseParams([]byte(testPassphrase), PKCS8PassphraseParams{KDF: kdf}); buf != nil || !errors.Is(err, boom) {
+				t.Fatalf("got %v, %v", buf, err)
+			}
 		}
 	})
 }
@@ -368,4 +441,43 @@ func TestCBCEncrypt_MatchesCryptoCipher(t *testing.T) {
 		}
 	}()
 	cbcEncrypt(blk, iv, make([]byte, 17))
+}
+
+// TestMarshalPKCS8PrivateKey_TruncatedBuffer: a caller who kept the buffer a
+// constructor took can still Truncate it. No file is written then: it would be
+// well-formed around a key nothing opens.
+func TestMarshalPKCS8PrivateKey_TruncatedBuffer(t *testing.T) {
+	pass := []byte(testPassphrase)
+	for name, tc := range map[string]struct {
+		size int
+		open func(buf *secmem.SecureBuffer) (pkcs8Exporter, error)
+		want error
+	}{
+		"Ed25519":    {32, func(b *secmem.SecureBuffer) (pkcs8Exporter, error) { return NewEd25519Signer(b) }, ErrBadSeedLength},
+		"X25519":     {32, func(b *secmem.SecureBuffer) (pkcs8Exporter, error) { return NewX25519Key(b) }, ErrBadScalarLength},
+		"ML-KEM-768": {64, func(b *secmem.SecureBuffer) (pkcs8Exporter, error) { return NewMLKEM768Key(b) }, ErrBadSeedLength},
+	} {
+		t.Run(name, func(t *testing.T) {
+			buf, err := secmem.NewBuffer(fipsBytes(tc.size))
+			if err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatal(err)
+			}
+			k, err := tc.open(buf)
+			if err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatal(err)
+			}
+			defer k.Destroy()
+			if err := buf.Truncate(tc.size - 1); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := k.MarshalPKCS8PrivateKey(); out != nil || !errors.Is(err, tc.want) {
+				t.Errorf("unencrypted: %v, %v", out, err)
+			}
+			if out, err := k.MarshalPKCS8PrivateKeyWithPassphrase(pass); out != nil || !errors.Is(err, tc.want) {
+				t.Errorf("encrypted: %v, %v", out, err)
+			}
+		})
+	}
 }

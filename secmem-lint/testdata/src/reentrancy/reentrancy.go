@@ -264,9 +264,11 @@ func otherKeysInsideOwnBorrow(e *secmemcrypto.ECDSASigner, r *secmemcrypto.RSASi
 		return nil
 	})
 	_ = x.WithScalar(func([]byte) error {
-		_, _ = x.PublicKey()              // want `secmem-lint: PublicKey called on the same key`
-		_, _ = x.SharedSecret([32]byte{}) // want `secmem-lint: SharedSecret called on the same key`
-		_ = x.ConstantTimeEqual(x)        // want `secmem-lint: ConstantTimeEqual called on the same key`
+		_, _ = x.PublicKey()                                                                           // want `secmem-lint: PublicKey called on the same key`
+		_, _ = x.SharedSecret([32]byte{})                                                              // want `secmem-lint: SharedSecret called on the same key`
+		_ = x.ConstantTimeEqual(x)                                                                     // want `secmem-lint: ConstantTimeEqual called on the same key`
+		_, _ = x.MarshalPKCS8PrivateKey()                                                              // want `secmem-lint: MarshalPKCS8PrivateKey called on the same key`
+		_, _ = x.MarshalPKCS8PrivateKeyWithPassphraseParams(nil, secmemcrypto.PKCS8PassphraseParams{}) // want `secmem-lint: MarshalPKCS8PrivateKeyWithPassphraseParams called on the same key`
 		return nil
 	})
 	_ = m.WithSeed(func([]byte) error {

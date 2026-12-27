@@ -48,12 +48,20 @@ mark the stability commitment.
   must match. They return the new `DecapsulationKey` interface, holding an
   `*MLKEM768Key` or `*MLKEM1024Key`. In FIPS 140-3 mode they are refused without
   `AllowOutsideFIPSModule`, as those types are.
+- **`secmem-crypto`: `ParseX25519Key` and `ParseX25519KeyWithPassphrase` open
+  X25519 keys** from PKCS#8 files (RFC 8410), as openssl and Go write them. In
+  FIPS 140-3 mode they are refused without `AllowOutsideFIPSModule`.
 - **`secmem-crypto`: `MarshalPKCS8PrivateKey` and
-  `MarshalPKCS8PrivateKeyWithPassphrase`** on `Ed25519Signer`, `MLDSASigner`,
-  `MLKEM768Key` and `MLKEM1024Key` write a PKCS#8 PEM file into a buffer, ML-DSA
+  `MarshalPKCS8PrivateKeyWithPassphrase`** on `Ed25519Signer`, `X25519Key`,
+  `MLDSASigner`, `MLKEM768Key` and `MLKEM1024Key` write a PKCS#8 PEM file into a buffer, ML-DSA
   and ML-KEM keys as the seed alone. The passphrase form is PBES2 with
   PBKDF2-HMAC-SHA-256 at 600 000 iterations (`PKCS8KDFIterations`) and
   AES-256-CBC, which openssl opens. There is still no export for RSA and ECDSA.
+- **`secmem-crypto`: `MarshalPKCS8PrivateKeyWithPassphraseParams`** on the same
+  types can protect the file with scrypt instead (`PKCS8Scrypt`: N=16384, r=8,
+  p=5), so that every guess at the passphrase costs 16 MiB. openssl opens it with
+  its default limits. Writing or opening one locks a little over 16 MiB; where
+  that is refused the call fails and does not use PBKDF2.
 - **`secmem-lint`: R1 covers the new `Marshal` methods**: calling one inside the
   same key's `WithSeed` is reported.
 
