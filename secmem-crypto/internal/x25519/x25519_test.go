@@ -39,7 +39,9 @@ func TestScalarMult_RFC7748Vectors(t *testing.T) {
 
 // RFC 7748 §5.2, the iterated vector: k, u = X25519(k, u), k each round,
 // starting from k = u = 9. The RFC's value after a million rounds takes half a
-// minute, so it is checked only when SECMEMCRYPTO_X25519_MILLION is set.
+// minute, so it is checked only when SECMEMCRYPTO_X25519_MILLION is set, as
+// the weekly workflow forks.yml does. That workflow looks for the count logged
+// at the end.
 func TestScalarMult_RFC7748Iterated(t *testing.T) {
 	var k, u [32]byte
 	k[0], u[0] = 9, 9
@@ -63,6 +65,7 @@ func TestScalarMult_RFC7748Iterated(t *testing.T) {
 			t.Fatalf("after %d iterations k = %x, want %s", i, k, want)
 		}
 	}
+	t.Logf("checked %d rounds", n)
 }
 
 // Differential against x/crypto/curve25519 (crypto/ecdh underneath) over
