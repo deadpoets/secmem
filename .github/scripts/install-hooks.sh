@@ -32,7 +32,7 @@ staged=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -n "$staged" ] || exit 0
 
 blocked=$(printf '%s\n' "$staged" | grep -nE \
-  '(^|/)\.(claude|codex|continue|cursor|opencode)/|(^|/)\.mcp\.json$|(^|/)(CLAUDE|AGENT|AGENTS|GEMINI)\.md$|(^|/)\.(cursorrules|clinerules|windsurfrules|roomodes)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_ecdsa|id_ed25519)|\.(pem|key|p12|pfx)$|(^|/)(credentials|kubeconfig|\.netrc)$' \
+  '(^|/)\.(claude|codex|continue|cursor|opencode|amazonq|augment|devin|goose|junie|kiro|qodo|roo|specstory|tabnine|zed)/|(^|/)\.aider|(^|/)\.github/(instructions|prompts)/|(^|/)\.github/copilot-instructions\.md$|(^|/)\.mcp\.json$|(^|/)(CLAUDE|CLAUDE\.local|AGENT|AGENTS|GEMINI|replit)\.md$|(^|/)\.(cursorrules|clinerules|windsurfrules|roomodes)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_ecdsa|id_ed25519)|\.(pem|key|p12|pfx)$|(^|/)(credentials|kubeconfig|\.netrc)$' \
   || true)
 
 if [ -n "$blocked" ]; then
@@ -87,10 +87,10 @@ status=0
 while read -r _ref sha _rref rsha; do
   [ "$sha" = "$zero" ] && continue # deleting a remote branch
   if [ "$rsha" = "$zero" ]; then
-    # New branch: everything not already on the remote's default branch.
+    # New branch: everything not already on the remote's default branch. With
+    # no common ancestor (an orphan branch) that is its whole history.
     base=$(git merge-base "$sha" refs/remotes/origin/main 2>/dev/null) || base=
-    [ -n "$base" ] || continue
-    range="$base..$sha"
+    range="${base:+$base..}$sha"
   else
     range="$rsha..$sha"
   fi
