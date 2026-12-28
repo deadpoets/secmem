@@ -165,7 +165,7 @@ func register(user string, password *secmem.SecureBuffer) error {
 	// which it is; the copy is the verifier this function exists to write.
 	var record string
 	err = derived.WithBytesErr(func(d []byte) error {
-		record = hex.EncodeToString(salt) + ":" + hex.EncodeToString(d) + "\n" //nolint:secmem-lint // the derivation is the stored verifier; persisting it is the point
+		record = hex.EncodeToString(salt) + ":" + hex.EncodeToString(d) + "\n" //secmem:allow the derivation is the stored verifier; persisting it is the point
 		return nil
 	})
 	if err != nil {

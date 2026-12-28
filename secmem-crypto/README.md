@@ -8,7 +8,7 @@ files.
 
 Most operations leave no copy of the key behind. RSA and ECDSA signing cannot
 avoid it, and those types are refused by default on builds where nothing erases
-the copies. [docs/protection.md](../docs/protection.md) has the result per key type and per
+the copies. [docs/protection.md](https://github.com/deadpoets/secmem/blob/main/docs/protection.md) has the result per key type and per
 attack.
 
 ```sh
@@ -16,6 +16,22 @@ go get github.com/deadpoets/secmem/secmem-crypto
 ```
 
 Requires Go 1.26 or later; `MLDSASigner` needs Go 1.27.
+
+**Which core it works with.** Each release names the oldest core it accepts. Go
+selects that one, or a newer one that your program asks for. `v1.0.0-rc.6` counts as
+newer than every `v0.8` release. CI runs the tests of this module on two cores: the
+required one, on linux/amd64, and the core's source at the same commit, on every
+platform.
+
+| secmem-crypto | Requires core | Also tested with core |
+|---|---|---|
+| v0.13.0 | v0.8.4 | v1.0.0-rc.6 |
+| v0.12.0 | v0.8.3 | v1.0.0-rc.5 |
+| v0.11.0 | v0.8.1 | v1.0.0-rc.3 |
+| v0.10.2 | v0.8.1 | v1.0.0-rc.2 |
+| v0.10.1 | v0.8.0 | v1.0.0-rc.1 |
+
+Other pairs are allowed by the version rules and were not tested.
 
 This page describes v0.13.0. What changed since v0.12.0:
 
@@ -37,7 +53,7 @@ certificate does.
 > Ed25519 signing and modified copies of other people's cryptographic code, and no
 > third party has reviewed it. See
 > [The parts that should make you look twice](#the-parts-that-should-make-you-look-twice),
-> [SECURITY.md](../SECURITY.md) and [docs/threat-model.md](../docs/threat-model.md).
+> [SECURITY.md](https://github.com/deadpoets/secmem/blob/main/SECURITY.md) and [docs/threat-model.md](https://github.com/deadpoets/secmem/blob/main/docs/threat-model.md).
 
 ## Why this module exists
 
@@ -78,11 +94,14 @@ The **class** says what an operation leaves behind:
 | `MarshalOpenSSHPrivateKey`, `…WithPassphrase`, `…WithPassphraseParams` | write an OpenSSH file from an `Ed25519Signer` | **contained** |
 | `WithAESGCM` | lends AES-GCM to a callback, then wipes the key schedule | **contained** (between uses) |
 | `OpenInto`, `SealFrom` | decrypt into, or encrypt from, a buffer | **contained** (the plaintext) |
-| `HKDFInto`, `HMACInto`, `HKDFSHA256Into`, `HMACSHA256Into` | RFC 5869 and RFC 2104 into a buffer | **contained** over SHA-2 and SHA-3; other hashes are **runtimesecret-only** and refused as RSA is |
+| `HKDFInto`, `HMACInto`, and `HKDFSHA256Into`, `HMACSHA256Into` and (from v0.14.0 on) their SHA-384 and SHA-512 forms | RFC 5869 and RFC 2104 into a buffer | **contained** over SHA-2 and SHA-3; other hashes are **runtimesecret-only** and refused as RSA is |
 | `Argon2Into`, `Argon2IntoContext`, `Argon2IDKeyInto`, `Argon2DeriveInto` | Argon2 (RFC 9106) into a buffer; the working memory is on the heap during the call | **contained** |
 | `Argon2Workspace`, `Argon2Pool` | the same with the working memory locked, and reused | **contained** |
 | `BcryptPBKDFInto` | OpenSSH's bcrypt_pbkdf, for that format; for a new design use Argon2 | **contained** |
 | `GenerateDicewarePassphrase` | a random passphrase from the EFF long wordlist | **contained** |
+
+From v0.14.0 on, every key type has `Capabilities()`, which reports what protections
+the memory of the key got, and prints as `[REDACTED]` through `fmt` and `log/slog`.
 
 ### Signing keys
 
@@ -106,7 +125,7 @@ The **class** says what an operation leaves behind:
 - **`MLKEM768Key` and `MLKEM1024Key`** hold the 64-byte seed and run a
   [modified copy](#a-copy-of-the-standard-librarys-ml-kem-decapsulation) of the
   standard library's expansion and decapsulation. **Decapsulation is therefore not
-  performed by Go's FIPS 140-3 module.** CNSA 2.0 specifies the 1024 set.
+  performed by Go's FIPS 140-3 module.** For CNSA 2.0 use the 1024 set.
 - **`Encapsulate768` and `Encapsulate1024`** run the standard library's code and
   wipe the heap slice it returns, which holds both the shared key and the
   randomness that recovers it from the public ciphertext.
@@ -168,8 +187,9 @@ the derived one.
 
 - **Cost limits.** The file names the cost of its own key derivation, so there
   are caps: `MaxOpenSSHKDFRounds`, `MaxPBKDF2Iterations`, `MaxScryptMemory` (64
-  MiB) and `MaxScryptWork`. A file over one is refused before any derivation.
-  The limits may change in a minor release: use the constants, not their values.
+  MiB) and `MaxScryptWork`. A file over one is refused before any derivation. A
+  file at the cap takes about one to five seconds with PBKDF2, depending on the
+  hash, and about ten seconds with bcrypt_pbkdf, on a 2025 desktop. The limits may change in a minor release: use the constants, not their values.
 - **scrypt files lock memory**: the whole working set, 16 MiB at openssl's
   defaults, for the length of the call.
 - **Refused as unsupported**: the AES-GCM ciphers in both formats, and OpenSSH's
@@ -187,9 +207,10 @@ the derived one.
   X25519 and ML-DSA, and openssl's seed-only form for ML-DSA and ML-KEM.
 - **PKCS#8, with a passphrase**: PBES2 with PBKDF2-HMAC-SHA-256 at
   `PKCS8KDFIterations` (600 000), a fresh salt, and AES-256-CBC. The `Params` form
-  can use scrypt instead (`PKCS8Scrypt`: N=16384, r=8, p=5), so each guess at the
-  passphrase costs 16 MiB. That call locks a little over 16 MiB, and fails if it
-  cannot. The format does not authenticate the file: a change to it is not always
+  can use PBKDF2-HMAC-SHA-512 at 220 000 iterations instead (`PKCS8PBKDF2SHA512`,
+  from v0.14.0 on), or scrypt (`PKCS8Scrypt`: N=16384, r=8, p=5), so that each guess
+  at the passphrase costs 16 MiB. The scrypt call locks a little over 16 MiB, and
+  fails if it cannot. The format does not authenticate the file: a change to it is not always
   noticed.
 - **OpenSSH**: Ed25519 only, unencrypted or under bcrypt_pbkdf. The `Params` form
   takes the cost (ssh-keygen's `-a`), capped where the readers cap it.
@@ -205,8 +226,9 @@ The AES key schedule is wiped as above.
 This table says what the class is worth, per type, on the two kinds of build.
 "Legacy" is any build without `runtime/secret` — Windows, macOS, and Linux
 without `GOEXPERIMENT=runtimesecret` — where the core's `Scrub` wipes a 32 KiB
-stack band and, on amd64 and arm64, the registers, and nothing erases heap
-objects. "runtimesecret" is linux/amd64 or linux/arm64 with the experiment,
+stack band and the registers, and nothing erases heap objects. (That is on amd64
+and arm64, and on 386 with core v1.0.0-rc.7 or later, not with v0.8. On other
+architectures `Scrub` erases nothing.) "runtimesecret" is linux/amd64 or linux/arm64 with the experiment,
 where the runtime also erases every heap object allocated inside the window at
 the first collection after it becomes unreachable. All counts are for go1.26;
 the residue scan that proves each row's class runs in CI on go1.26 and go1.27.
@@ -215,7 +237,7 @@ On a legacy build, a garbage collection during an operation can move the
 goroutine's stack and leave what was on the old one unwiped. The ML-KEM and
 ML-DSA types and `Encapsulate768` prevent it; the others rely on core 0.8.3
 or later, or 1.0.0-rc.5 or later. This module requires 0.8.4. See
-[docs/protection.md](../docs/protection.md#a-collection-during-an-operation).
+[docs/protection.md](https://github.com/deadpoets/secmem/blob/main/docs/protection.md#a-collection-during-an-operation).
 
 | Type / function | Protected at rest | Per-operation copies, legacy build | Per-operation copies, runtimesecret build | Verdict, legacy | Verdict, runtimesecret |
 |---|---|---|---|---|---|
@@ -273,12 +295,12 @@ When to opt in:
 - **Not reasonable:** use it continuously — a TLS listener, a busy SSH agent,
   a token-issuing service. That process has the key on the heap at almost
   every moment, and the option only hides that. Build with the experiment,
-  move the key to Ed25519, or keep it in an HSM or KMS.
+  move the key to Ed25519 (for CNSA 2.0, to ML-DSA-87), or keep it in an HSM or KMS.
 
 This gate is permanent. Fixing RSA and ECDSA properly would mean forking the
 standard library's `crypto/internal/fips140` signing paths and the `bigmod`
 arithmetic under them into this module.
-[docs/protection.md](../docs/protection.md#rsa-and-ecdsa-stay-gated) says why that is not
+[docs/protection.md](https://github.com/deadpoets/secmem/blob/main/docs/protection.md#rsa-and-ecdsa-stay-gated) says why that is not
 done and what to do instead.
 
 The post-quantum types, `MLKEM768Key`, `MLKEM1024Key` and `MLDSASigner`, leave
@@ -300,7 +322,7 @@ outside Go's module returns `ErrFIPSMode`. Go cannot report this itself:
 |---|---|
 | `Ed25519Signer`, `X25519Key`, `MLKEM768Key`, `MLKEM1024Key`, `MLDSASigner`: every constructor and generator | `RSASigner`, `ECDSASigner` |
 | `ParsePrivateKey` for an Ed25519 or ML-DSA file; `ParsePrivateKeyWithPassphrase`, `ParseDecapsulationKey`, `ParseX25519Key` and the passphrase forms of the last two for any file | `ParsePrivateKey` for an RSA or ECDSA file |
-| `HMACInto`, `HKDFInto` and their SHA-256 forms | `Encapsulate768`, `Encapsulate1024` |
+| `HMACInto`, `HKDFInto` and their forms named after a hash | `Encapsulate768`, `Encapsulate1024` |
 | Argon2 and `BcryptPBKDFInto` | `WithAESGCM`, except under `fips140=only`, where Go refuses a caller-chosen nonce |
 
 `AllowOutsideFIPSModule()` lifts the refusal for one call, for a use that does
@@ -314,7 +336,7 @@ Every function in this module that allocates a `SecureBuffer` — the
 constructors, generators and parsers, `Encapsulate768`, `Encapsulate1024`,
 `GenerateDicewarePassphrase`, the Argon2 workspace and pool, and the
 derivations that take a locked scratch buffer (`BcryptPBKDFInto`, and
-`HMACInto` / `HKDFInto` and their SHA-256 forms for inputs too long for the
+`HMACInto` / `HKDFInto` and their forms named after a hash, for inputs too long for the
 stack) — takes `...Option`. There are three:
 
 - `AllowHeapTransients()`, [above](#rsasigner-and-ecdsasigner-on-a-legacy-build).
@@ -397,7 +419,8 @@ gives up is Go's FIPS 140-3 validation, which covers the frozen module versions
 a program selects with `GOFIPS140`, not a copy. In FIPS mode the constructors
 therefore refuse (see [FIPS 140-3 mode](#fips-140-3-mode)). If you need a
 validated module to perform the decapsulation, use `crypto/mlkem` in a program
-built with `GOFIPS140=certified` and accept the heap copy, or add
+built with `GOFIPS140=certified` (which has ML-KEM but, with Go 1.27, no ML-DSA:
+that needs `GOFIPS140=v1.26.0`) and accept the heap copy, or add
 `GOEXPERIMENT=runtimesecret`, which erases it. Encapsulation is not copied;
 `Encapsulate768` and `Encapsulate1024` run the standard library's.
 
@@ -491,8 +514,9 @@ Ed25519. A signature over the wrong scheme is worse than no signature.
 `crypto/mldsa` does. HashML-DSA is refused because the standard library does
 not implement it. Signing is always hedged: deterministic ML-DSA is not
 offered, because a fault induced during a deterministic signature can give the
-key away. NIST approves all three parameter sets; CNSA 2.0 allows only
-ML-DSA-87.
+key away. NIST approves all three parameter sets; CNSA 2.0 names only
+ML-DSA-87. [docs/cnsa.md](https://github.com/deadpoets/secmem/blob/main/docs/cnsa.md) says
+which other algorithms here are on that list.
 
 `ParsePrivateKey` and `ParsePrivateKeyWithPassphrase` open ML-DSA keys from
 PKCS#8 files (RFC 9881) that hold the 32-byte seed: alone, as Go writes them,
@@ -563,9 +587,10 @@ below NIST's floor for signatures since 2014, and P-224 sits exactly on that
 floor with no margin. The errors from the RSA constructors
 and the parsers wrap `ErrRetiredAlgorithm`; `ErrUnsupportedCurve` is what the
 ECDSA constructors return. RSA from 2048 bits and ECDSA on P-256 and up stay,
-but not indefinitely: NIST IR 8547 deprecates RSA, ECDSA, Ed25519 and X25519
-after 2030 and disallows them after 2035, at every size, because a quantum
-computer breaks them all.
+but not indefinitely: a large quantum computer would break them, and Ed25519 and
+X25519 too. NIST IR 8547 plans to stop allowing RSA, ECDSA and EdDSA signatures, and
+RSA and elliptic-curve key exchange, after 2035 at every size. (It does not name
+X25519.) NIST said in December 2026 that it will soon release an earlier timeline.
 
 **There is no export for ECDSA and RSA keys**, and none will be added: this module
 refuses to operate on those types by default. Every other key type has one.

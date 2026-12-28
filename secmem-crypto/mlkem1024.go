@@ -15,8 +15,8 @@ import (
 
 // MLKEM1024Key is an ML-KEM-1024 (FIPS 203) decapsulation key whose 64-byte
 // seed is held in a [secmem.SecureBuffer]. It is the parameter set CNSA 2.0
-// (US national security systems) specifies, though such a system normally also
-// needs a CMVP-validated module, which this type is not; [MLKEM768Key] is the
+// (US national security systems) names. Using it does not make a system
+// compliant, and this type is not a validated module. [MLKEM768Key] is the
 // usual general-purpose one, and its documentation applies here too: only the
 // seed is kept between operations, nothing secret is put on the heap, and
 // decapsulation is performed by a copy of the standard library's code that is
@@ -24,7 +24,10 @@ import (
 // FIPS 140-3 mode unless given [AllowOutsideFIPSModule]. [Encapsulate1024] does
 // use the standard library.
 //
-// Concurrent Decapsulate calls are safe.
+// Concurrent Decapsulate calls are safe. A key that nothing refers to any more
+// is wiped and released by the garbage collector: see [Signer].
+//
+// Suite: CNSA 2.0. NIST-approved. Quantum-resistant.
 type MLKEM1024Key struct {
 	seedBuf *secmem.SecureBuffer
 	ek      []byte        // public encapsulation key, captured at construction
@@ -108,6 +111,8 @@ func (k *MLKEM1024Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, err
 // standard library's encapsulation, wipes what that returns on the heap, and
 // is not refused on a legacy build. opts may carry [BufferOptions] for the
 // shared secret's buffer.
+//
+// Suite: CNSA 2.0. NIST-approved. Quantum-resistant.
 func Encapsulate1024(encapsulationKey []byte, opts ...Option) (ciphertext []byte, sharedSecret *secmem.SecureBuffer, err error) {
 	ek, err := mlkem.NewEncapsulationKey1024(encapsulationKey)
 	if err != nil {

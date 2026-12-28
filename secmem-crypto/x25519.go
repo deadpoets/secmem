@@ -48,6 +48,11 @@ var x25519Basepoint = [x25519.PointSize]byte{9}
 //
 // What is left is the operation itself: while a constructor or SharedSecret is
 // running, its stack holds key-dependent state, as any implementation's does.
+//
+// A key that nothing refers to any more is wiped and released by the garbage
+// collector: see [Signer].
+//
+// Suite: not CNSA. Not NIST-approved. Not quantum-resistant. For CNSA 2.0 use [MLKEM1024Key].
 type X25519Key struct {
 	scalarBuf *secmem.SecureBuffer
 	pub       [x25519.PointSize]byte // public, computed at construction
@@ -127,7 +132,7 @@ func newX25519Key(scalarBuf *secmem.SecureBuffer, o options) (*X25519Key, error)
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: new x25519 key: %w", err)
+		return nil, onePrefix("secmemcrypto: new x25519 key", err)
 	}
 	return &X25519Key{scalarBuf: scalarBuf, pub: pub, buf: o.buf}, nil
 }
@@ -188,7 +193,7 @@ func (k *X25519Key) SharedSecret(peerPub [32]byte) (*secmem.SecureBuffer, error)
 	})
 	if err != nil {
 		_ = out.Destroy()
-		return nil, fmt.Errorf("secmemcrypto: shared secret: %w", err)
+		return nil, onePrefix("secmemcrypto: shared secret", err)
 	}
 	return out, nil
 }
@@ -222,7 +227,7 @@ func (k *X25519Key) ConstantTimeEqual(other *X25519Key) (bool, error) {
 		// Same backing buffer: equal by identity, if it can be read. One
 		// borrow finds out; a second would be a re-entrant read lock.
 		if err := k.scalarBuf.WithBytesErr(checkX25519Scalar); err != nil {
-			return false, fmt.Errorf("secmemcrypto: compare x25519 keys: %w", err)
+			return false, onePrefix("secmemcrypto: compare x25519 keys", err)
 		}
 		return true, nil
 	}
@@ -254,7 +259,7 @@ func (k *X25519Key) ConstantTimeEqual(other *X25519Key) (bool, error) {
 		})
 	})
 	if err != nil {
-		return false, fmt.Errorf("secmemcrypto: compare x25519 keys: %w", err)
+		return false, onePrefix("secmemcrypto: compare x25519 keys", err)
 	}
 	return equal, nil
 }

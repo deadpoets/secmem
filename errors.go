@@ -60,6 +60,31 @@ var ErrSlotReleased = errors.New("secmem: arena slot has been released")
 var ErrNoSecureMemory = errors.New(
 	"secmem: no lockable off-heap memory on this platform — refusing the unprotected heap (opt in with WithInsecureFallback)")
 
+// ErrLockBudget is matched, with errors.Is, by the error of a call that needed
+// locked memory and was refused it because the process is over its lock budget:
+// RLIMIT_MEMLOCK on Linux and macOS, the quota that follows from the minimum
+// working set on Windows. Raise the budget with [EnsureMemlockLimit], or hold
+// fewer secrets at once.
+//
+// Every constructor can return such an error, and [Probe] in
+// [Capabilities.ProbeErr]. So can the first [SecureBuffer.Seal] of the process
+// and the first after a [WipeAllSecrets], which lock a key of their own. On
+// Windows so can [SecureBuffer.Unseal] and any use of a [WithClosedAtRest]
+// buffer, because a page loses its lock there while it is inaccessible; the
+// buffer then stays as it was and the call can be repeated.
+//
+// The error also matches the system's own (ENOMEM, EAGAIN or EPERM;
+// ERROR_WORKING_SET_QUOTA), and its message gives the budget. A refusal with
+// another cause, such as a seccomp filter, does not match. Unix does not say why
+// it refused: there the error matches when the limit is finite and the errno is
+// one that going over it gives, so a system short of memory can match too.
+// After mlockall(MCL_FUTURE) it is mmap that refuses; that error does not match.
+//
+// An allocation that does not fit on the memfd_secret tier but does fit on
+// mmap+mlock is not an error; see [Capabilities.MemfdSecret].
+var ErrLockBudget = errors.New(
+	"secmem: over the lock budget — the operating system refused to lock more memory for this process (raise it with EnsureMemlockLimit)")
+
 // ErrIntegrity is returned by [SecureBuffer.Unseal] when the bytes of a sealed
 // buffer are not the bytes [SecureBuffer.Seal] left there: the keyed tag Seal
 // took over the dormant region no longer matches. Something changed the bytes

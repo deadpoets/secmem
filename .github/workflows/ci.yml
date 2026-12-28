@@ -448,7 +448,7 @@ jobs:
   # secmem-lint: the borrowing-closure analyzer (its own module, x/tools only).
   # Runs its analysistest suite, then dogfoods it — the library AND the examples
   # (the code people copy) must pass its own analyzer, with the intentional
-  # egresses carrying //nolint:secmem-lint. examples/ is outside the workspace
+  # egresses carrying //secmem:allow. examples/ is outside the workspace
   # setup-workspace writes, so it is vetted with GOWORK=off like its own job.
   secmem-lint:
     runs-on: ubuntu-latest
@@ -460,7 +460,9 @@ jobs:
       - uses: ./.github/actions/setup-workspace
       - name: test analyzer
         working-directory: secmem-lint
-        run: go test ./...
+        # -count=1: the tests read the sources of the other modules, and a cached
+        # pass does not notice a change outside the module.
+        run: go test -count=1 ./...
       - name: build vettool
         working-directory: secmem-lint
         run: go build -o "$RUNNER_TEMP/secmem-lint" ./cmd/secmem-lint
@@ -495,7 +497,7 @@ jobs:
         working-directory: examples
         run: |
           go vet ./...
-          go test -race ./...
+          go test -count=1 -race ./...
       - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0

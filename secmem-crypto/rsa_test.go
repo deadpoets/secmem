@@ -48,7 +48,7 @@ func cloneRSADER(tb testing.TB) *secmem.SecureBuffer {
 	var buf *secmem.SecureBuffer
 	if err := s.WithDER(func(der []byte) error {
 		cp := make([]byte, len(der))
-		copy(cp, der) //nolint:secmem-lint // reload: NewBuffer below consumes and wipes cp
+		copy(cp, der) //secmem:allow reload: NewBuffer below consumes and wipes cp
 		var berr error
 		buf, berr = secmem.NewBuffer(cp) // NewBuffer wipes cp
 		return berr
@@ -66,7 +66,7 @@ func stdlibRSAKey(tb testing.TB) *rsa.PrivateKey {
 	s := testRSASigner(tb)
 	var key *rsa.PrivateKey
 	if err := s.WithDER(func(der []byte) error {
-		k, perr := x509.ParsePKCS1PrivateKey(der) //nolint:secmem-lint // test reloads the exported DER through the stdlib parser to verify it
+		k, perr := x509.ParsePKCS1PrivateKey(der) //secmem:allow test reloads the exported DER through the stdlib parser to verify it
 		key = k
 		return perr
 	}); err != nil {

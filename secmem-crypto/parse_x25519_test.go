@@ -183,7 +183,7 @@ func TestParseX25519Key_Rejects(t *testing.T) {
 			}
 			k, err = ParseX25519KeyWithPassphrase(encryptPKCS8(t, tc.data, pbes2Spec{}), []byte(testPassphrase))
 			check(k, err, want)
-			if err != nil && err.Error() != "secmemcrypto: parse x25519 key: "+want.Error() {
+			if err != nil && err.Error() != onePrefix("secmemcrypto: parse x25519 key", want).Error() {
 				t.Errorf("the error says more than it may: %v", err)
 			}
 			if tc.want != nil {

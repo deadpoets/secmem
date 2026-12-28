@@ -193,3 +193,17 @@ func secretBufferIsNotOwned(s secmem.Secret) {
 	buf := s.Buffer() // ok
 	_ = buf.WithBytes(func(b []byte) {})
 }
+
+// --- the directives, in the checks only strict mode has ---
+
+func strictDirectives() {
+	token := "public" //secmem:allow a page token, not a credential
+	//secmem:allow handed to C code that destroys it
+	kept, _ := secmem.NewBuffer([]byte("k"))
+	_ = kept.WithBytes(func(b []byte) {})
+
+	passwd := "x"                            /* want `"passwd" is a secret-named identifier .* \(the bare //nolint here does not count` */     //nolint
+	lost, _ := secmem.NewBuffer([]byte("k")) /* want `lost is never Destroyed .* \(the //secmem:allow here does not count without a reason` */ //secmem:allow
+	_ = lost.WithBytes(func(b []byte) {})
+	_, _ = token, passwd
+}

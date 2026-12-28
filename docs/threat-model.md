@@ -32,6 +32,14 @@ process memory:
   ([RAMBleed](#rowhammer-and-other-dram-level-faults)), and is not a claim
   against this.
 
+  Such an image can also hold a secret that was already destroyed. `mlock` stops
+  paging, not page migration: on Linux without `memfd_secret` the kernel may move
+  a locked page during memory compaction and leave the old frame unwiped until it
+  is reused. The sysctl `vm.compact_unevictable_allowed=0` keeps compaction away
+  from locked pages, and the boot option `init_on_free=1` makes the kernel clear
+  pages when it frees them. Both are kernel settings that this project has not
+  tested. Neither Windows nor macOS promises a fixed physical page.
+
 - **A privileged (root / kernel) adversary.** On platforms without
   `memfd_secret` — everywhere except 64-bit Linux (amd64/arm64) with it [built
   in and switched
@@ -256,7 +264,7 @@ through a helper that recovers a panic and returns, so that by the time the
 wipe runs `fn`'s frames are dead stack on the panic path too (a deferred wipe
 runs from the panic machinery's own frame, below the frames it is meant to
 erase), and the panic is then re-raised. Reported as
-`Capabilities.FrameScrub` — real assembly on amd64 and arm64, a no-op stub
+`Capabilities.FrameScrub` — real assembly on amd64, arm64 and 386, a no-op stub
 elsewhere.
 
 Two limits of that, both stated in the `Scrub` godoc. The growth forced on
@@ -272,9 +280,9 @@ unpinned goroutine can migrate to a thread where the mask was never set). That
 removes the asynchronous register dump rather than trying to erase it after the
 fact. Reported as `Capabilities.AsyncPreemptSuppressed`.
 
-On amd64 and arm64 the window also zeroes the **vector register file** — X0–X15
-at full YMM/ZMM width plus Z16–Z31 under AVX-512, or V0–V31 — as the first
-thing that happens after `fn` returns, normal return or panic unwind alike, on
+On amd64, arm64 and 386 the window also zeroes the **vector register file** —
+X0–X15 at full YMM/ZMM width plus Z16–Z31 under AVX-512, V0–V31, or X0–X7 — as
+the first thing that happens after `fn` returns, normal return or panic unwind alike, on
 the thread that ran `fn`. Vectorised crypto keeps its working state there and
 nothing in the Go runtime ever clears it. The Go ABI treats vector registers as
 caller-saved scratch and does not reload them around a call, so the clear
@@ -307,7 +315,7 @@ Bounded by design, and tunable in principle:
 Constraints of the Go runtime, not defects in this library:
 
 - **A secret on the stack outside a `Scrub` window** when the collector shrinks
-  that stack. Inside one it does not: on amd64 and arm64 the window keeps more
+  that stack. Inside one it does not: on amd64, arm64 and 386 the window keeps more
   than a quarter of the stack in use, which `shrinkstack` leaves alone, and the
   `runtime/secret` path has the runtime erase what it moves off. Before 0.8.3
   and 1.0.0-rc.5 the legacy window did not do this, and keys were left behind:
@@ -323,10 +331,20 @@ Constraints of the Go runtime, not defects in this library:
   are at that instant, onto the goroutine stack; only a `Scrub` window blocks
   it. Wrap code that holds a secret in registers for more than an instant — a
   loop over the bytes, a cipher — in `Scrub`.
-- **Registers on architectures other than amd64 and arm64.** There the window
-  clears neither the vector nor the general-purpose registers, and
-  `Capabilities` reports both gaps. On amd64 and arm64 both are cleared after
-  `fn` returns, each with a proof that the clear reaches what `fn` left.
+- **Architectures other than amd64, arm64 and 386: `Scrub` erases nothing.**
+  On arm, riscv64, ppc64le, s390x and the rest it runs the function and wipes
+  neither the stack nor the registers. `Capabilities` reports it: `FrameScrub`,
+  `VectorRegisterClear` and `GPRegisterClear` are false. `Seal` and `Unseal`
+  still encrypt and check the buffer there, but they rely on the window to clean
+  up after themselves, so part of the root key and of the keystream can stay in
+  memory afterwards. Whoever finds a leftover keystream block can decrypt that
+  block of the buffer without the prekey. `secmem-crypto` relies on the window in
+  the same way. The tests never run on these architectures. Up to
+  `v1.0.0-rc.6`, and in every `v0.8` release, this is also true of 386. (On `v0.8`
+  there is no such keystream: outside Windows, `Seal` leaves the bytes as they are
+  behind an inaccessible page.) On amd64, arm64 and 386 both register
+  files are cleared after `fn` returns, each with a proof that the clear reaches
+  what `fn` left.
 - **A preemption that lands inside the window where it cannot be masked.** On
   Windows and Darwin the vector clear runs on the working thread, but a
   preemption before it can still copy the live register file into runtime

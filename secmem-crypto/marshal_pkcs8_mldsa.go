@@ -43,7 +43,7 @@ func (s *MLDSASigner) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*
 
 // MarshalPKCS8PrivateKeyWithPassphraseParams is
 // [MLDSASigner.MarshalPKCS8PrivateKeyWithPassphrase] with the key derivation
-// chosen by the caller; see [PKCS8PBKDF2] and [PKCS8Scrypt].
+// chosen by the caller from the [PKCS8KDF] constants.
 func (s *MLDSASigner) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
 	if s == nil {
 		return nil, errMarshalNilKey()

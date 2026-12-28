@@ -102,6 +102,8 @@ const MaxBcryptPBKDFKeyLen = bcryptpbkdf.MaxKeyLen
 // mode is on, the call may be refused with [ErrFIPSMode].
 //
 // opts may carry [BufferOptions] for the workspace.
+//
+// Suite: not CNSA. Not NIST-approved.
 func BcryptPBKDFInto(password, salt []byte, rounds int, out *secmem.SecureBuffer, opts ...Option) error {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: bcrypt_pbkdf derive"); err != nil {

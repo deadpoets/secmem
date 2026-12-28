@@ -15,6 +15,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/sha512"
 	"errors"
 	"fmt"
 	"hash"
@@ -100,6 +101,8 @@ type Argon2Params struct {
 // [Argon2Time]/[Argon2Memory]/[Argon2Threads]. It is [Argon2IDKeyInto]
 // with this package's defaults; use that directly when the defaults don't
 // fit your cost policy.
+//
+// Suite: not CNSA. Not NIST-approved. CNSA 2.0 names no function for passwords.
 func Argon2DeriveInto(password, salt []byte, out *secmem.SecureBuffer, opts ...Option) error {
 	return Argon2IDKeyInto(password, salt, Argon2Time, Argon2Memory, Argon2Threads, out, opts...)
 }
@@ -109,6 +112,8 @@ func Argon2DeriveInto(password, salt []byte, out *secmem.SecureBuffer, opts ...O
 // out. memory is in KiB (see [Argon2Memory]'s doc for the default). It is
 // [Argon2Into] with Mode Argon2id and no Secret or Data — the profile
 // golang.org/x/crypto/argon2.IDKey computes, byte for byte.
+//
+// Suite: not CNSA. Not NIST-approved. CNSA 2.0 names no function for passwords.
 func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, out *secmem.SecureBuffer, opts ...Option) error {
 	return Argon2Into(password, salt, Argon2Params{Time: time, Memory: memory, Threads: threads}, out, opts...)
 }
@@ -229,6 +234,8 @@ func Argon2IDKeyInto(password, salt []byte, time, memory uint32, threads uint8, 
 // allocate is fatal, as it is in x/crypto.
 //
 // opts exist for [AllowOutsideFIPSModule]; no other option has an effect.
+//
+// Suite: not CNSA. Not NIST-approved. CNSA 2.0 names no function for passwords.
 func Argon2Into(password, salt []byte, p Argon2Params, out *secmem.SecureBuffer, opts ...Option) error {
 	return Argon2IntoContext(context.Background(), password, salt, p, out, opts...)
 }
@@ -241,6 +248,8 @@ func Argon2Into(password, salt []byte, p Argon2Params, out *secmem.SecureBuffer,
 // was before the call, and the heap workspace has been wiped as usual. A nil
 // ctx is an error. To bound how many derivations run at once and let callers
 // stop waiting for a turn, use [Argon2Pool.DeriveContext].
+//
+// Suite: not CNSA. Not NIST-approved. CNSA 2.0 names no function for passwords.
 func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Params, out *secmem.SecureBuffer, opts ...Option) error {
 	if err := resolveOptions(opts).checkFIPS("secmemcrypto: argon2 derive"); err != nil {
 		return err
@@ -317,6 +326,8 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // out is borrowed for the call; if secret or info is itself borrowed from
 // another SecureBuffer around it, that is a nested borrow: acquire in
 // ascending [secmem.SecureBuffer.LockOrder] (create that buffer before out).
+//
+// Suite: CNSA 2.0 with SHA-384 or SHA-512; not CNSA with other hashes.
 func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: hmac derive"); err != nil {
@@ -371,8 +382,24 @@ func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer,
 // HMACSHA256Into is [HMACInto] over SHA-256 — the common case, with the
 // hash named in the symbol so a future variant is a new function, not a
 // changed default.
+//
+// Suite: not CNSA. NIST-approved. For CNSA 2.0 use [HMACSHA384Into] or [HMACSHA512Into].
 func HMACSHA256Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
 	return HMACInto(sha256.New, secret, info, out, opts...)
+}
+
+// HMACSHA384Into is [HMACInto] over SHA-384, in place. out.Len() must be 48.
+//
+// Suite: CNSA 2.0. NIST-approved.
+func HMACSHA384Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return HMACInto(sha512.New384, secret, info, out, opts...)
+}
+
+// HMACSHA512Into is [HMACInto] over SHA-512, in place. out.Len() must be 64.
+//
+// Suite: CNSA 2.0. NIST-approved.
+func HMACSHA512Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return HMACInto(sha512.New, secret, info, out, opts...)
 }
 
 // HKDFInto derives out.Len() bytes from secret using HKDF (RFC 5869) over
@@ -416,6 +443,8 @@ func HMACSHA256Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Optio
 // out is borrowed for the call; if secret, salt or info is itself borrowed
 // from another SecureBuffer around it, that is a nested borrow: acquire in
 // ascending [secmem.SecureBuffer.LockOrder] (create that buffer before out).
+//
+// Suite: CNSA 2.0 with SHA-384 or SHA-512; not CNSA with other hashes.
 func HKDFInto(h func() hash.Hash, secret, salt, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: hkdf derive"); err != nil {
@@ -474,6 +503,25 @@ func HKDFInto(h func() hash.Hash, secret, salt, info []byte, out *secmem.SecureB
 // HKDFSHA256Into is [HKDFInto] over SHA-256 — the common case, with the
 // hash named in the symbol so a future variant is a new function, not a
 // changed default.
+//
+// Suite: not CNSA. NIST-approved. For CNSA 2.0 use [HKDFSHA384Into] or [HKDFSHA512Into].
 func HKDFSHA256Into(secret, salt, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
 	return HKDFInto(sha256.New, secret, salt, info, out, opts...)
+}
+
+// HKDFSHA384Into is [HKDFInto] over SHA-384, in place. out may be up to 12240
+// bytes long. The same inputs give unrelated bytes under each hash: both sides
+// of a protocol must use the same one.
+//
+// Suite: CNSA 2.0. NIST-approved.
+func HKDFSHA384Into(secret, salt, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return HKDFInto(sha512.New384, secret, salt, info, out, opts...)
+}
+
+// HKDFSHA512Into is [HKDFInto] over SHA-512, in place. out may be up to 16320
+// bytes long. As with [HKDFSHA384Into], both sides must use the same hash.
+//
+// Suite: CNSA 2.0. NIST-approved.
+func HKDFSHA512Into(secret, salt, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return HKDFInto(sha512.New, secret, salt, info, out, opts...)
 }

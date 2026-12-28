@@ -57,7 +57,7 @@ func TestOpenInto_RoundTrip(t *testing.T) {
 	}
 	if err := out.WithBytesErr(func(got []byte) error {
 		if !bytes.Equal(got, plaintext) {
-			t.Errorf("plaintext mismatch\n  got:  %q\n  want: %q", got, plaintext) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+			t.Errorf("plaintext mismatch\n  got:  %q\n  want: %q", got, plaintext) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 		return nil
 	}); err != nil {
@@ -90,7 +90,7 @@ func TestOpenInto_TamperedCiphertextLeavesBufferZeroed(t *testing.T) {
 	}
 	if err := out.WithBytesErr(func(got []byte) error {
 		if !bytes.Equal(got, make([]byte, len(plaintext))) {
-			t.Errorf("buffer not zeroed after auth failure: %x", got) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+			t.Errorf("buffer not zeroed after auth failure: %x", got) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 		return nil
 	}); err != nil {

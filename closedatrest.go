@@ -35,6 +35,9 @@ import (
 // Windows (inaccessible between uses, but no longer locked) where on Linux and
 // macOS, whose lock is unaffected, it only adds protection.
 //
+// It also means that every use locks the page again. A use that finds the lock
+// budget spent fails with [ErrLockBudget], and the buffer stays closed.
+//
 // The option applies to SecureBuffer constructors. [NewArena] refuses it: an
 // arena's slots share pages, so one borrow would open all of them.
 func WithClosedAtRest() Option {

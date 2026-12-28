@@ -38,8 +38,8 @@ func TestHMACInto_RFC4231TestCase2(t *testing.T) {
 	}
 
 	err = out.WithBytesErr(func(got []byte) error {
-		if !bytes.Equal(got, want) { //nolint:secmem-lint // test compares MAC output against a published KAT, not a secret
-			t.Errorf("HMAC-SHA256 = %x, want %x (RFC 4231 test case 2)", got, want) //nolint:secmem-lint // diagnostic on failure only; not a secret in this KAT
+		if !bytes.Equal(got, want) { //secmem:allow test compares MAC output against a published KAT, not a secret
+			t.Errorf("HMAC-SHA256 = %x, want %x (RFC 4231 test case 2)", got, want) //secmem:allow diagnostic on failure only; not a secret in this KAT
 		}
 		return nil
 	})
@@ -82,8 +82,8 @@ func TestHMACInto_DiffersFromHKDF(t *testing.T) {
 	}
 
 	var a, b []byte
-	_ = hmacOut.WithBytesErr(func(x []byte) error { a = append([]byte(nil), x...); return nil }) //nolint:secmem-lint // test compares two derivations for inequality
-	_ = hkdfOut.WithBytesErr(func(x []byte) error { b = append([]byte(nil), x...); return nil }) //nolint:secmem-lint // test compares two derivations for inequality
+	_ = hmacOut.WithBytesErr(func(x []byte) error { a = append([]byte(nil), x...); return nil }) //secmem:allow test compares two derivations for inequality
+	_ = hkdfOut.WithBytesErr(func(x []byte) error { b = append([]byte(nil), x...); return nil }) //secmem:allow test compares two derivations for inequality
 	if bytes.Equal(a, b) {
 		t.Fatal("HMACInto and HKDFSHA256Into produced identical output — they must NOT be interchangeable")
 	}
@@ -93,7 +93,7 @@ func TestHMACInto_DiffersFromHKDF(t *testing.T) {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write(info)
 	want := mac.Sum(nil)
-	if !bytes.Equal(a, want) { //nolint:secmem-lint // test compares MAC output against an independent computation, not a secret
+	if !bytes.Equal(a, want) { //secmem:allow test compares MAC output against an independent computation, not a secret
 		t.Errorf("HMACInto output does not match an independent crypto/hmac computation")
 	}
 }
@@ -174,7 +174,7 @@ func TestHMACInto_HashAgile(t *testing.T) {
 	want := mac.Sum(nil)
 
 	err = out.WithBytesErr(func(got []byte) error {
-		if !bytes.Equal(got, want) { //nolint:secmem-lint // test compares MAC output against an independent computation, not a secret
+		if !bytes.Equal(got, want) { //secmem:allow test compares MAC output against an independent computation, not a secret
 			t.Error("SHA-512 HMACInto output does not match an independent crypto/hmac computation")
 		}
 		return nil

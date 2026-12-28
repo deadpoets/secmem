@@ -55,12 +55,15 @@ secmem therefore allocates secret memory with `mmap` (Unix) or
 it and never recycles it; its pages hold nothing else; its address never
 changes; and it is wiped before it is released. (One exception: if the operating
 system refuses to make the pages writable again, they cannot be wiped. They are
-released anyway, and `Destroy` returns the error.) There is one durable copy and
-secmem controls its lifetime, which is what makes wiping it meaningful.
+released anyway, and `Destroy` returns the error.) There is one mapping and
+secmem controls its lifetime, which is what makes wiping it meaningful. (Outside
+`memfd_secret`, Linux may still move a locked page to another physical frame, and
+the old frame keeps its contents until it is reused: see
+[threat-model.md](threat-model.md#what-secmem-does-not-protect-against--on-any-platform).)
 
 It is also why the API has no method that returns the backing slice. The
 borrowing methods (`WithBytes`, `WithBytesErr`) lend it inside a closure. Nothing
-in Go stops a closure from keeping or copying it. [`secmem-lint`](../secmem-lint/)
+in Go stops a closure from keeping or copying it. [`secmem-lint`](https://github.com/deadpoets/secmem/tree/main/secmem-lint)
 finds the common ways that happens, not all of them.
 
 The cost is that constructing secure memory is a syscall, not a bump
@@ -144,7 +147,7 @@ The design intent is the "dormant-key pattern": a long-lived secret (an SSH
 agent's key, a service's signing key) spends almost all of its life sealed, and
 is unsealed only for the microseconds of an actual use, under a lock, then
 resealed — including on error paths. The
-[`hardened-ssh-agent`](../examples/hardened-ssh-agent/) example is this pattern
+[`hardened-ssh-agent`](https://github.com/deadpoets/secmem/tree/main/examples/hardened-ssh-agent) example is this pattern
 carrying a real workload. Seal is explicitly *not* a defense against code
 executing in the process (it can call `Unseal` itself) or cold-boot capture (the
 prekey is in RAM too, and on Windows so is the kernel's key); it shrinks the
@@ -326,7 +329,7 @@ matrix](../README.md#the-platform-guarantee-matrix) what to expect.
                          boot — out of scope, depth)
   Scrub vector clear     residue in XMM/YMM/ZMM, V   VZEROALL+VPXORQ / VEOR after fn
   Scrub GP clear         residue in scalar registers zero caller-clobbered GPRs
-                         (saved by async preemption) after fn (amd64/arm64)
+                         (saved by async preemption) after fn (amd64/arm64/386)
   closed at rest         stray reads/writes between  no-access except while in
                          uses (opt-in)               use; WithClosedAtRest
   destroy quarantine     slice kept past Destroy     range held no-access, FIFO

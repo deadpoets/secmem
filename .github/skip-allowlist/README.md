@@ -9,6 +9,9 @@ the point: a skip is a proof that stopped running, and the decision whether
 that is the environment or the claim belongs in a reviewed diff to these
 files, not in a log nobody reads. Every entry carries the reason it is here.
 An entry that stops skipping is reported as a note by the audit; remove it.
+The audit also fails on a test that started and never finished, and, in a lane
+that selects tests by name, when a test on the lane's list of required tests did
+not pass.
 
 | File | Lane |
 |---|---|

@@ -13,6 +13,7 @@ not to use secmem.
 - [protection.md](protection.md): what is protected, per key type and per attack
 - [threat-model.md](threat-model.md): what is not protected, and why
 - [design.md](design.md): why each mechanism exists, and a glossary
+- [cnsa.md](cnsa.md): which algorithms are in CNSA 2.0, and what secmem does not claim
 
 **Evidence**
 
@@ -22,4 +23,4 @@ not to use secmem.
 - [windows.md](windows.md): how Windows differs, and the builds the suite has run on
 
 Release notes are in the changelog of each module: [secmem](../CHANGELOG.md),
-[secmem-crypto](../secmem-crypto/CHANGELOG.md) and [secmem-lint](../secmem-lint/CHANGELOG.md).
+[secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md) and [secmem-lint](https://github.com/deadpoets/secmem/blob/main/secmem-lint/CHANGELOG.md).

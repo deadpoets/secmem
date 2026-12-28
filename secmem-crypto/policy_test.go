@@ -149,13 +149,19 @@ func TestHeapTransientsPolicy_LegacyRefusesConstructors(t *testing.T) {
 			_ = k.Destroy()
 		}
 
-		// The error tells the caller every way out, the opt-in included.
+		// The error tells the caller every way out, what most can do first and
+		// the opt-in last.
 		_, err = GenerateECDSASigner(elliptic.P256())
-		for _, want := range []string{"GOEXPERIMENT=runtimesecret", "HSM", "AllowHeapTransients"} {
-			if err == nil || !strings.Contains(err.Error(), want) {
-				skipIfLockRefused(t, err)
-				t.Errorf("refusal message %q does not mention %q", err, want)
+		if err == nil {
+			t.Fatal("GenerateECDSASigner under a refusing policy succeeded")
+		}
+		rest := err.Error()
+		for _, want := range []string{"use an Ed25519 or ML-DSA key", "GOEXPERIMENT=runtimesecret", "HSM or KMS", "AllowHeapTransients"} {
+			_, after, ok := strings.Cut(rest, want)
+			if !ok {
+				t.Fatalf("refusal message %q does not say %q, or not in that order", err, want)
 			}
+			rest = after
 		}
 
 		// The opt-in: all four proceed. The signers take ownership of der and
@@ -279,4 +285,57 @@ func TestHeapTransientsPolicy_RuntimeSecretAllows(t *testing.T) {
 			_ = s.Destroy()
 		}
 	})
+}
+
+// TestErrors_OnePrefix: an error that wraps another of this package's names the
+// package once, and errors.Is still finds every error in it.
+func TestErrors_OnePrefix(t *testing.T) {
+	p256 := encodings(t, testKeyNamed(t, "p256"))[0].data
+	encrypted, _, _ := pkcs8Fixture(t, "ecdsa-p256-aes256-cbc-sha256")
+	ed25519File, _, _ := pkcs8Fixture(t, "ed25519-iter1")
+	legacy := []byte("-----BEGIN RSA PRIVATE" + " KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: DES-CBC,00\n\nAAAA\n-----END RSA PRIVATE" + " KEY-----\n")
+	pass := []byte(testPassphrase)
+
+	for _, tc := range []struct {
+		name string
+		call func() error
+		fips bool
+		want []error
+	}{
+		{"generate ecdsa", func() error { _, err := GenerateECDSASigner(elliptic.P256()); return err }, false, []error{ErrHeapTransients}},
+		{"generate rsa", func() error { _, err := GenerateRSASigner(2048); return err }, false, []error{ErrHeapTransients}},
+		{"parse ec file", func() error { _, err := ParsePrivateKey(p256); return err }, false, []error{ErrHeapTransients}},
+		{"parse encrypted ec file", func() error { _, err := ParsePrivateKeyWithPassphrase(encrypted, pass); return err }, false, []error{ErrHeapTransients}},
+		{"weak rsa", func() error { _, err := GenerateRSASigner(1024, AllowHeapTransients()); return err }, false, []error{ErrUnsupportedKey, ErrRetiredAlgorithm}},
+		{"parse garbage", func() error { _, err := ParsePrivateKey([]byte("garbage")); return err }, false, []error{errMalformed}},
+		{"parse encrypted without passphrase", func() error { _, err := ParsePrivateKey(encrypted); return err }, false, []error{ErrEncryptedKey}},
+		{"parse legacy pem", func() error { _, err := ParsePrivateKey(legacy); return err }, false, []error{ErrEncryptedKey, ErrRetiredAlgorithm}},
+		{"parse legacy pem with passphrase", func() error { _, err := ParsePrivateKeyWithPassphrase(legacy, pass); return err }, false, []error{ErrUnsupportedKey, ErrRetiredAlgorithm}},
+		{"parse unencrypted with passphrase", func() error { _, err := ParsePrivateKeyWithPassphrase(p256, pass); return err }, false, []error{ErrNotEncrypted}},
+		{"parse signer as decapsulation key", func() error { _, err := ParseDecapsulationKey(p256); return err }, false, []error{ErrUnsupportedKey}},
+		{"parse signer as x25519 key", func() error { _, err := ParseX25519KeyWithPassphrase(ed25519File, pass); return err }, false, []error{ErrUnsupportedKey}},
+		{"fips generate", func() error { _, err := GenerateEd25519Signer(); return err }, true, []error{ErrFIPSMode}},
+		{"fips argon2 pool", func() error { _, err := NewArgon2Pool(1, 64, 1); return err }, true, []error{ErrFIPSMode}},
+		{"fips parse", func() error { _, err := ParsePrivateKeyWithPassphrase(encrypted, pass); return err }, true, []error{ErrFIPSMode}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withFIPSMode(t, tc.fips, func() {
+				withPolicy(t, false, func() {
+					err := tc.call()
+					if err == nil {
+						t.Fatal("no error")
+					}
+					skipIfLockRefused(t, err)
+					if msg := err.Error(); !strings.HasPrefix(msg, errPrefix) || strings.Count(msg, errPrefix) != 1 {
+						t.Errorf("want the prefix %q once, at the start: %s", errPrefix, msg)
+					}
+					for _, want := range tc.want {
+						if !errors.Is(err, want) {
+							t.Errorf("errors.Is(err, %v) is false for %v", want, err)
+						}
+					}
+				})
+			})
+		})
+	}
 }

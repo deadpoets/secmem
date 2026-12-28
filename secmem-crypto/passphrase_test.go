@@ -46,7 +46,7 @@ func TestGenerateDicewarePassphrase_WordCountAndSeparators(t *testing.T) {
 
 		var words []string
 		_ = buf.WithBytesErr(func(b []byte) error {
-			words = strings.Split(string(b), " ") //nolint:secmem-lint // test splits the generated phrase to verify its shape
+			words = strings.Split(string(b), " ") //secmem:allow test splits the generated phrase to verify its shape
 			return nil
 		})
 		_ = buf.Destroy()
@@ -80,7 +80,7 @@ func TestGenerateDicewarePassphrase_WordsAreFromTheList(t *testing.T) {
 	defer buf.Destroy()
 
 	_ = buf.WithBytesErr(func(b []byte) error {
-		for _, w := range strings.Split(string(b), " ") { //nolint:secmem-lint // test validates generated words against the public wordlist
+		for _, w := range strings.Split(string(b), " ") { //secmem:allow test validates generated words against the public wordlist
 			if !valid[w] {
 				t.Errorf("generated word %q is not in the EFF wordlist", w)
 			}
@@ -102,7 +102,7 @@ func TestGenerateDicewarePassphrase_Varies(t *testing.T) {
 			t.Fatalf("GenerateDicewarePassphrase: %v", err)
 		}
 		var phrase string
-		_ = buf.WithBytesErr(func(b []byte) error { phrase = string(b); return nil }) //nolint:secmem-lint // test checks output varies across calls
+		_ = buf.WithBytesErr(func(b []byte) error { phrase = string(b); return nil }) //secmem:allow test checks output varies across calls
 		_ = buf.Destroy()
 		seen[phrase] = true
 	}
@@ -134,8 +134,8 @@ func TestGenerateDicewarePassphrase_OneWordNoSeparator(t *testing.T) {
 	defer buf.Destroy()
 
 	_ = buf.WithBytesErr(func(b []byte) error {
-		if strings.Contains(string(b), " ") { //nolint:secmem-lint // test checks the single-word output contains no separator
-			t.Errorf("n=1 output contains a space: %q", b) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+		if strings.Contains(string(b), " ") { //secmem:allow test checks the single-word output contains no separator
+			t.Errorf("n=1 output contains a space: %q", b) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 		return nil
 	})

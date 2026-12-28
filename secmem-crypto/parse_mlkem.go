@@ -33,6 +33,9 @@ type DecapsulationKey interface {
 	Seal() error
 	// Unseal reverses Seal. On an error the key stays sealed. Idempotent.
 	Unseal() error
+	// Capabilities reports which protections the memory that holds the key
+	// got; see [Ed25519Signer.Capabilities].
+	Capabilities() secmem.Capabilities
 	// Destroy wipes and releases the key material. Idempotent.
 	Destroy() error
 
@@ -64,6 +67,8 @@ func (*MLKEM1024Key) isDecapsulationKey() {}
 // A passphrase-protected file is an error wrapping [ErrEncryptedKey]; see
 // [ParseDecapsulationKeyWithPassphrase]. In FIPS 140-3 mode every file is
 // refused with [ErrFIPSMode] unless opts include [AllowOutsideFIPSModule].
+//
+// Suite: set by the key in the file. For CNSA 2.0 that is ML-KEM-1024.
 func ParseDecapsulationKey(data []byte, opts ...Option) (DecapsulationKey, error) {
 	return decapsulationFiles.parse(data, resolveOptions(opts))
 }
@@ -75,6 +80,8 @@ func ParseDecapsulationKey(data []byte, opts ...Option) (DecapsulationKey, error
 // [ParsePrivateKeyWithPassphrase]'s, except that the refusal of a file that
 // decrypts to another kind of key says so. A file that is not protected is
 // [ErrNotEncrypted].
+//
+// Suite: set by the file: its key, and the algorithms that encrypt it.
 func ParseDecapsulationKeyWithPassphrase(data, passphrase []byte, opts ...Option) (DecapsulationKey, error) {
 	return decapsulationFiles.parseWithPassphrase(data, passphrase, resolveOptions(opts))
 }

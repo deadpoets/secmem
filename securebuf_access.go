@@ -162,7 +162,7 @@ func (s *SecureBuffer) ExposeString() (string, error) {
 		// immutability contract and races readers invisibly to the race
 		// detector. On runtimesecret builds Scrub makes the copy a
 		// GC-tracked allocation that is erased once nothing references it.
-		Scrub(func() { str = string(b) }) //nolint:secmem-lint
+		Scrub(func() { str = string(b) }) //secmem:allow the string this method exists to return
 		return nil
 	}); err != nil {
 		return "", err
@@ -397,6 +397,7 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 // the error is nil and the rest stays unread. The count is then Len, exactly as
 // for a source that fits. To notice, make the buffer one byte longer than the
 // longest secret you accept: a count equal to Len means the input was too long.
+// For a secret of a known, exact length there is [NewBufferFromReaderExact].
 //
 // Only a plain [io.EOF] is the end of r. Any other error is returned, and then
 // nothing is stored: the buffer still holds exactly what it held before the
@@ -518,8 +519,8 @@ func readSource(r io.Reader, dst []byte) (n int, err error) {
 
 // NewBufferFromReader allocates a SecureBuffer of up to size bytes and fills
 // it from r. The buffer's [SecureBuffer.Len] is the number of bytes read: a
-// source shorter than size gives a shorter buffer, never a zero-padded one,
-// so where a secret must have an exact length, check Len.
+// source shorter than size gives a shorter buffer, never a zero-padded one.
+// For a secret of a known, exact length use [NewBufferFromReaderExact].
 //
 // LONGER INPUT IS CUT: a source longer than size is read only up to size, the
 // rest stays in r, and the error is nil. For a passphrase, a token or a file
@@ -569,6 +570,60 @@ func NewBufferFromReader(r io.Reader, size int, opts ...Option) (*SecureBuffer, 
 		err = buf.Truncate(int(n))
 	}
 	if err != nil {
+		return nil, err
+	}
+	keep = true
+	return buf, nil
+}
+
+// NewBufferFromReaderExact allocates a SecureBuffer of size bytes and fills it
+// from r, which must hold exactly size bytes and then end. Use it for a key
+// whose length is known, in a file or a response body: [NewBufferFromReader]
+// gives a shorter buffer for a short source and cuts a long one, both without
+// an error.
+//
+// If r ends early the error matches [io.ErrUnexpectedEOF], also when r holds
+// nothing at all: an empty source is a short one here, so there is one error to
+// check for. It is never [io.EOF], which a caller reading several secrets could
+// take for a regular end. If r holds more than size bytes the error says that
+// the source is longer. Any other read error is returned as it is, also one
+// that arrives with or after the last byte. Errors from allocating the buffer
+// are those of [NewEmptyBuffer], and r is then not read.
+//
+// IT WAITS FOR THE END OF r: finding it takes one more read, for one byte
+// beyond size. On a pipe, terminal or connection that stays open the call waits
+// for that read. It does not suit a source without an end, such as
+// [crypto/rand.Reader], which is always too long, nor a framed stream, whose
+// next byte it would take. For those use [NewBufferFromReader].
+//
+// On every error there is no buffer. The data passes through the Go heap on the
+// way, as described at [SecureBuffer.ReadFrom]; that copy, the extra byte
+// included, is wiped on every outcome.
+func NewBufferFromReaderExact(r io.Reader, size int, opts ...Option) (*SecureBuffer, error) {
+	buf, err := NewEmptyBuffer(size, opts...)
+	if err != nil {
+		return nil, err
+	}
+	keep := false // as in NewBufferFromReader, also on a panic in r
+	defer func() {
+		if !keep {
+			_ = buf.Destroy()
+		}
+	}()
+	defer clearRegisters() // see WithBytes
+	// One byte more than the secret: it stays unfilled only if r ends there.
+	tmp := make([]byte, size+1)
+	defer secureWipeSlice(tmp)
+	n, err := readSource(r, tmp)
+	switch {
+	case err != nil:
+		return nil, err
+	case n < size:
+		return nil, fmt.Errorf("secmem.NewBufferFromReaderExact: the source ended after %d of %d bytes: %w", n, size, io.ErrUnexpectedEOF)
+	case n > size:
+		return nil, fmt.Errorf("secmem.NewBufferFromReaderExact: the source is longer than %d bytes", size)
+	}
+	if _, err := buf.CopyIn(tmp[:size], 0); err != nil {
 		return nil, err
 	}
 	keep = true

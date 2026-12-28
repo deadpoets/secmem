@@ -23,7 +23,7 @@ import (
 func bufferBytes(t testing.TB, b *secmem.SecureBuffer) []byte {
 	t.Helper()
 	var out []byte
-	if err := b.WithBytesErr(func(x []byte) error { out = append([]byte(nil), x...); return nil }); err != nil { //nolint:secmem-lint // test reads the output out to parse it with x/crypto/ssh
+	if err := b.WithBytesErr(func(x []byte) error { out = append([]byte(nil), x...); return nil }); err != nil { //secmem:allow test reads the output out to parse it with x/crypto/ssh
 		skipIfLockRefused(t, err)
 		t.Fatal(err)
 	}

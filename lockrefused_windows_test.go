@@ -23,6 +23,9 @@ func TestLockRefused_NamesTheBudgetWhenItIsTheCause(t *testing.T) {
 	if !errors.Is(err, windows.ERROR_WORKING_SET_QUOTA) {
 		t.Fatalf("err = %v, want ERROR_WORKING_SET_QUOTA", err)
 	}
+	if !errors.Is(err, ErrLockBudget) {
+		t.Errorf("does not match ErrLockBudget: %v", err)
+	}
 	if !isLockRefused(err) {
 		t.Errorf("not recognised as a lock refusal: %v", err)
 	}
@@ -39,7 +42,7 @@ func TestLockRefused_OtherCausesDoNotNameTheBudget(t *testing.T) {
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) || !isLockRefused(err) {
 		t.Errorf("lost the cause or the stage: %v", err)
 	}
-	if strings.Contains(err.Error(), "EnsureMemlockLimit") {
+	if errors.Is(err, ErrLockBudget) || strings.Contains(err.Error(), "EnsureMemlockLimit") {
 		t.Errorf("sends the reader to the lock budget for another cause: %v", err)
 	}
 }

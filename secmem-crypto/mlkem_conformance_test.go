@@ -21,7 +21,7 @@ func sharedKeyCopy(t *testing.T, decapsulate func([]byte) (*secmem.SecureBuffer,
 	defer ss.Destroy()
 	var got []byte
 	if err := ss.WithBytesErr(func(b []byte) error {
-		got = bytes.Clone(b) //nolint:secmem-lint // test egress of a throwaway shared key, to compare it
+		got = bytes.Clone(b) //secmem:allow test egress of a throwaway shared key, to compare it
 		return nil
 	}); err != nil {
 		t.Fatal(err)

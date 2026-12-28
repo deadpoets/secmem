@@ -4,6 +4,7 @@ import (
 	"crypto/fips140"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/deadpoets/secmem"
 )
@@ -50,8 +51,8 @@ var ErrHeapTransients = errors.New("secmemcrypto: operation would leave key mate
 // Ed25519 or ML-DSA file; [ParsePrivateKeyWithPassphrase] for any file, since the
 // passphrase is stretched here; [ParseDecapsulationKey] and
 // [ParseDecapsulationKeyWithPassphrase], [ParseX25519Key] and
-// [ParseX25519KeyWithPassphrase]; [HMACInto], [HKDFInto] and their SHA-256
-// forms; and the Argon2 and bcrypt_pbkdf functions. A buffer passed to a
+// [ParseX25519KeyWithPassphrase]; [HMACInto], [HKDFInto] and their forms named
+// after a hash; and the Argon2 and bcrypt_pbkdf functions. A buffer passed to a
 // refused constructor stays the caller's.
 //
 // Not refused, because the standard library does the cryptography:
@@ -172,7 +173,7 @@ func (o options) checkFIPS(op string) error {
 	if o.allowOutsideFIPS || !fipsMode() {
 		return nil
 	}
-	return fmt.Errorf("%s: %w (pass AllowOutsideFIPSModule if this use does not need a validated module)", op, ErrFIPSMode)
+	return onePrefix(op, fmt.Errorf("%w (pass AllowOutsideFIPSModule if this use does not need a validated module)", ErrFIPSMode))
 }
 
 // resolveOptions folds opts into one value. A nil Option is ignored.
@@ -216,7 +217,7 @@ func (o options) checkHeapTransientsHash(op string) error {
 	if o.allowHeapTransients || heapTransientsAllowed() {
 		return nil
 	}
-	return fmt.Errorf("%s: %w (use a SHA-2 or SHA-3 hash, which run in place, build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, or pass AllowHeapTransients to accept the residual)", op, ErrHeapTransients)
+	return onePrefix(op, fmt.Errorf("%w (use a SHA-2 or SHA-3 hash, which run in place, build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, or pass AllowHeapTransients to accept the residual)", ErrHeapTransients))
 }
 
 // checkHeapTransients is the gate every RSA and ECDSA constructor
@@ -226,5 +227,27 @@ func (o options) checkHeapTransients(op string) error {
 	if o.allowHeapTransients || heapTransientsAllowed() {
 		return nil
 	}
-	return fmt.Errorf("%s: %w (build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, keep the key in an HSM or KMS, or pass AllowHeapTransients to accept the residual)", op, ErrHeapTransients)
+	return onePrefix(op, fmt.Errorf("%w (%s)", ErrHeapTransients, heapTransientsRemedy))
 }
+
+// heapTransientsRemedy is what the refusal of an RSA or EC key tells the caller
+// to do: what most can do first, the opt-out last.
+const heapTransientsRemedy = "use an Ed25519 or ML-DSA key, build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, keep the key in an HSM or KMS, or pass AllowHeapTransients to accept the residual"
+
+// errPrefix begins this package's errors. onePrefix keeps it to once in a
+// message.
+const errPrefix = "secmemcrypto: "
+
+// onePrefix is fmt.Errorf("%s: %w", op, err) for an err that may be one of this
+// package's own: op carries the prefix, and err's text goes in without it.
+func onePrefix(op string, err error) error {
+	return &wrappedError{op + ": " + strings.ReplaceAll(err.Error(), errPrefix, ""), err}
+}
+
+type wrappedError struct {
+	msg string
+	err error
+}
+
+func (e *wrappedError) Error() string { return e.msg }
+func (e *wrappedError) Unwrap() error { return e.err }

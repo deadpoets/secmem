@@ -58,6 +58,11 @@
 // on, those entry points return [ErrFIPSMode], which lists them, unless given
 // [AllowOutsideFIPSModule].
 //
+// A line starting "Suite:" in the documentation of each type and function says
+// whether its algorithm is in CNSA 2.0, the NSA's list for US national security
+// systems. docs/cnsa.md in the repository explains the words. Nothing here
+// claims to be compliant or validated.
+//
 // Every type states in its own documentation what it does not cover — the
 // heap transients the standard library makes that no wipe here can reach.
 // The module README collects them, docs/protection.md in the repository lists

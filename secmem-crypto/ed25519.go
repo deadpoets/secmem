@@ -23,6 +23,13 @@ import (
 //
 // Concurrent Sign calls are safe: the underlying buffer takes a read lock
 // per borrow. The signer never seals itself; see [Ed25519Signer.Seal].
+//
+// A signer that nothing refers to any more is wiped and released by the garbage
+// collector. [Signer] says when to rely on that, and how to use the signer as a
+// TLS key: crypto/tls signs with [Ed25519Signer.SignMessage] or, for TLS 1.2,
+// calls Sign with crypto.Hash(0).
+//
+// Suite: not CNSA. NIST-approved. Not quantum-resistant. For CNSA 2.0 use [MLDSASigner] with ML-DSA-87.
 type Ed25519Signer struct {
 	seedBuf *secmem.SecureBuffer
 	pubKey  ed25519.PublicKey
@@ -65,7 +72,7 @@ func newEd25519Signer(seedBuf *secmem.SecureBuffer, o options) (*Ed25519Signer, 
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: derive public key: %w", err)
+		return nil, onePrefix("secmemcrypto: derive public key", err)
 	}
 
 	return &Ed25519Signer{seedBuf: seedBuf, pubKey: pub, buf: o.buf}, nil
@@ -154,7 +161,7 @@ func (s *Ed25519Signer) Sign(_ io.Reader, digest []byte, opts crypto.SignerOpts)
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: sign: %w", err)
+		return nil, onePrefix("secmemcrypto: sign", err)
 	}
 	return sig, nil
 }

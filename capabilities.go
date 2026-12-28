@@ -22,6 +22,15 @@ import (
 // false field is not an error — it is the truth about what
 // this build, kernel, and allocation provide. Use [Capabilities.Warnings] to
 // enumerate the protections NOT in force.
+//
+// The bool fields are the machine-readable form: a deployment that needs a
+// protection tests its field (if !c.NoDump). The texts of String and Warnings
+// are for people and can change between releases. Every fmt verb that prints a
+// Capabilities as a whole, %+v included, prints String. To see the fields,
+// convert to a type of your own, which has no String method:
+//
+//	type fields secmem.Capabilities
+//	fmt.Printf("%+v\n", fields(secmem.Probe()))
 type Capabilities struct {
 	// GOOS and GOARCH identify the build this report describes.
 	GOOS, GOARCH string
@@ -82,7 +91,8 @@ type Capabilities struct {
 	// allocations once the garbage collector finds them unreachable.
 	// When false, Scrub falls back to the layers reported by FrameScrub,
 	// VectorRegisterClear and GPRegisterClear. It is what
-	// [RuntimeSecretActive] reports.
+	// [RuntimeSecretActive] reports. It depends on how the program was built and
+	// not on the machine it runs on, so String lists it as not-built when off.
 	RuntimeSecret bool
 
 	// FrameScrub reports that [Scrub]'s wipe of a fixed-size stack band is real
@@ -330,7 +340,7 @@ func (c Capabilities) Warnings() []string {
 		w = append(w, "wipe is a constant-time store only — no cache-line flush on this architecture")
 	}
 	if !c.RuntimeSecret {
-		w = append(w, "runtime/secret erasure inactive — Scrub is a best-effort stack-frame wipe")
+		w = append(w, "runtime/secret erasure inactive — Scrub is a best-effort stack-frame wipe; this is a build choice (GOEXPERIMENT=runtimesecret, linux/amd64 and linux/arm64 only), not a fault of this machine")
 	}
 	if !c.FrameScrub && !c.RuntimeSecret {
 		w = append(w, "no stack scrub on this architecture — Scrub does not erase stack residue at all")
@@ -357,8 +367,9 @@ func (c Capabilities) Warnings() []string {
 }
 
 // String returns a compact one-line summary: the build identity, the
-// protections in force, and the protections missing. It never prints secret
-// material — Capabilities holds none.
+// protections in force, and the protections missing. runtime-secret, when off,
+// is listed as not-built and not as missing: it is chosen when the program is
+// built. It never prints secret material — Capabilities holds none.
 func (c Capabilities) String() string {
 	var have, miss []string
 	flag := func(name string, on bool) {
@@ -381,7 +392,9 @@ func (c Capabilities) String() string {
 	perAlloc("no-dump", c.NoDump)
 	perAlloc("no-fork", c.NoFork)
 	flag("wipe+flush", c.FlushedWipe)
-	flag("runtime-secret", c.RuntimeSecret)
+	if c.RuntimeSecret { // a build choice, see below
+		have = append(have, "runtime-secret")
+	}
 	flag("frame-scrub", c.FrameScrub)
 	flag("preempt-suppress", c.AsyncPreemptSuppressed)
 	flag("vector-clear", c.VectorRegisterClear)
@@ -416,6 +429,11 @@ func (c Capabilities) String() string {
 		b.WriteString(" missing:[")
 		b.WriteString(strings.Join(miss, " "))
 		b.WriteByte(']')
+	}
+	// The other flags stay under missing. Some of them follow from GOARCH, but
+	// there no build of the same target would have them.
+	if !c.RuntimeSecret {
+		b.WriteString(" not-built:[runtime-secret]")
 	}
 	return b.String()
 }

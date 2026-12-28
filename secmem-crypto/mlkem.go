@@ -63,7 +63,10 @@ import (
 // It is not a [crypto.Decapsulator] either, and so not a key crypto/hpke
 // takes: that interface returns the shared key as a heap slice.
 //
-// Concurrent Decapsulate calls are safe.
+// Concurrent Decapsulate calls are safe. A key that nothing refers to any more
+// is wiped and released by the garbage collector: see [Signer].
+//
+// Suite: not CNSA. NIST-approved. Quantum-resistant. For CNSA 2.0 use [MLKEM1024Key].
 type MLKEM768Key struct {
 	seedBuf *secmem.SecureBuffer
 	ek      []byte        // public encapsulation key, captured at construction
@@ -160,6 +163,8 @@ func (k *MLKEM768Key) Decapsulate(ciphertext []byte) (*secmem.SecureBuffer, erro
 // build. It does not require (and has no access to) a decapsulation key,
 // which is why it is a free function rather than a method — and why it takes
 // opts itself: they may carry [BufferOptions] for the shared secret's buffer.
+//
+// Suite: not CNSA. NIST-approved. Quantum-resistant. For CNSA 2.0 use [Encapsulate1024].
 func Encapsulate768(encapsulationKey []byte, opts ...Option) (ciphertext []byte, sharedSecret *secmem.SecureBuffer, err error) {
 	ek, err := mlkem.NewEncapsulationKey768(encapsulationKey)
 	if err != nil {
@@ -367,7 +372,7 @@ func (p *mlkemSet) publicKey(seedBuf *secmem.SecureBuffer) ([]byte, error) {
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: new ML-KEM key: %w", err)
+		return nil, onePrefix("secmemcrypto: new ML-KEM key", err)
 	}
 	return ek, nil
 }
@@ -394,7 +399,7 @@ func (p *mlkemSet) decapsulate(seedBuf *secmem.SecureBuffer, b bufferOptions, ci
 	}
 	if err := runHeld(func() error { return p.decapsulateInto(out, seedBuf, ct) }); err != nil {
 		_ = out.Destroy()
-		return nil, fmt.Errorf("secmemcrypto: decapsulate: %w", err)
+		return nil, onePrefix("secmemcrypto: decapsulate", err)
 	}
 	return out, nil
 }

@@ -1,6 +1,6 @@
 # hardened-ssh-agent
 
-A working SSH agent in about 1,300 lines. Its private keys are kept off the Go
+A working SSH agent in about 1,400 lines. Its private keys are kept off the Go
 heap, sealed except while a signature is being made: encrypted, on pages a stray
 read in this process faults on, and unreadable by other processes where the
 platform allows.
@@ -108,10 +108,16 @@ under the threat model).
   deadline, and signing with it then fails. Verified end-to-end against
   real `ssh-add -t`. The deadline is a wall-clock one: with the clock
   stood in for one that slept eight hours through a one-hour lifetime, the
-  first request after resume destroys the key instead of signing.
+  first request after resume destroys the key instead of signing. With the
+  clock set back, the key is still destroyed at its deadline without any request.
 - **Fail-closed constraints**: a `-c` (confirm) add is refused rather than
   stored without the protection; the spec requires failing an add whose
   constraints the agent can't honor, and we do.
+- **Limits and signals**: an add that would make the list too long is refused at
+  exactly the limit (`limits_test.go`); a locked agent unlocks when no more
+  memory can be locked (`lock_memlock_linux_test.go`); SIGHUP ends a real agent
+  process in order, and does not when it was started with SIGHUP ignored
+  (`startstop_test.go`).
 - **Clear failures**: unsupported key types and unknown messages return
   `AGENT_FAILURE` and the connection survives.
 - **Availability under a hostile local client** (`serve_test.go`, on the
@@ -141,8 +147,9 @@ Inherited from [secmem's threat model](../../docs/threat-model.md): this defends
 *confidentiality at rest in memory* against swap, dumps, same-user memory
 readers, stray in-process reads, and post-exit remanence. It does **not** defend
 against code execution inside the agent process (which can call `Unseal` like
-the agent does), a hostile root/kernel, or cold-boot RAM capture. A process
-killed by SIGKILL does not wipe its keys, though the kernel clears the pages
+the agent does), a hostile root/kernel, or cold-boot RAM capture. SIGINT, SIGTERM and
+SIGHUP (a closed terminal) end the agent in order; under `nohup` it ignores
+SIGHUP. A process killed by SIGKILL does not wipe its keys, though the kernel clears the pages
 before reusing them. The socket is `0600` in a `0700` directory — anything that
 can connect can request signatures, exactly as with `ssh-agent`; the lock and
 `-t` key lifetimes are the mitigations for that layer, and per-key confirmation
@@ -152,7 +159,7 @@ can connect can request signatures, exactly as with `ssh-agent`; the lock and
 confidentiality, and the answer is bounded, not absolute. Anything that can
 connect can also try to keep the agent busy, and an agent that one idle
 client can pin is not hardened in any useful sense. So the agent bounds
-what a connection can cost it, in two plain-Go controls in `main.go`:
+what a client can cost it, in three plain-Go controls:
 
 - Every request gets **30 s to arrive in full** (`messageTimeout`), armed
   before the length prefix and covering the body, and every reply gets the
@@ -176,6 +183,10 @@ what a connection can cost it, in two plain-Go controls in `main.go`:
   connection costs the process neither a goroutine nor a file descriptor.
   With the deadline above, waiting behind idle connections is bounded by
   30 s.
+- An add is refused when the **list of identities would not fit in one agent
+  message** (256 KiB, `keyring.go`). That bounds the number of keys, their
+  comments, which are ordinary heap memory, and the reply each connection can
+  have waiting. OpenSSH's `ssh-add -l` cannot read a longer list either.
 
 What this does **not** do, stated so nobody relies on it: a client that
 keeps 64 connections *actively* busy still starves everyone else, for as
@@ -197,12 +208,13 @@ whatever `UNLOCK`s arrived before it, at most 64 of them. `keyring.go`'s
 not at the deadline itself. The timer that destroys an expired key runs on
 Go's monotonic clock, which does not advance while the machine is asleep,
 so a key whose deadline passed during a suspend is still in memory (sealed)
-when the machine wakes, and stays there until the next list request, or
-sign request on an unlocked agent, sweeps it or the late timer fires — up
+when the machine wakes, and stays there until the next list or add
+request, or sign request on an unlocked agent, sweeps it or the late timer fires — up
 to the time spent asleep. It cannot sign in that interval: every `Sign`
 checks the deadline first. And a
 wall clock can be set: whoever can move the system clock back extends a
-lifetime, and a step forward ends one early.
+lifetime by that much, and a step forward ends one early. After a step back the
+timer is set again for the time that is left.
 
 ECDSA identities accepted through `-allow-heap-transients` fall outside the
 "never at rest on the heap" claim: each signature leaves unwiped copies of the

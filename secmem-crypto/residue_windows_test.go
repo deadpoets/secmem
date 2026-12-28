@@ -300,7 +300,7 @@ func TestResidueLockedPages_Detected(t *testing.T) {
 
 	var bufPage uintptr
 	if err := buf.WithBytesErr(func(b []byte) error {
-		bufPage = uintptr(unsafe.Pointer(&b[0])) //nolint:secmem-lint // the address is not the secret
+		bufPage = uintptr(unsafe.Pointer(&b[0])) //secmem:allow the address is not the secret
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)
@@ -385,7 +385,7 @@ func residueStackMoveChild(depth string) {
 	var bufPage uintptr
 	pageSize := os.Getpagesize()
 	if err := buf.WithBytesErr(func(b []byte) error {
-		bufPage = uintptr(unsafe.Pointer(&b[0])) &^ uintptr(pageSize-1) //nolint:secmem-lint // the address is not the secret
+		bufPage = uintptr(unsafe.Pointer(&b[0])) &^ uintptr(pageSize-1) //secmem:allow the address is not the secret
 		return nil
 	}); err != nil {
 		fmt.Printf("STACKMOVE error: %v\n", err)

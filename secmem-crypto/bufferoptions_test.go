@@ -201,6 +201,7 @@ func TestAllocatingEntryPointsTakeOptions(t *testing.T) {
 	for _, known := range strings.Fields(`
 		GenerateEd25519Signer ParsePrivateKey ParsePrivateKeyWithPassphrase X25519Key.SharedSecret
 		MLKEM768Key.Decapsulate MLKEM1024Key.Decapsulate Encapsulate1024 Ed25519Signer.MarshalOpenSSHPrivateKey BcryptPBKDFInto HKDFSHA256Into
+		HKDFSHA384Into HKDFSHA512Into HMACSHA384Into HMACSHA512Into
 		NewArgon2Pool GenerateDicewarePassphrase Encapsulate768 GenerateRSASigner
 		ParseX25519Key ParseX25519KeyWithPassphrase X25519Key.MarshalPKCS8PrivateKeyWithPassphraseParams
 		ParseDecapsulationKey ParseDecapsulationKeyWithPassphrase MLKEM768Key.MarshalPKCS8PrivateKey MLKEM1024Key.MarshalPKCS8PrivateKeyWithPassphrase
@@ -301,7 +302,7 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 		t.Helper()
 		var out []byte
 		ok(b.WithBytesErr(func(p []byte) error {
-			out = bytes.Clone(p) //nolint:secmem-lint // test egress of a throwaway test key, to feed it back to the parsers
+			out = bytes.Clone(p) //secmem:allow test egress of a throwaway test key, to feed it back to the parsers
 			return nil
 		}))
 		return out
@@ -502,6 +503,11 @@ func TestBufferOptionsReachEveryAllocation(t *testing.T) {
 	measure("BcryptPBKDFInto", 1, func() { ok(BcryptPBKDFInto([]byte("p"), []byte("salt"), 1, out32, with)) })
 	measure("HMACSHA256Into", 1, func() { ok(HMACSHA256Into([]byte("k"), long, out32, with)) })
 	measure("HKDFSHA256Into", 1, func() { ok(HKDFSHA256Into([]byte("k"), nil, long, out32, with)) })
+	out48, out64 := newBuf(48), newBuf(64)
+	measure("HMACSHA384Into", 1, func() { ok(HMACSHA384Into([]byte("k"), long, out48, with)) })
+	measure("HKDFSHA384Into", 1, func() { ok(HKDFSHA384Into([]byte("k"), nil, long, out48, with)) })
+	measure("HMACSHA512Into", 1, func() { ok(HMACSHA512Into([]byte("k"), long, out64, with)) })
+	measure("HKDFSHA512Into", 1, func() { ok(HKDFSHA512Into([]byte("k"), nil, long, out64, with)) })
 	measure("GenerateDicewarePassphrase", 1, func() {
 		p, err := GenerateDicewarePassphrase(4, with)
 		ok(err)

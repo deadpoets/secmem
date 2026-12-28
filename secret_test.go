@@ -57,7 +57,7 @@ func TestNewSecret_CopiesAndWipesInput(t *testing.T) {
 	}
 	if err := s.WithBytes(func(b []byte) {
 		if !bytes.Equal(b, []byte(secretPlaintext)) {
-			t.Errorf("contents = %q, want %q", b, secretPlaintext) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+			t.Errorf("contents = %q, want %q", b, secretPlaintext) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 	}); err != nil {
 		skipIfLockRefused(t, err)

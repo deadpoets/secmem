@@ -94,18 +94,21 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"MarshalPKCS8PrivateKeyWithPassphraseParams":   takesLock,
 
 		"Public": lockFree, "Equal": lockFree,
+		"Capabilities": lockFree, "String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 	},
 	cryptoPkg + ".ECDSASigner": {
 		"WithScalar": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
 		"Sign": takesLock,
 
 		"Public": lockFree, "Equal": lockFree,
+		"Capabilities": lockFree, "String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 	},
 	cryptoPkg + ".RSASigner": {
 		"WithDER": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
 		"Sign": takesLock,
 
 		"Public": lockFree, "Equal": lockFree,
+		"Capabilities": lockFree, "String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 	},
 	cryptoPkg + ".X25519Key": {
 		// ConstantTimeEqual borrows both keys, and on the same key still
@@ -116,7 +119,8 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"MarshalPKCS8PrivateKeyWithPassphrase":       takesLock,
 		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 
-		"PublicKey": lockFree,
+		"PublicKey":    lockFree,
+		"Capabilities": lockFree, "String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 	},
 	cryptoPkg + ".MLKEM768Key": {
 		"WithSeed": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
@@ -126,6 +130,7 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 
 		"EncapsulationKeyBytes": lockFree,
+		"Capabilities":          lockFree, "String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 	},
 	cryptoPkg + ".MLKEM1024Key": {
 		"WithSeed": takesLock, "Destroy": takesLock, "Seal": takesLock, "Unseal": takesLock,
@@ -135,6 +140,7 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 
 		"EncapsulationKeyBytes": lockFree,
+		"Capabilities":          lockFree, "String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 	},
 	cryptoPkg + ".MLDSASigner": {
 		// Two buffers: the seed, which WithSeed lends, and the expanded key,
@@ -148,6 +154,7 @@ var methodLocks = map[string]map[string]lockUse{ //nolint:gochecknoglobals // im
 		"MarshalPKCS8PrivateKeyWithPassphraseParams": takesLock,
 
 		"Public": lockFree, "Equal": lockFree, "Parameters": lockFree,
+		"Capabilities": lockFree, "String": lockFree, "GoString": lockFree, "Format": lockFree, "LogValue": lockFree,
 	},
 }
 

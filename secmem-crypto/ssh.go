@@ -30,6 +30,8 @@ import (
 // never offers ssh-rsa, SignWithAlgorithm("ssh-rsa") returns an error, and
 // plain Sign uses rsa-sha2-512. Callers who genuinely must speak SHA-1 to
 // ancient servers can wire x/crypto/ssh themselves; this library will not.
+//
+// Suite: set by the key you pass. For CNSA 2.0 use an [MLDSASigner] with ML-DSA-87.
 func AsSSH(signer crypto.Signer) (ssh.Signer, error) {
 	if signer == nil {
 		return nil, errors.New("secmemcrypto: as ssh: nil signer")

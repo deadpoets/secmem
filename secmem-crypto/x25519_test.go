@@ -85,7 +85,7 @@ func TestX25519Key_RFC7748SharedSecret(t *testing.T) {
 			defer shared.Destroy()
 			if err := shared.WithBytesErr(func(k []byte) error {
 				if !bytes.Equal(k, wantK) {
-					t.Errorf("shared secret mismatch\n  got:  %x\n  want: %x", k, wantK) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+					t.Errorf("shared secret mismatch\n  got:  %x\n  want: %x", k, wantK) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 				}
 				return nil
 			}); err != nil {
@@ -128,8 +128,8 @@ func TestX25519Key_GenerateAndAgree(t *testing.T) {
 	defer sb.Destroy()
 
 	var kaBytes, kbBytes []byte
-	_ = sa.WithBytesErr(func(p []byte) error { kaBytes = append([]byte(nil), p...); return nil }) //nolint:secmem-lint // test extracts the shared secret to compare the two derivations
-	_ = sb.WithBytesErr(func(p []byte) error { kbBytes = append([]byte(nil), p...); return nil }) //nolint:secmem-lint // test extracts the shared secret to compare the two derivations
+	_ = sa.WithBytesErr(func(p []byte) error { kaBytes = append([]byte(nil), p...); return nil }) //secmem:allow test extracts the shared secret to compare the two derivations
+	_ = sb.WithBytesErr(func(p []byte) error { kbBytes = append([]byte(nil), p...); return nil }) //secmem:allow test extracts the shared secret to compare the two derivations
 	if !bytes.Equal(kaBytes, kbBytes) {
 		t.Error("independently derived shared secrets disagree")
 	}
@@ -196,7 +196,7 @@ func TestX25519Key_WithScalar_Persist(t *testing.T) {
 
 	persisted := make([]byte, curve25519.ScalarSize)
 	if err := k.WithScalar(func(s []byte) error {
-		copy(persisted, s) //nolint:secmem-lint // test persists the scalar to verify reload
+		copy(persisted, s) //secmem:allow test persists the scalar to verify reload
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)

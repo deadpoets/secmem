@@ -1,7 +1,7 @@
 # Common pitfalls
 
 These mistakes compile, look fine, and defeat the protection.
-[`secmem-lint`](../secmem-lint/) catches the common shapes of the first two. It does
+[`secmem-lint`](https://github.com/deadpoets/secmem/tree/main/secmem-lint) catches the common shapes of the first two. It does
 not catch every shape, and its README lists the ones it does.
 
 Each entry is the mistake, why it defeats the protection, and the correct
@@ -49,7 +49,7 @@ s := string(b)
 // GOOD — if you need a string-shaped read, use ExposeString, understand it
 // snapshots under the read lock, and keep its lifetime as short as possible;
 // prefer staying in []byte inside WithBytes.
-str, err := buf.ExposeString() //nolint:secmem-lint // reviewed: the driver takes only a string
+str, err := buf.ExposeString() //secmem:allow reviewed: the driver takes only a string
 ```
 
 Why it matters: strings are immutable in Go, so a secret-turned-string can
@@ -79,9 +79,11 @@ opted out. For defense in depth on everything else your program logs, route
 `slog` through [`redact.NewHandler`](../redact/) so credential-shaped strings, and
 any attribute whose *key* is credential-shaped (`password`, `token`, `api_key`,
 …) whatever its value looks like, are sanitized even when they reach the log
-by another path. It is a backstop: a value split from its key across two
-attributes, or a secret under an innocent key with no recognizable shape,
-still gets through.
+by another path. It is a backstop. These still get through: a value split
+from its key across two attributes, a value after a space only
+(`--password hunter2`), an unescaped `/` or `#` in a URL password, and a secret
+under an innocent key with no recognizable shape. The package documentation has
+the full list.
 
 ## 4. Forgetting to Destroy (or Destroying at the wrong time)
 
@@ -184,7 +186,7 @@ if err := secmemcrypto.Argon2DeriveInto(pw, salt, key); err != nil { return err 
 Why it matters: a KDF's output is as sensitive as the key it produces.
 `secmem-crypto`'s `*Into` helpers write the derived material directly into a
 `SecureBuffer` so it is never a heap `[]byte` you have to clean up by hand.
-See [`examples/password-login`](../examples/password-login/) for the full flow.
+See [`examples/password-login`](https://github.com/deadpoets/secmem/tree/main/examples/password-login) for the full flow.
 
 The same goes for copying a secret out of its buffer:
 
@@ -222,6 +224,12 @@ match length through timing. `SecureBuffer.ConstantTimeEqual` (and
 means that nothing was compared, for example because the buffer is sealed. Up to
 `v1.0.0-rc.5` the `Secret` form returns only the bool, which is then false.
 
+`reflect.DeepEqual` is no substitute. On two values that hold a `Secret` or a
+`SecureBuffer` it compares identity: two buffers with equal contents are
+different. Up to `v1.0.0-rc.6` and `v0.8.4` it ended the process when the
+contents were equal. Compare the other fields yourself, and the secret with
+`ConstantTimeEqual`.
+
 ## 8. Handing a token to an HTTP client as a string
 
 ```go
@@ -232,8 +240,8 @@ client := api.NewClient(token)
 ```
 
 ```go
-// GOOD — inject per request from the SecureBuffer; the string exists for
-// one request and the transport drops it as soon as the request completes.
+// GOOD — inject per request from the SecureBuffer; the transport holds no
+// string between requests. net/http does keep copies: see below.
 t, err := httpauth.NewBearer(buf, httpauth.WithHosts("api.example.com"))
 if err != nil {
     return err
@@ -242,10 +250,17 @@ client := &http.Client{Transport: t}
 ```
 
 Why it matters: every SDK takes the token as a `string` and keeps it, which
-is pitfall 2 with the longest possible lifetime. `httpauth` bounds the copy to
-one request, builds it inside a `Scrub` window, and wipes the scratch it was
-assembled from. The per-request string is still a string — that residual is
-stated in the package doc, not hidden. The constructors require a host
+is pitfall 2 with the longest possible lifetime. `httpauth` holds no string
+between requests, builds each one inside a `Scrub` window, and wipes the scratch
+it was assembled from.
+
+`net/http` does keep copies. Over HTTP/1.1 they stay until the next request on
+that connection or its close. Over HTTP/2 they stay until other headers push the
+token out, which can be the life of the connection. `Destroy` on the token does
+not reach them. `ForceHTTP1` and `CloseIdleConnections` shorten this; the freed
+copies are not wiped. Record it as a residual. The package doc has the details.
+
+The constructors require a host
 decision — `WithHosts`, or an explicit `WithAnyHost` — and fail with
 `ErrNoHosts` without one: the transport sits below `http.Client`, so the
 Client's rule of dropping `Authorization` on a cross-domain redirect does not
@@ -301,10 +316,12 @@ if doc.Len() > maxDoc { return errors.New("config document too large") }
 var cfg struct {
     DBPassword secretField `json:"db_password"`
 }
+// Before the decode, which can fail after it has set the field. A closure,
+// because a plain defer would copy the Secret while it is still empty.
+defer func() { _ = cfg.DBPassword.Destroy() }()
 if err := doc.WithBytesErr(func(b []byte) error { return json.Unmarshal(b, &cfg) }); err != nil {
     return err
 }
-defer cfg.DBPassword.Destroy()
 ```
 
 Why it matters: `Secret` deliberately has no `UnmarshalJSON`, because a decoder
@@ -325,7 +342,9 @@ instead.
 `Len()` in the example is what arrived. Before `v0.8.4`, and in `v1.0.0-rc.1` to `rc.5`,
 `NewBufferFromReader` returns no error when the connection drops part-way. A
 JSON document cut short does not parse, but a bare key read this way comes back
-shortened: compare its length with what you expect.
+shortened: compare its length with what you expect. For a key of a known length use
+`NewBufferFromReaderExact` (from `v1.0.0-rc.7` on), which refuses a short and a long
+source.
 
 `secmem-lint` reports the `json.Unmarshal` above as well, because it cannot tell
 which plain fields are secret. Check that every secret field has its own
@@ -378,8 +397,10 @@ cert := tls.Certificate{PrivateKey: signer /* ... */}
 
 ```go
 // GOOD — pick the option that actually keeps the key out of the heap: an
-// Ed25519 key, which signs in place and is never refused.
+// Ed25519 key, which signs in place and is never refused. (For CNSA 2.0: an
+// ML-DSA-87 key, which is not refused either; see cnsa.md.)
 signer, err := secmemcrypto.ParsePrivateKey(ed25519File)
+cert := tls.Certificate{Certificate: chain, PrivateKey: signer}
 // A key that has to be ECDSA or RSA belongs in an HSM, a TPM or a KMS.
 // GOEXPERIMENT=runtimesecret removes the refusal but not the copies: they
 // are erased at the next garbage collection, and a busy signer makes new
@@ -393,9 +414,12 @@ every operation and that nothing on this build will erase the copies.
 where the locked copy really is the only copy almost all of the time. For
 anything that signs continuously it only hides the problem. Building with the
 experiment helps little there, because the copies exist until the next
-collection. If you pass the option, record it as a residual; see [the
+collection. If you pass the option, record it as a residual. The example [`Ed25519Signer`
+(TlsClient)](https://pkg.go.dev/github.com/deadpoets/secmem/secmem-crypto#example-Ed25519Signer-TlsClient)
+builds the `tls.Certificate`, and checks that the key and the chain belong together.
+See also [the
 `secmem-crypto`
-README](../secmem-crypto/README.md#rsasigner-and-ecdsasigner-on-a-legacy-build).
+README](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/README.md#rsasigner-and-ecdsasigner-on-a-legacy-build).
 
 ## 12. Keeping a `cipher.AEAD` for the life of a session
 
@@ -427,6 +451,39 @@ collector will not zero. Building per use costs a key expansion and the wipe:
 about 2.4 µs to seal 1 KiB against 0.2 µs on a kept AEAD, measured by
 `BenchmarkAESGCM`.
 
+## 13. Reading a secret into a buffer that is too small
+
+```go
+// BAD — a 46-byte passphrase becomes its first 32 bytes, and err is nil.
+buf, err := secmem.NewBufferFromReader(f, 32)
+```
+
+```go
+// GOOD — ask for one byte more than the longest secret you accept, and refuse
+// a buffer that is full.
+const maxLen = 256
+buf, err := secmem.NewBufferFromReader(f, maxLen+1)
+if err != nil { return err }
+if buf.Len() > maxLen {
+    _ = buf.Destroy()
+    return errors.New("secret is too long")
+}
+```
+
+```go
+// GOOD — for a key of a known length, from v1.0.0-rc.7 on: anything but exactly
+// 32 bytes is an error.
+key, err := secmem.NewBufferFromReaderExact(f, 32)
+```
+
+Why it matters: a passphrase, a token or a key file that is cut is a different
+secret, accepted without a word. `NewBufferFromReader` does not report it, because
+finding out takes one more read, which could wait for ever on a terminal or a pipe.
+`SecureBuffer.ReadFrom` cuts in the same way. It also leaves the old bytes in place
+behind a shorter input, so check the count it returns. `NewBufferFromReaderExact`
+does take that extra read. Use it for a file or a response body, not for a pipe that
+stays open, an endless source or a stream of several messages.
+
 ---
 
-Run `go vet ./...` and [`secmem-lint`](../secmem-lint/) in CI.
+Run `go vet ./...` and [`secmem-lint`](https://github.com/deadpoets/secmem/tree/main/secmem-lint) in CI.

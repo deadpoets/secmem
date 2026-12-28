@@ -93,7 +93,7 @@ var faultProbeCases = map[string]func() (skip bool){
 			return true
 		}
 		var retained []byte
-		_ = buf.WithBytes(func(b []byte) { retained = b }) //nolint:secmem-lint // the retained slice is the misuse under test
+		_ = buf.WithBytes(func(b []byte) { retained = b }) //secmem:allow the retained slice is the misuse under test
 		addr := uintptr(unsafe.Pointer(&retained[0]))
 		_ = buf.Destroy()
 		// Few enough to fit the default Windows lock quota.
@@ -125,7 +125,7 @@ var faultProbeCases = map[string]func() (skip bool){
 		}
 		defer func() { _ = buf.Destroy() }()
 		var retained []byte
-		_ = buf.WithBytes(func(b []byte) { retained = b }) //nolint:secmem-lint // the retained slice is the misuse under test
+		_ = buf.WithBytes(func(b []byte) { retained = b }) //secmem:allow the retained slice is the misuse under test
 		announceAndRead(uintptr(unsafe.Pointer(&retained[0])))
 		return false
 	},

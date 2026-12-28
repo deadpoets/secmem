@@ -141,7 +141,7 @@ func TestClosedAtRest_EveryMethodOpensAndCloses(t *testing.T) {
 		{"CopyIn", func() error { _, err := buf.CopyIn([]byte("XY"), 1); return err }},
 		{"ReadFrom", func() error { _, err := buf.ReadFrom(bytes.NewReader([]byte("read-from"))); return err }},
 		{"ExposeString", func() error {
-			s, err := buf.ExposeString() //nolint:secmem-lint // the accessor under test; test fixture, not a secret
+			s, err := buf.ExposeString() //secmem:allow the accessor under test; test fixture, not a secret
 			if err == nil && s[:9] != "read-from" {
 				err = errors.New("ExposeString does not show what ReadFrom stored")
 			}
@@ -152,7 +152,7 @@ func TestClosedAtRest_EveryMethodOpensAndCloses(t *testing.T) {
 		{"read while read-only", func() error {
 			return buf.WithBytes(func(b []byte) {
 				if !bytes.Equal(b, []byte("read-from")) {
-					t.Errorf("contents = %q", b) //nolint:secmem-lint // a test fixture, not a secret
+					t.Errorf("contents = %q", b) //secmem:allow a test fixture, not a secret
 				}
 			})
 		}},

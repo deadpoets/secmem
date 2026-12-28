@@ -162,7 +162,7 @@ var errPBES2Decrypt = fmt.Errorf("PKCS#8 encrypted key did not decrypt to a vali
 var (
 	errPBES2Unsupported = fmt.Errorf("%w: the encrypted PKCS#8 file holds a key of a type, size or form this package has no signer for (ParseDecapsulationKeyWithPassphrase opens ML-KEM keys, ParseX25519KeyWithPassphrase X25519 keys)", ErrUnsupportedKey)
 
-	errPBES2HeapTransients = fmt.Errorf("%w: the encrypted PKCS#8 file holds an RSA or EC key; pass AllowHeapTransients to open it", ErrHeapTransients)
+	errPBES2HeapTransients = fmt.Errorf("%w: the encrypted PKCS#8 file holds an RSA or EC key; %s", ErrHeapTransients, heapTransientsRemedy)
 )
 
 // encryptedPKCS8Error is ParsePrivateKey's answer for an EncryptedPrivateKeyInfo

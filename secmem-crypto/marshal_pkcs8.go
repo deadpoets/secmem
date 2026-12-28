@@ -32,6 +32,11 @@ const (
 // they write. The file names the count, so a minor release may raise it.
 const PKCS8KDFIterations = 600_000
 
+// pkcs8SHA512Iterations is the count PKCS8PBKDF2SHA512 names, on the terms of
+// PKCS8KDFIterations: what OWASP's Password Storage Cheat Sheet gives for
+// PBKDF2-HMAC-SHA512, beside its 600,000 for SHA-256, as of December 2026.
+const pkcs8SHA512Iterations = 220_000
+
 const pkcs8SaltLen = 16
 
 // The scrypt cost PKCS8Scrypt names. N·r·128 is 16 MiB; OpenSSL refuses the next
@@ -48,6 +53,8 @@ const (
 	// that opens encrypted PKCS#8 files has it, and it needs no memory to speak
 	// of. That is also its weakness: guessing on many cheap cores at once costs
 	// an attacker nothing extra.
+	//
+	// Suite: not CNSA. NIST-approved. The hash is SHA-256. For SHA-512 use [PKCS8PBKDF2SHA512].
 	PKCS8PBKDF2 PKCS8KDF = iota + 1
 
 	// PKCS8Scrypt is scrypt (RFC 7914) with N=16384, r=8 and p=5, one of
@@ -59,7 +66,18 @@ const (
 	// duration, more than many systems allow by default: see
 	// [secmem.EnsureMemlockLimit]. Where the memory cannot be locked the call
 	// fails. It never falls back to PBKDF2.
+	//
+	// Suite: not CNSA. Not NIST-approved.
 	PKCS8Scrypt
+
+	// PKCS8PBKDF2SHA512 is PBKDF2-HMAC-SHA-512 at 220,000 iterations, OWASP's
+	// figure for that hash; the file names the count, so a minor release may
+	// raise it. It is for a policy that does not accept SHA-256, and no harder to
+	// guess against than PKCS8PBKDF2. openssl opens it, and so does this package;
+	// a program that knows PBKDF2 with SHA-1 and SHA-256 only does not.
+	//
+	// Suite: not CNSA, which names no function for passwords. Its hash, SHA-512, and the file's cipher, AES-256, are in CNSA 2.0. NIST-approved.
+	PKCS8PBKDF2SHA512
 )
 
 // PKCS8PassphraseParams chooses the passphrase protection of an exported PKCS#8
@@ -109,8 +127,8 @@ func (s *Ed25519Signer) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) 
 
 // MarshalPKCS8PrivateKeyWithPassphraseParams is
 // [Ed25519Signer.MarshalPKCS8PrivateKeyWithPassphrase] with the key derivation
-// chosen by the caller; see [PKCS8PBKDF2] and [PKCS8Scrypt]. Everything else is
-// the same.
+// chosen by the caller from the [PKCS8KDF] constants. Everything else is the
+// same.
 func (s *Ed25519Signer) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
 	if s == nil {
 		return nil, errMarshalNilKey()
@@ -141,7 +159,7 @@ func (k *MLKEM768Key) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*
 
 // MarshalPKCS8PrivateKeyWithPassphraseParams is
 // [MLKEM768Key.MarshalPKCS8PrivateKeyWithPassphrase] with the key derivation
-// chosen by the caller; see [PKCS8PBKDF2] and [PKCS8Scrypt].
+// chosen by the caller from the [PKCS8KDF] constants.
 func (k *MLKEM768Key) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
 	if k == nil {
 		return nil, errMarshalNilKey()
@@ -200,7 +218,7 @@ func (k *X25519Key) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*se
 
 // MarshalPKCS8PrivateKeyWithPassphraseParams is
 // [X25519Key.MarshalPKCS8PrivateKeyWithPassphrase] with the key derivation
-// chosen by the caller; see [PKCS8PBKDF2] and [PKCS8Scrypt].
+// chosen by the caller from the [PKCS8KDF] constants.
 func (k *X25519Key) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
 	if k == nil {
 		return nil, errMarshalNilKey()
@@ -242,7 +260,7 @@ var (
 func errMarshalNilKey() error { return errMarshal(secmem.ErrDestroyed) }
 
 func errMarshal(err error) error {
-	return fmt.Errorf("secmemcrypto: marshal PKCS#8 private key: %w", err)
+	return onePrefix("secmemcrypto: marshal PKCS#8 private key", err)
 }
 
 // marshalPKCS8 writes the unencrypted file for the seed in seedBuf.
@@ -283,10 +301,12 @@ func pbes2Export(p PKCS8PassphraseParams, salt, iv []byte) (pbes2File, error) {
 	switch p.KDF {
 	case PKCS8PBKDF2:
 		f.iter = PKCS8KDFIterations
+	case PKCS8PBKDF2SHA512:
+		f.prf, f.iter = hashSHA512, pkcs8SHA512Iterations
 	case PKCS8Scrypt:
 		f.scrypt, f.n, f.r, f.p = true, pkcs8ScryptN, pkcs8ScryptR, pkcs8ScryptP
 	default:
-		return f, errors.New("PKCS8PassphraseParams.KDF must be PKCS8PBKDF2 or PKCS8Scrypt")
+		return f, errors.New("PKCS8PassphraseParams.KDF must be PKCS8PBKDF2, PKCS8Scrypt or PKCS8PBKDF2SHA512")
 	}
 	return f, nil
 }

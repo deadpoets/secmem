@@ -222,7 +222,7 @@ func TestMLDSASigner_SeedRoundTrip(t *testing.T) {
 		defer k.Destroy()
 		var seed []byte
 		if err := k.WithSeed(func(s []byte) error {
-			seed = bytes.Clone(s) //nolint:secmem-lint // test egress of a throwaway key, to check it against the standard library
+			seed = bytes.Clone(s) //secmem:allow test egress of a throwaway key, to check it against the standard library
 			return nil
 		}); err != nil {
 			skipIfLockRefused(t, err)
@@ -730,8 +730,8 @@ func TestMLDSASignerRefusesAfterWipeAllSecrets(t *testing.T) {
 	var keyView, seedView []byte
 	// Views kept past the borrow on purpose: the buffers stay mapped after
 	// WipeAllSecrets, and reading them through these is the proof.
-	_ = k.keyBuf.WithBytesErr(func(b []byte) error { keyView = b; return nil })   //nolint:secmem-lint // see above
-	_ = k.seedBuf.WithBytesErr(func(b []byte) error { seedView = b; return nil }) //nolint:secmem-lint // see above
+	_ = k.keyBuf.WithBytesErr(func(b []byte) error { keyView = b; return nil })   //secmem:allow see above
+	_ = k.seedBuf.WithBytesErr(func(b []byte) error { seedView = b; return nil }) //secmem:allow see above
 	if bytes.Equal(keyView, make([]byte, len(keyView))) || bytes.Equal(seedView, make([]byte, len(seedView))) {
 		t.Fatal("a buffer is zero before the wipe")
 	}

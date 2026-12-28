@@ -250,7 +250,9 @@ These runs predate v1.0. Later releases renamed the `register-scrub` flag to
 `runtime-secret` (the field is now `Capabilities.RuntimeSecret`), prefix the
 line with the build's `GOOS/GOARCH`, and add the `vector-clear`, `gp-clear`
 and `destroy-quarantine` flags, plus `closed-at-rest` on a buffer built with
-`WithClosedAtRest` (listed only when on; `Probe` never reports it).
+`WithClosedAtRest` (listed only when on; `Probe` never reports it). From
+v1.0.0-rc.7 on, `runtime-secret` is listed under `not-built:` when it is off, and not
+under `missing:`.
 
 Both arm64 rows execute [scrubframe_arm64.s](../scrubframe_arm64.s) and its
 dead-stack proof, on an in-order Cortex-A53 and an out-of-order Cortex-A78AE.

@@ -130,6 +130,8 @@ var ErrNotEncrypted = errors.New("secmemcrypto: private key is not passphrase-pr
 // file's parameters say), the derived key and IV, and the cipher's scratch
 // live in one SecureBuffer for the call. data and passphrase are the
 // caller's: neither is wiped nor retained.
+//
+// Suite: set by the file: its key, and the algorithms that encrypt it.
 func ParsePrivateKeyWithPassphrase(data, passphrase []byte, opts ...Option) (Signer, error) {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: parse private key"); err != nil {
@@ -148,7 +150,7 @@ func ParsePrivateKeyWithPassphrase(data, passphrase []byte, opts ...Option) (Sig
 		return perr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: parse private key: %w", err)
+		return nil, onePrefix("secmemcrypto: parse private key", err)
 	}
 	return s, nil
 }

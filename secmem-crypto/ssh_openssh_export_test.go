@@ -38,7 +38,7 @@ func TestMarshalOpenSSHPrivateKey_RoundTrip(t *testing.T) {
 
 	var pemBytes []byte
 	if err := buf.WithBytesErr(func(b []byte) error {
-		pemBytes = append([]byte(nil), b...) //nolint:secmem-lint // test reads the PEM out to parse it with x/crypto/ssh, which needs a plain []byte
+		pemBytes = append([]byte(nil), b...) //secmem:allow test reads the PEM out to parse it with x/crypto/ssh, which needs a plain []byte
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)
@@ -211,7 +211,7 @@ func TestMarshalOpenSSHPrivateKey_EmptyComment(t *testing.T) {
 	defer buf.Destroy()
 
 	var pemBytes []byte
-	_ = buf.WithBytesErr(func(b []byte) error { pemBytes = append([]byte(nil), b...); return nil }) //nolint:secmem-lint // test reads the PEM out to parse it with x/crypto/ssh
+	_ = buf.WithBytesErr(func(b []byte) error { pemBytes = append([]byte(nil), b...); return nil }) //secmem:allow test reads the PEM out to parse it with x/crypto/ssh
 	if _, err := ssh.ParsePrivateKey(pemBytes); err != nil {
 		skipIfLockRefused(t, err)
 		t.Errorf("ParsePrivateKey on empty-comment output: %v", err)
@@ -241,7 +241,7 @@ func TestMarshalOpenSSHPrivateKey_OwnershipIndependent(t *testing.T) {
 	}
 
 	var pemBytes []byte
-	if err := buf.WithBytesErr(func(b []byte) error { pemBytes = append([]byte(nil), b...); return nil }); err != nil { //nolint:secmem-lint // test reads the content out to check its prefix
+	if err := buf.WithBytesErr(func(b []byte) error { pemBytes = append([]byte(nil), b...); return nil }); err != nil { //secmem:allow test reads the content out to check its prefix
 		skipIfLockRefused(t, err)
 		t.Fatalf("buffer unusable after source signer Destroy: %v", err)
 	}

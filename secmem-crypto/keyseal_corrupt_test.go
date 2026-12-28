@@ -26,7 +26,7 @@ func TestKeySeal_ChangedWhileSealed(t *testing.T) {
 				var view []byte
 				// Kept past the borrow on purpose: the test changes the
 				// sealed bytes through it.
-				if err := target.WithBytesErr(func(b []byte) error { view = b; return nil }); err != nil { //nolint:secmem-lint // see above
+				if err := target.WithBytesErr(func(b []byte) error { view = b; return nil }); err != nil { //secmem:allow see above
 					t.Fatal(err)
 				}
 				page := uintptr(os.Getpagesize())

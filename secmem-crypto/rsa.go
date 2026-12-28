@@ -85,7 +85,11 @@ import (
 //
 // The public key is captured once at construction and cached: Public and
 // Equal keep working after Destroy or while sealed. Concurrent Sign calls
-// are safe (the underlying buffer takes a read lock per borrow).
+// are safe (the underlying buffer takes a read lock per borrow). A signer that
+// nothing refers to any more is wiped and released by the garbage collector:
+// see [Signer], also for its use as a TLS key.
+//
+// Suite: CNSA 1.0 from 3072 bits; not CNSA below that. NIST-approved. Not quantum-resistant. For CNSA 2.0 use [MLDSASigner] with ML-DSA-87.
 type RSASigner struct {
 	derBuf *secmem.SecureBuffer
 	// Where the RSAPrivateKey (PKCS#1) structure sits in derBuf: all of it,
@@ -173,7 +177,7 @@ func newRSASigner(derBuf *secmem.SecureBuffer, o options) (*RSASigner, error) {
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: new rsa signer: %w", err)
+		return nil, onePrefix("secmemcrypto: new rsa signer", err)
 	}
 	return &RSASigner{derBuf: derBuf, keyOff: keyOff, keyLen: keyLen, pub: pub}, nil
 }
@@ -203,7 +207,7 @@ func GenerateRSASigner(bits int, opts ...Option) (*RSASigner, error) {
 		return nil, err
 	}
 	if bits < rsaMinModulusBits {
-		return nil, fmt.Errorf("secmemcrypto: generate rsa key: %d bits: %w", bits, errWeakRSA)
+		return nil, onePrefix(fmt.Sprintf("secmemcrypto: generate rsa key: %d bits", bits), errWeakRSA)
 	}
 	if bits > rsaMaxModulusBits {
 		return nil, fmt.Errorf("secmemcrypto: generate rsa key: %d bits is too large (the maximum is %d)", bits, rsaMaxModulusBits)
@@ -230,7 +234,7 @@ func GenerateRSASigner(bits int, opts ...Option) (*RSASigner, error) {
 	})
 	if err != nil {
 		_ = buf.Destroy() // set if only the wipe failed
-		return nil, fmt.Errorf("secmemcrypto: generate rsa key: %w", err)
+		return nil, onePrefix("secmemcrypto: generate rsa key", err)
 	}
 	s, err := newRSASigner(buf, o)
 	if err != nil {
@@ -292,7 +296,7 @@ func (s *RSASigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOpts
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: rsa sign: %w", err)
+		return nil, onePrefix("secmemcrypto: rsa sign", err)
 	}
 	return sig, nil
 }

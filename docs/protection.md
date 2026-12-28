@@ -55,10 +55,10 @@ it.
 | `ParsePrivateKey`, `ParsePrivateKeyWithPassphrase` for an ML-DSA file (Go 1.27+) | **Protected** | nothing: neither the seed nor any secret part of the expanded key, as the signer holds it or as the file has it. The scan opens an unencrypted file in OpenSSL's default form; an encrypted one goes through the decryption the row above measures | `ParsePrivateKey/ML-DSA-65-PKCS8` |
 | `ParseDecapsulationKey`, `ParseDecapsulationKeyWithPassphrase` | **Protected** | nothing: none of what the `MLKEM768Key` row lists, nor the secret polynomials as the file has them. The scan opens an unencrypted file in OpenSSL's default form; an encrypted one goes through the decryption measured above | `ParseDecapsulationKey/ML-KEM-768-PKCS8` |
 | `ParseX25519Key`, `ParseX25519KeyWithPassphrase`; the `Marshal` methods with `PKCS8Scrypt` | **Protected** | nothing: not the scalar, clamped or not, the passphrase, the decrypted structure, scrypt's intermediates, its output or the AES schedule. The scan writes an X25519 key under scrypt (at N=1024, to run often enough) and opens the file again | `X25519Key.MarshalPKCS8PrivateKeyWithPassphraseParams+ParseX25519KeyWithPassphrase` |
-| `MarshalPKCS8PrivateKey`, `MarshalPKCS8PrivateKeyWithPassphrase` | **Protected** | nothing: not the seed, its base64 form, the passphrase, the PBKDF2 output or the AES schedule. The code is the same for every key type; the scan exports an ML-KEM-768 key | `MLKEM768Key.MarshalPKCS8PrivateKey`, `MLKEM768Key.MarshalPKCS8PrivateKeyWithPassphrase` |
+| `MarshalPKCS8PrivateKey`, `MarshalPKCS8PrivateKeyWithPassphrase`; the `Params` form with `PKCS8PBKDF2SHA512` | **Protected** | nothing: not the seed, its base64 form, the passphrase, the PBKDF2 output or the AES schedule. The code is the same for every key type; the scan exports an ML-KEM-768 key | `MLKEM768Key.MarshalPKCS8PrivateKey`, `MLKEM768Key.MarshalPKCS8PrivateKeyWithPassphrase`, `MLKEM768Key.MarshalPKCS8PrivateKeyWithPassphraseParams/SHA-512` |
 | `MarshalOpenSSHPrivateKey…` | **Protected** | nothing: not the seed or the passphrase (the salt is random, so the derived key is not searched) | `MarshalOpenSSHPrivateKeyWithPassphrase/Ed25519` |
 | `X25519Key` | **Protected** | nothing: not the scalar, the clamped scalar, or the shared secret | `X25519Key`, `X25519Key/sealed-between-uses` |
-| `HKDFInto`, `HMACInto` over SHA-2 or SHA-3 (and `HKDFSHA256Into`, `HMACSHA256Into`) | **Protected** | nothing: not the secret, the key XORed into either pad, the pseudorandom key, either digest state, or the output | `HKDFSHA256Into`, `HMACSHA256Into`, `HKDFInto/SHA-512-long-secret`, `HMACInto/SHA3-256-long-info` |
+| `HKDFInto`, `HMACInto` over SHA-2 or SHA-3 (and `HKDFSHA256Into`, `HMACSHA256Into` and their SHA-384 and SHA-512 forms) | **Protected** | nothing: not the secret, the key XORed into either pad, the pseudorandom key, either digest state, or the output | `HKDFSHA256Into`, `HMACSHA256Into`, `HKDFSHA384Into`, `HKDFSHA512Into`, `HMACSHA384Into`, `HMACSHA512Into`, `HKDFInto/SHA-512-long-secret`, `HMACInto/SHA3-256-long-info` |
 | `HKDFInto`, `HMACInto` over any other hash | **Protected at rest only** (refused on a legacy build without the opt-in) | the key's pads and digest states in `crypto/hmac`'s heap objects | not scanned: it is the `crypto/hmac` path, which left exactly these behind when the SHA-256 scenarios ran on it before `HMACInto` moved in place |
 | `WithAESGCM` | **Protected** between uses | nothing: not the key, either round-key schedule, or the GHASH table | `WithAESGCM+SealFrom+OpenInto` |
 | `OpenInto`, `SealFrom` | **Protected** for the plaintext | the plaintext: nothing. The AEAD key: wherever the `cipher.AEAD` passed in keeps it | `SealFrom+OpenInto/plaintext` |
@@ -95,7 +95,7 @@ the stack and registers of the goroutine running it, for as long as it runs.
 | **The kernel, a hypervisor, cold boot, DMA** | not protected: `memfd_secret` removes the pages from the kernel's direct map, which stops passive reads, not ring-0 code or physical capture | not protected | not protected |
 | **An on-die accelerator on a unified-memory SoC** | not protected: locking constrains the CPU's view, not a GPU's or NPU's | not protected | not protected |
 | **A bit flipped in dormant memory** (Rowhammer, a DRAM soft error) | detected while the buffer is sealed: `Unseal` refuses with `ErrIntegrity` and the altered key is never used, which matters because a signature under a key with one known bit changed leaks that bit. Not detected in the in-use window, or in a buffer that is never sealed. Not prevented; see threat-model.md | same: the durable copy is the same `SecureBuffer` | not protected |
-| **Timing and cache side channels** | not addressed by secmem, and not measured: the arithmetic is the standard library's, or `filippo.io/edwards25519`'s, called or copied unchanged, and inherits their constant-time properties. secmem's own code over key bytes — the HMAC pad XOR, X25519 clamping, comparison through `crypto/subtle`, Diceware word selection (shown to read every entry) — is written not to branch or index on their values. Argon2d, and Argon2id after its first half pass, index memory by data by design of the algorithm | same | same |
+| **Timing and cache side channels** | not addressed by secmem, and not measured: the arithmetic of the signing and key-agreement algorithms is the standard library's, or `filippo.io/edwards25519`'s, called or copied unchanged, and inherits their constant-time properties. secmem's own code over key bytes — the HMAC pad XOR, X25519 clamping, comparison through `crypto/subtle`, Diceware word selection (shown to read every entry) — is written not to branch or index on their values. Some algorithms index memory by secret data by design: Argon2d, Argon2id after its first half pass, scrypt, and the Blowfish S-boxes inside bcrypt_pbkdf. The PEM text of a key file is decoded with `encoding/base64`, which uses lookup tables | same | same |
 
 ## RSA and ECDSA stay gated
 
@@ -129,7 +129,8 @@ What that means if you need RSA or ECDSA:
 
 Ed25519 and X25519 have in-place implementations here and are never refused,
 so where the protocol allows a choice, they are the choice that this library
-can actually protect.
+can actually protect. (Neither is in CNSA 2.0; ML-DSA-87 and ML-KEM-1024 are, and
+are protected too: see [cnsa.md](cnsa.md).)
 
 ## A collection during an operation
 
@@ -140,9 +141,11 @@ cleans the new stack and the old one keeps what it held until it is reused.
 
 - **`runtime/secret` builds** are not affected: the runtime erases the old stack.
 - **Legacy builds on amd64 and arm64** are not affected with core 0.8.3,
-  1.0.0-rc.5 or later. `secmem.Scrub`, which every operation here runs in, keeps
-  more than a quarter of the stack in use while its window is open, so the
-  collector leaves it alone. `MLKEM768Key`, `MLKEM1024Key`, `Encapsulate768`,
+  1.0.0-rc.5 or later. (On 386 that needs core 1.0.0-rc.7 or later; no 0.8
+  release has it. On other architectures `Scrub` erases nothing: see
+  [threat-model.md](threat-model.md#what-remains-and-which-parts-are-constraints-rather-than-defects).)
+  `secmem.Scrub`, which every operation here runs in, keeps more
+  than a quarter of the stack in use while its window is open, so the collector leaves it alone. `MLKEM768Key`, `MLKEM1024Key`, `Encapsulate768`,
   `Encapsulate1024` and `MLDSASigner` need more stack than `Scrub` covers and do
   the same themselves, whatever the core release.
 - **With an older core, the other types are affected on a legacy build**:
@@ -151,7 +154,7 @@ cleans the new stack and the old one keeps what it held until it is reused.
   finds Ed25519 scalars and nonces, X25519 scalars, HMAC states and derived keys
   within a second. An ordinary program collects far less often, so the chance
   per operation is small, but a long-running signer performs many. Upgrade the
-  core: `go get github.com/deadpoets/secmem@v0.8.4`.
+  core: `go get github.com/deadpoets/secmem@latest`.
 - **Your own code** is covered inside `Scrub`, not outside it: a secret on the
   stack in a bare `WithBytes` callback can be left behind this way.
 
@@ -245,17 +248,18 @@ Its limits, which are the limits of the levels above:
 
 - **Signing:** Ed25519 and ML-DSA (`MLDSASigner`, Go 1.27+) are protected;
   ECDSA and RSA are not beyond at-rest custody
-  ([why](#rsa-and-ecdsa-stay-gated)). CNSA 2.0 specifies ML-DSA-87. Keys that must
+  ([why](#rsa-and-ecdsa-stay-gated)). For CNSA 2.0 use ML-DSA-87. Keys that must
   be ECDSA or RSA — a WebPKI certificate, UEFI Secure Boot's RSA-2048, a TPM
   policy key — belong in an HSM, a TPM, or a KMS, or in a short-lived process
   that loads the key, signs, and exits.
-- **Key agreement:** X25519, ML-KEM-768 and ML-KEM-1024 are protected. CNSA 2.0
-  specifies ML-KEM-1024. NSA's guidance is that a national security system
-  normally also needs a CMVP-validated module, and `MLKEM768Key` and
-  `MLKEM1024Key` are not one: their decapsulation runs outside Go's FIPS 140-3
-  module, so in FIPS mode they refuse unless given `AllowOutsideFIPSModule`.
-  Where validation is required use `crypto/mlkem` in a program built with
-  `GOFIPS140=certified`.
+- **Key agreement:** X25519, ML-KEM-768 and ML-KEM-1024 are protected. For CNSA
+  2.0 use ML-KEM-1024.
+- **Where a validated module is required:** the ML-KEM, ML-DSA, Ed25519 and X25519
+  types here are not one. They run wholly or partly outside Go's FIPS 140-3 module,
+  so in FIPS mode they refuse unless given `AllowOutsideFIPSModule`. Use
+  `crypto/mlkem` in a program built with `GOFIPS140=certified`, or `crypto/mldsa`
+  in one built with `GOFIPS140=v1.26.0` (with Go 1.27, `certified` is version
+  v1.0.0, which has no ML-DSA). See [cnsa.md](cnsa.md#if-you-need-a-validated-module).
 - **Derivation:** HKDF and HMAC over SHA-2 or SHA-3, Argon2 and bcrypt_pbkdf
   are protected.
 - **Encryption:** use `WithAESGCM` per use, with `OpenInto` and `SealFrom` for

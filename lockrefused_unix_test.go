@@ -37,6 +37,9 @@ func TestLockRefused_NamesTheBudgetWhenItIsTheCause(t *testing.T) {
 		if named := strings.Contains(got.Error(), "secmem.EnsureMemlockLimit"); named != tc.named {
 			t.Errorf("%s: names EnsureMemlockLimit = %v, want %v: %v", tc.name, named, tc.named, got)
 		}
+		if matches := errors.Is(got, ErrLockBudget); matches != tc.named {
+			t.Errorf("%s: matches ErrLockBudget = %v, want %v: %v", tc.name, matches, tc.named, got)
+		}
 		if tc.named && tc.limit > 0 && !strings.Contains(got.Error(), "65536 bytes") {
 			t.Errorf("%s: does not give the budget: %v", tc.name, got)
 		}

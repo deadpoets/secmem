@@ -26,7 +26,9 @@ deployment has to plan for.
   bounded by the process minimum working-set size (minus a small kernel
   overhead), and the default is small: on a stock Windows 11 workstation a
   1 MiB `SecureBuffer` was refused until the budget was raised, and one process got
-  44 one-page buffers before the next was refused. Call
+  44 one-page buffers before the next was refused. The error matches
+  `ErrLockBudget` (from `v1.0.0-rc.7` on). It can also come from `Unseal` and from a
+  use of a `WithClosedAtRest` buffer, which lock the page again. Call
   `EnsureMemlockLimit` once at startup, before the first allocation; on
   Windows it raises the minimum working set (`SetProcessWorkingSetSizeEx`)
   and returns what was achieved. Anything sized in MiB — an

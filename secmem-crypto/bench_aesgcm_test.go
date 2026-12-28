@@ -32,7 +32,7 @@ func BenchmarkAESGCM(b *testing.B) {
 	b.Run("per-call", func(b *testing.B) {
 		for b.Loop() {
 			_ = key.WithBytesErr(func(k []byte) error {
-				blk, _ := aes.NewCipher(k) //nolint:secmem-lint // the unwiped per-call construction is the baseline being measured
+				blk, _ := aes.NewCipher(k) //secmem:allow the unwiped per-call construction is the baseline being measured
 				g, _ := cipher.NewGCM(blk)
 				_ = g.Seal(dst[:0], nonce, pt, nil)
 				return nil

@@ -1,7 +1,7 @@
 # Changelog: secmem-crypto
 
 What changed in each release of `github.com/deadpoets/secmem/secmem-crypto`. The core
-module it depends on has [its own changelog](../CHANGELOG.md). The format follows
+module it depends on has [its own changelog](https://github.com/deadpoets/secmem/blob/main/CHANGELOG.md). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -25,9 +25,11 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem/
 
 | Affected | Fixed in | What was wrong | Advisory |
 |---|---|---|---|
+| 0.1.0 to 0.13.0 | 0.14.0 | `Ed25519Signer.Sign` read the message twice. If another goroutine or process changed it in between, the signature, together with one over the original message, gave away the private key | |
+| 0.6.0 to 0.13.0 | 0.14.0 | `ParsePrivateKey` opened an RSA PKCS#8 v2 file whose public half belongs to another key. The signer used the right public key | |
 | 0.12.0 and before | 0.13.0 | `GenerateDicewarePassphrase` left the random bytes that chose each word on the heap, in builds without `GOEXPERIMENT=runtimesecret` | |
 | 0.7.0 to 0.12.0 | 0.13.0 | `HMACInto` and `HKDFInto` could compute a wrong value, without an error, when given a hash constructor whose digest has input already absorbed. `sha256.New` and the like are not affected | |
-| before 0.12.0 | 0.12.0 | Legacy builds: the core's [`Scrub` defect](../CHANGELOG.md#security-fixes), for every key type. A program that also requires core 0.8.3 has that part fixed. `Encapsulate` had the same defect on its own, and needs 0.12.0 | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
+| before 0.12.0 | 0.12.0 | Legacy builds: the core's [`Scrub` defect](https://github.com/deadpoets/secmem/blob/main/CHANGELOG.md#security-fixes), for every key type. A program that also requires core 0.8.3 has that part fixed. `Encapsulate` had the same defect on its own, and needs 0.12.0 | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
 | 0.8.0 to 0.9.0 | 0.10.0 | An error from a tampered PBES2 key file could contain bytes of the private key | [GHSA-wj7v-8x84-p8pp](https://github.com/deadpoets/secmem/security/advisories/GHSA-wj7v-8x84-p8pp) |
 | before 0.10.0 | 0.10.0 | `RSASigner` built from PKCS#8 left a copy of the whole key on the heap for every signature | |
 | 0.5.0 to 0.9.0 | 0.10.0 | `Argon2Workspace` put the password in ordinary heap memory for inputs over 4096 bytes, and wiped it afterwards | |
@@ -39,6 +41,70 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem/
 | before 0.4.0 | 0.4.0 | `OpenInto` reported success, with the plaintext on the heap and the buffer unwritten, when an AEAD did not write in place | |
 
 ## [Unreleased]
+
+### Changed
+
+- **`ParsePrivateKey` refuses content it used to skip.** Parameters on an Ed25519
+  key, which RFC 8410 forbids and Go and openssl refuse too, and anything after the
+  curve in a PKCS#8 header or inside the two optional fields of a SEC 1 key, which
+  openssl refuses. openssl, ssh-keygen and Go write none of this. Old Java software
+  may have written Ed25519 keys with a NULL parameter; Go and openssl do not open
+  those either. RSA parameters are still not looked at in an unencrypted file.
+- **A key prints as `[REDACTED]`** through `fmt` and `log/slog`, by pointer and by
+  value. The fields that showed before held no key bytes. `fmt` answers `%T` and `%p`
+  itself.
+- **The refusal of an ECDSA or RSA key first says to use an Ed25519 or ML-DSA key**,
+  then names the build setting, then an HSM or KMS, and `AllowHeapTransients` last.
+- **An error names the package once.** Errors that wrapped another of this module's
+  errors repeated `secmemcrypto: `, up to three times. `errors.Is` and `errors.As`
+  work as before; code that compares the text needs a change.
+
+### Added
+
+- **Every key type has `Capabilities`**, and so do the `Signer` and `DecapsulationKey`
+  interfaces: which protections the memory that holds the key got, as
+  `SecureBuffer.Capabilities` reports for a buffer. An `MLDSASigner` has two buffers
+  and reports the weaker value of each field. It never waits for an operation in
+  progress, and works on a sealed or destroyed key.
+- **`HKDFSHA384Into`, `HKDFSHA512Into`, `HMACSHA384Into` and `HMACSHA512Into`**,
+  beside the SHA-256 forms. They run in place, as `HKDFInto` and `HMACInto` over those
+  hashes already did.
+- **`PKCS8PBKDF2SHA512`**, a `PKCS8KDF` for the `Marshal…WithPassphraseParams`
+  methods: PBKDF2-HMAC-SHA-512 at 220,000 iterations, OWASP's figure for that hash.
+  The default is still PBKDF2-HMAC-SHA-256 at 600,000.
+
+### Fixed
+
+- **`Ed25519Signer.Sign` reads the message once.** It read the caller's slice twice,
+  as `crypto/ed25519` does. If the message changed in between (a data race in the
+  program, or memory another process can write), the signature together with an
+  ordinary one over the original message gave away the private key. The message is
+  now signed from one private copy, which is wiped before `Sign` returns.
+- **The public key in an RSA PKCS#8 v2 file is checked.** `ParsePrivateKey` promises
+  this for every file that carries one, and an RSA file with another key's public
+  half opened. The signer always used the right public key. `NewRSASigner` does not
+  look at the field, as before.
+- **`Destroy` on a nil or zero-value `Argon2Workspace` or `Argon2Pool` does nothing**,
+  as on the other types. A nil one panicked, so `defer pool.Destroy()` before the
+  error check hid the error, and a zero-value workspace blocked for ever.
+- **`GenerateRSASigner` releases its buffer when it cannot wipe the standard library's
+  copy of the key.** The key stayed in locked memory until the garbage collector
+  found it. This needs a Go release whose RSA key layout the module does not know.
+
+### Documentation
+
+- **Every helper names its suite.** The documentation of each exported key type and
+  function that uses an algorithm has a line starting with `Suite:`, which says
+  whether the algorithm is in CNSA 2.0. The list and the reasons are in
+  [docs/cnsa.md](https://github.com/deadpoets/secmem/blob/main/docs/cnsa.md).
+  Nothing is removed, and Ed25519 and X25519 stay supported.
+- **Two statements were wrong.** `GOFIPS140=certified` does not include ML-DSA with
+  Go 1.27; ask for `GOFIPS140=v1.26.0`. And NIST IR 8547 does not name X25519.
+- `Signer` says which key types work as a `crypto/tls` certificate key, on which Go
+  versions, and what `Public` returns. The new example `ExampleEd25519Signer_tlsClient`
+  builds the `tls.Certificate`, and a test runs a TLS 1.3 handshake for each type.
+- The key types say who frees a key that a long-lived `tls.Config` holds.
+- The README says which core each release requires and which one CI tests it with.
 
 ## [secmem-crypto/v0.13.0] - 2026-12-27
 
@@ -545,8 +611,11 @@ core floor rises to v0.7.0.
   the PEM form, rather than as malformed.
 
   *Correction, 2026-12-27:* after decryption the answer was not one bit in 0.8.0
-  and 0.9.0. Two other errors could be returned, and one of them could contain
+    and 0.9.0. Two other errors could be returned, and one of them could contain
   key bytes. Fixed in 0.10.0 (GHSA-wj7v-8x84-p8pp).
+
+  *Correction, 2026-12-27:* a file at the `MaxPBKDF2Iterations` cap takes one to
+  five seconds, depending on the hash.
 
 - **`secmem-crypto`: OpenSSH files encrypted with
   `chacha20-poly1305@openssh.com` open.** ssh-keygen writes this one on

@@ -32,6 +32,7 @@ defaults are N=16384, r=8, p=1 and aes-256-cbc, and it writes no `keyLength`.
 | `ed25519-aes256-cbc-sha512-256` | `-v2prf hmacWithSHA512-256` | |
 | `ed25519-iter1` | `-v2 aes-256-cbc -v2prf hmacWithSHA256 -iter 1` | one iteration, for the tests that parse many times |
 | `ed25519-iter600k` | `-v2 aes-256-cbc -v2prf hmacWithSHA256 -iter 600000` | the count modern guidance recommends, and a three-byte INTEGER |
+| `ed25519-aes256-cbc-sha512-iter220k` | `-v2 aes-256-cbc -v2prf hmacWithSHA512 -iter 220000` | what `PKCS8PBKDF2SHA512` writes; written by OpenSSL 3.5.5 |
 | `ed25519-sshkeygen` | `ssh-keygen -p -m PKCS8 -f <key> -P "" -N secmem-test-passphrase` | a second writer: aes-128-cbc with hmacWithSHA256 |
 | `ed25519-scrypt` | `-scrypt` | the scrypt KDF as openssl writes it by default: a 16 MiB working set, locked for the parse |
 | `ed25519-scrypt-n1024` | `-scrypt -scrypt_N 1024 -scrypt_r 8 -scrypt_p 1` | a 1 MiB working set, for the tests that parse many times, the fuzzer's seeds and the residue scan |
