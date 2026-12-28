@@ -9,8 +9,8 @@ import (
 //
 //   - funcSinks: package-level functions, keyed "import/path.Func".
 //   - methodSinkSpecs: methods matched by the RECEIVER's named type, keyed
-//     "import/path.Type" + method. The receiver must resolve to one of the
-//     listed named types; an io.Writer, io.Reader or net.Conn interface value is
+//     "import/path.Type" + method. The receiver, or the embedded type that
+//     declares the method, must be one of the listed named types; an io.Writer, io.Reader or net.Conn interface value is
 //     deliberately absent — writing a secret to a connection is the egress the
 //     program exists for, and the analyzer has no way to tell a socket from a
 //     bytes.Buffer behind the interface. Name the concrete type to be told.
@@ -60,6 +60,9 @@ var funcSinks = map[string]string{ //nolint:gochecknoglobals // immutable lookup
 	"crypto/x509.ParsePKCS8PrivateKey":                      reasonKeyCopy,
 	"crypto/x509.ParsePKCS1PrivateKey":                      reasonKeyCopy,
 	"crypto/x509.ParseECPrivateKey":                         reasonKeyCopy,
+	"crypto/ecdsa.ParseRawPrivateKey":                       reasonKeyCopy,
+	"crypto/mlkem.NewDecapsulationKey768":                   reasonKeyCopy,
+	"crypto/mlkem.NewDecapsulationKey1024":                  reasonKeyCopy,
 	"golang.org/x/crypto/ssh.ParseRawPrivateKey":            reasonKeyCopy,
 	"golang.org/x/crypto/ssh.ParsePrivateKey":               reasonKeyCopy,
 	"golang.org/x/crypto/ssh.ParsePrivateKeyWithPassphrase": reasonKeyCopy,
@@ -103,6 +106,7 @@ var funcSinks = map[string]string{ //nolint:gochecknoglobals // immutable lookup
 	"encoding/json.Marshal":       reasonHeapCopy,
 	"encoding/json.MarshalIndent": reasonHeapCopy,
 	"encoding/json.Unmarshal":     reasonUnmarshal,
+	"encoding/json/v2.Unmarshal":  reasonUnmarshal,
 	"encoding/json.NewDecoder":    reasonDecode,
 	"encoding/xml.Unmarshal":      reasonDecode,
 	"encoding/gob.NewDecoder":     reasonDecode,
@@ -188,6 +192,9 @@ var methodSinkSpecs = []methodSinkSpec{ //nolint:gochecknoglobals // immutable l
 	{"testing", "B", testLogMethods, "it logs the secret in the test output"},
 	{"testing", "F", testLogMethods, "it logs the secret in the test output"},
 	{"testing", "TB", testLogMethods, "it logs the secret in the test output"},
+	// T, B and F embed this type, which declares their log methods. A struct
+	// that embeds one of them reaches the methods under this name.
+	{"testing", "common", testLogMethods, "it logs the secret in the test output"},
 	{"bytes", "Buffer", writeMethods, "it copies the secret into a heap buffer that is never wiped"},
 	{"strings", "Builder", writeMethods, "it copies the secret into a heap buffer that is never wiped"},
 	{"bufio", "Writer", writeMethods, "it copies the secret into the writer's heap buffer"},
@@ -289,14 +296,23 @@ func (c *checker) sinkFor(call *ast.CallExpr) (name, reason string) {
 	if key, ok := c.packageFuncKey(sel); ok {
 		return key, funcSinks[key]
 	}
-	if _, ok := c.pass.TypesInfo.Selections[sel]; !ok {
+	selection, ok := c.pass.TypesInfo.Selections[sel]
+	if !ok {
 		return "", ""
 	}
-	recv := namedTypeKey(c.pass.TypesInfo.TypeOf(sel.X))
-	if recv == "" {
+	if recv := namedTypeKey(c.pass.TypesInfo.TypeOf(sel.X)); recv != "" {
+		key := recv + "." + sel.Sel.Name
+		if reason := methodSinks[key]; reason != "" {
+			return key, reason
+		}
+	}
+	// A method promoted from an embedded field (type server struct{ *log.Logger })
+	// is found under the type that declares it.
+	m, ok := selection.Obj().(*types.Func)
+	if !ok || m.Signature().Recv() == nil {
 		return "", ""
 	}
-	key := recv + "." + sel.Sel.Name
+	key := namedTypeKey(m.Signature().Recv().Type()) + "." + m.Name()
 	return key, methodSinks[key]
 }
 
