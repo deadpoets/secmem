@@ -1,0 +1,6 @@
+# Added to linux.txt for kernel-gauntlet.sh's asan stages. CI has no -asan lane.
+#
+# crypto/internal/fips140 panics at startup: "FIPS 140-3 mode is incompatible
+# with ASAN". The race and noescape stages run both.
+github.com/deadpoets/secmem/secmem-crypto TestFIPSMode_RealMode/on
+github.com/deadpoets/secmem/secmem-crypto TestFIPSMode_RealMode/only
