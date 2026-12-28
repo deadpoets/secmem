@@ -43,6 +43,8 @@ import (
 // secmem's cache-flushing wipe over the whole region, whether or not it
 // succeeded, so an idle workspace carries nothing. Destroy applies the
 // SecureBuffer's full wipe and unmaps.
+//
+// Suite: not CNSA. Not NIST-approved. CNSA 2.0 names no function for passwords.
 type Argon2Workspace struct {
 	mem     *secmem.SecureBuffer
 	memory  uint32
@@ -177,6 +179,8 @@ func (w *Argon2Workspace) Destroy() error {
 // workspace busy waits for one. All workspaces are allocated up front, so
 // a lock budget that cannot hold the pool fails in [NewArgon2Pool], not on
 // a later request.
+//
+// Suite: not CNSA. Not NIST-approved. CNSA 2.0 names no function for passwords.
 type Argon2Pool struct {
 	free chan *Argon2Workspace
 	all  []*Argon2Workspace
@@ -197,7 +201,7 @@ func NewArgon2Pool(size int, memory uint32, threads uint8, opts ...Option) (*Arg
 		ws, err := NewArgon2Workspace(memory, threads, opts...)
 		if err != nil {
 			_ = p.Destroy()
-			return nil, fmt.Errorf("secmemcrypto: argon2 pool: workspace %d of %d: %w", i+1, size, err)
+			return nil, onePrefix(fmt.Sprintf("secmemcrypto: argon2 pool: workspace %d of %d", i+1, size), err)
 		}
 		p.all = append(p.all, ws)
 		p.free <- ws

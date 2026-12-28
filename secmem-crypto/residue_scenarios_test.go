@@ -821,6 +821,41 @@ var residueScenarios = []residueScenario{
 		},
 	},
 	{
+		// The same export as PKCS8PBKDF2SHA512 writes it. The passphrase is an
+		// HMAC key here, so its padded forms and digest states count too.
+		name: "MLKEM768Key.MarshalPKCS8PrivateKeyWithPassphraseParams/SHA-512", class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			seed, pass, aux := residueRandom(t, 64), residueRandom(t, 24), residueRandom(t, pkcs8SaltLen+aes.BlockSize)
+			key, err := pbkdf2.Key(sha512.New, string(pass), aux[:pkcs8SaltLen], 1000, 32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pats := []residuePattern{{"d", seed[:32]}, {"z", seed[32:]}, {"pbkdf2-key", key}}
+			pats = append(pats, hmacKeyPatterns(t, "passphrase", pass, "sha512")...)
+			pats = append(pats, aesSchedulePatterns(t, "aes256", key)...)
+			return append(slices.Clone(seed), pass...), aux, pats
+		},
+		victim: func(buf *secmem.SecureBuffer, aux []byte) (func() error, func() error, error) {
+			seedBuf, err := secmem.NewEmptyBuffer(64)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := borrowOrdered(buf, seedBuf, func(from, to []byte) error { copy(to, from); return nil }); err != nil {
+				return nil, nil, err
+			}
+			op := func() error {
+				return buf.WithBytesErr(func(p []byte) error {
+					file, err := marshalPBES2(seedBuf, nil, mlkem768PKCS8, p[64:], pbes2File{prf: hashSHA512, iter: 1000, keyLen: 32, salt: aux[:pkcs8SaltLen], iv: aux[pkcs8SaltLen:]})
+					if err != nil {
+						return err
+					}
+					return file.Destroy()
+				})
+			}
+			return op, destroyAll(seedBuf.Destroy, buf.Destroy), nil
+		},
+	},
+	{
 		// The scrypt export of an X25519 key, opened again. The patterns are the
 		// parser's scrypt scenario's.
 		name: "X25519Key.MarshalPKCS8PrivateKeyWithPassphraseParams+ParseX25519KeyWithPassphrase", class: residueContained,
@@ -1047,6 +1082,10 @@ var residueScenarios = []residueScenario{
 			return op, buf.Destroy, nil
 		},
 	},
+	hkdfResidue("HKDFSHA384Into", "sha384", sha512.New384, HKDFSHA384Into),
+	hmacResidue("HMACSHA384Into", "sha384", sha512.New384, HMACSHA384Into),
+	hkdfResidue("HKDFSHA512Into", "sha512", sha512.New, HKDFSHA512Into),
+	hmacResidue("HMACSHA512Into", "sha512", sha512.New, HMACSHA512Into),
 	{
 		// A secret too long for the stack region: the working region is a
 		// locked buffer, and SHA-512's state is 64-bit words.
@@ -1463,6 +1502,58 @@ func xorAll(b []byte, x byte) []byte {
 	return c
 }
 
+// hkdfResidue is the HKDFSHA256Into scenario for another hash.
+func hkdfResidue(name, alg string, h func() hash.Hash, derive func(secret, salt, info []byte, out *secmem.SecureBuffer, opts ...Option) error) residueScenario {
+	return residueScenario{
+		name: name, class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			secret, salt := residueRandom(t, 32), residueRandom(t, 16)
+			out := make([]byte, h().Size())
+			if _, err := io.ReadFull(hkdf.New(h, secret, salt, []byte(residueMessage)), out); err != nil {
+				t.Fatal(err)
+			}
+			prk := hkdf.Extract(h, secret, salt)
+			pats := append([]residuePattern{{"secret", secret}, {"output", out}}, hmacKeyPatterns(t, "prk", prk, alg)...)
+			return secret, salt, pats
+		},
+		victim: func(buf *secmem.SecureBuffer, aux []byte) (func() error, func() error, error) {
+			return deriveResidueOp(buf, h().Size(), func(secret []byte, out *secmem.SecureBuffer) error {
+				return derive(secret, aux, []byte(residueMessage), out)
+			}), buf.Destroy, nil
+		},
+	}
+}
+
+// hmacResidue is the HMACSHA256Into scenario for another hash.
+func hmacResidue(name, alg string, h func() hash.Hash, derive func(secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error) residueScenario {
+	return residueScenario{
+		name: name, class: residueContained,
+		material: func(t *testing.T) ([]byte, []byte, []residuePattern) {
+			secret := residueRandom(t, 32)
+			m := hmac.New(h, secret)
+			m.Write([]byte(residueMessage))
+			return secret, nil, append([]residuePattern{{"output", m.Sum(nil)}}, hmacKeyPatterns(t, "key", secret, alg)...)
+		},
+		victim: func(buf *secmem.SecureBuffer, _ []byte) (func() error, func() error, error) {
+			return deriveResidueOp(buf, h().Size(), func(secret []byte, out *secmem.SecureBuffer) error {
+				return derive(secret, []byte(residueMessage), out)
+			}), buf.Destroy, nil
+		},
+	}
+}
+
+// deriveResidueOp derives size bytes from the secret in buf and drops them.
+func deriveResidueOp(buf *secmem.SecureBuffer, size int, derive func(secret []byte, out *secmem.SecureBuffer) error) func() error {
+	return func() error {
+		out, err := secmem.NewEmptyBuffer(size)
+		if err != nil {
+			return err
+		}
+		defer out.Destroy()
+		return buf.WithBytesErr(func(secret []byte) error { return derive(secret, out) })
+	}
+}
+
 func hmacSHA256(key, msg []byte) []byte {
 	m := hmac.New(sha256.New, key)
 	m.Write(msg)
@@ -1488,9 +1579,12 @@ func hmacKeyPatterns(t *testing.T, label string, key []byte, alg string) []resid
 			cv := slices.Clone(st[4:36])
 			return []residuePattern{{"state-be", cv}, {"state-mem", wordSwap(cv, 4)}}
 		}
-	case "sha512":
+	case "sha384", "sha512": // one state, of which SHA-384 outputs a part
 		newHash = sha512.New
-		state = func(st []byte) []residuePattern { // "sha\x07", h[0..7] as big-endian uint64
+		if alg == "sha384" {
+			newHash = sha512.New384
+		}
+		state = func(st []byte) []residuePattern { // "sha\x04" or "sha\x07", h[0..7] as big-endian uint64
 			cv := slices.Clone(st[4:68])
 			return []residuePattern{{"state-be", cv}, {"state-mem", wordSwap(cv, 8)}}
 		}
@@ -1661,7 +1755,7 @@ func chachaFixtureSeed(t *testing.T, pemBytes, pass []byte) []byte {
 	}
 	var seed []byte
 	if err := ed.WithSeed(func(b []byte) error {
-		seed = slices.Clone(b) //nolint:secmem-lint // the parent builds the scan's patterns from it
+		seed = slices.Clone(b) //secmem:allow the parent builds the scan's patterns from it
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)
@@ -1692,7 +1786,7 @@ func marshalEncryptedOpenSSH(t *testing.T, seed, pass []byte, rounds int) []byte
 	defer out.Destroy()
 	var file []byte
 	if err := out.WithBytesErr(func(p []byte) error {
-		file = slices.Clone(p) //nolint:secmem-lint // parent side: the scan needs the file it hunts the victim's memory for
+		file = slices.Clone(p) //secmem:allow parent side: the scan needs the file it hunts the victim's memory for
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)

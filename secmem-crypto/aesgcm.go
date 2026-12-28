@@ -75,6 +75,8 @@ var ErrAEADOutOfScope = errors.New("secmemcrypto: AEAD used after its WithAESGCM
 // [SealFrom] or [OpenInto] inside fn is a nested borrow of a second buffer:
 // acquire in ascending [secmem.SecureBuffer.LockOrder], i.e. create key
 // before the plaintext or output buffer.
+//
+// Suite: CNSA 2.0 with a 32-byte key; not CNSA with 16 or 24 bytes. NIST-approved.
 func WithAESGCM(key *secmem.SecureBuffer, fn func(aead cipher.AEAD) error) error {
 	if key == nil {
 		return errors.New("secmemcrypto: with aes-gcm: nil key buffer")
@@ -96,7 +98,7 @@ func WithAESGCM(key *secmem.SecureBuffer, fn func(aead cipher.AEAD) error) error
 	}
 	err = secmem.ScrubErr(func() error {
 		return key.WithBytesErr(func(k []byte) (err error) {
-			blk, err := aes.NewCipher(k) //nolint:secmem-lint // the heap schedule is this function's to wipe, and the deferred wipes below do
+			blk, err := aes.NewCipher(k) //secmem:allow the heap schedule is this function's to wipe, and the deferred wipes below do
 			if err != nil {
 				return err
 			}

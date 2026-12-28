@@ -84,7 +84,11 @@ var errCandidateRejected = errors.New("candidate rejected")
 //
 // The public key is derived once at construction and cached: Public and
 // Equal keep working after Destroy or while sealed. Concurrent Sign calls
-// are safe (the underlying buffer takes a read lock per borrow).
+// are safe (the underlying buffer takes a read lock per borrow). A signer that
+// nothing refers to any more is wiped and released by the garbage collector:
+// see [Signer], also for its use as a TLS key.
+//
+// Suite: CNSA 1.0 with P-384; not CNSA with P-256. NIST-approved. Not quantum-resistant. For CNSA 2.0 use [MLDSASigner] with ML-DSA-87.
 type ECDSASigner struct {
 	curve     elliptic.Curve
 	scalarBuf *secmem.SecureBuffer
@@ -155,7 +159,7 @@ func newECDSASigner(curve elliptic.Curve, scalarBuf *secmem.SecureBuffer, o opti
 	)
 	err := secmem.ScrubErr(func() error {
 		return scalarBuf.WithBytesErr(func(scalar []byte) error {
-			priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar) //nolint:secmem-lint // wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
+			priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar) //secmem:allow wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
 			if perr != nil {
 				return perr
 			}
@@ -170,7 +174,7 @@ func newECDSASigner(curve elliptic.Curve, scalarBuf *secmem.SecureBuffer, o opti
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: new ecdsa signer: %w", err)
+		return nil, onePrefix("secmemcrypto: new ecdsa signer", err)
 	}
 	return &ECDSASigner{curve: curve, scalarBuf: scalarBuf, pub: pub, pubBytes: pubBytes}, nil
 }
@@ -234,7 +238,7 @@ func GenerateECDSASigner(curve elliptic.Curve, opts ...Option) (*ECDSASigner, er
 					return rerr
 				}
 				scalar[0] &= topMask
-				priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar) //nolint:secmem-lint // wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
+				priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar) //secmem:allow wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
 				if perr != nil {
 					return errCandidateRejected
 				}
@@ -251,7 +255,7 @@ func GenerateECDSASigner(curve elliptic.Curve, opts ...Option) (*ECDSASigner, er
 		}
 		if err != nil {
 			_ = buf.Destroy()
-			return nil, fmt.Errorf("secmemcrypto: generate ecdsa scalar: %w", err)
+			return nil, onePrefix("secmemcrypto: generate ecdsa scalar", err)
 		}
 		return &ECDSASigner{curve: curve, scalarBuf: buf, pub: pub, pubBytes: pubBytes}, nil
 	}
@@ -299,7 +303,7 @@ func (s *ECDSASigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOp
 	var sig []byte
 	err := secmem.ScrubErr(func() error {
 		return s.scalarBuf.WithBytesErr(func(scalar []byte) error {
-			priv, perr := ecdsa.ParseRawPrivateKey(s.curve, scalar) //nolint:secmem-lint // wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
+			priv, perr := ecdsa.ParseRawPrivateKey(s.curve, scalar) //secmem:allow wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
 			if perr != nil {
 				return perr
 			}
@@ -310,7 +314,7 @@ func (s *ECDSASigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOp
 		})
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: ecdsa sign: %w", err)
+		return nil, onePrefix("secmemcrypto: ecdsa sign", err)
 	}
 	return sig, nil
 }

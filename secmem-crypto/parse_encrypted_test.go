@@ -907,14 +907,15 @@ func pbes2TooCostlyToFuzz(data []byte) bool {
 // scrypt seeds — are in.
 func TestPBES2TooCostlyToFuzz(t *testing.T) {
 	for name, want := range map[string]bool{
-		"ed25519-iter1":               false,
-		"ed25519-aes256-cbc-sha256":   false,
-		"ed25519-iter600k":            true,
-		"ed25519-scrypt":              true,
-		"ed25519-scrypt-n32768-r1":    true,
-		"ed25519-scrypt-n1024":        false,
-		"ed25519-scrypt-n1024-p2":     false,
-		"ed25519-scrypt-n1024-aes128": false,
+		"ed25519-iter1":                      false,
+		"ed25519-aes256-cbc-sha256":          false,
+		"ed25519-iter600k":                   true,
+		"ed25519-aes256-cbc-sha512-iter220k": true,
+		"ed25519-scrypt":                     true,
+		"ed25519-scrypt-n32768-r1":           true,
+		"ed25519-scrypt-n1024":               false,
+		"ed25519-scrypt-n1024-p2":            false,
+		"ed25519-scrypt-n1024-aes128":        false,
 	} {
 		pemBytes, raw, _ := pkcs8Fixture(t, name)
 		for form, data := range map[string][]byte{"pem": pemBytes, "raw": raw} {

@@ -171,7 +171,7 @@ func TestECDSASigner_DifferentialVsStdlib(t *testing.T) {
 			var std *ecdsa.PrivateKey
 			if err := ours.WithScalar(func(scalar []byte) error {
 				var perr error
-				std, perr = ecdsa.ParseRawPrivateKey(curve, scalar) //nolint:secmem-lint // a throwaway test key
+				std, perr = ecdsa.ParseRawPrivateKey(curve, scalar) //secmem:allow a throwaway test key
 				return perr
 			}); err != nil {
 				skipIfLockRefused(t, err)
@@ -414,7 +414,7 @@ func TestECDSASigner_WithScalarRoundTrip(t *testing.T) {
 
 	persisted := make([]byte, scalarSize(elliptic.P384()))
 	if err := s.WithScalar(func(scalar []byte) error {
-		copy(persisted, scalar) //nolint:secmem-lint // test persists the scalar to verify reload
+		copy(persisted, scalar) //secmem:allow test persists the scalar to verify reload
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)

@@ -78,7 +78,7 @@ func (p *pkcs8Files[T]) open(data []byte, o options, fn func() (T, error)) (T, e
 		return err
 	})
 	if err != nil {
-		return none, fmt.Errorf("%s: %w", p.op, err)
+		return none, onePrefix(p.op, err)
 	}
 	return k, nil
 }

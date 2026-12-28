@@ -56,8 +56,9 @@ func TestMarshalPKCS8PrivateKey_AllocatesNoSecret(t *testing.T) {
 	files := maps.Clone(passphrasePathFiles)
 	files["marshal_pkcs8.go"], files["marshal_pkcs8_mldsa.go"] = true, true
 	cheap := map[string]pbes2File{
-		"pbkdf2": {prf: hashSHA256, iter: 1000},
-		"scrypt": {scrypt: true, n: 1024, r: 8, p: 1},
+		"pbkdf2":        {prf: hashSHA256, iter: 1000},
+		"pbkdf2-sha512": {prf: hashSHA512, iter: 1000},
+		"scrypt":        {scrypt: true, n: 1024, r: 8, p: 1},
 	}
 	for _, c := range pkcs8ExportCases(t) {
 		k := c.mustOpen(t, c.file, nil)

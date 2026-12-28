@@ -26,7 +26,7 @@ func mldsaProbeSigner(t *testing.T, params mldsa.Parameters) (*MLDSASigner, []by
 	t.Cleanup(func() { _ = k.Destroy() })
 	var seed []byte
 	if err := k.WithSeed(func(s []byte) error {
-		seed = bytes.Clone(s) //nolint:secmem-lint // test egress of a throwaway key, to rebuild it outside the buffer
+		seed = bytes.Clone(s) //secmem:allow test egress of a throwaway key, to rebuild it outside the buffer
 		return nil
 	}); err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/pbkdf2"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -151,7 +152,7 @@ func exportedFile(t *testing.T, buf *secmem.SecureBuffer, err error) []byte {
 	defer buf.Destroy()
 	var out []byte
 	if err := buf.WithBytesErr(func(p []byte) error {
-		out = bytes.Clone(p) //nolint:secmem-lint // a throwaway test key, compared with the reference file
+		out = bytes.Clone(p) //secmem:allow a throwaway test key, compared with the reference file
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -172,7 +173,7 @@ func exportedSeed(t *testing.T, k pkcs8Exporter) []byte {
 		borrow = k.WithSeed
 	}
 	if err := borrow(func(p []byte) error {
-		out = bytes.Clone(p) //nolint:secmem-lint // as above
+		out = bytes.Clone(p) //secmem:allow as above
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -254,12 +255,17 @@ func decryptWithStdlib(t *testing.T, file []byte, passphrase string) foreignFile
 		wantOID(params.KDF.ID, "1.2.840.113549.1.5.12")
 		var p pbkdf2Params
 		unmarshal(params.KDF.Params.FullBytes, &p)
-		wantOID(p.PRF.Algorithm, "1.2.840.113549.2.9")
+		h, name := sha256.New, "pbkdf2"
+		if p.PRF.Algorithm.String() == "1.2.840.113549.2.11" {
+			h, name = sha512.New, "pbkdf2-sha512"
+		} else {
+			wantOID(p.PRF.Algorithm, "1.2.840.113549.2.9")
+		}
 		if !bytes.Equal(p.PRF.Parameters.FullBytes, []byte{5, 0}) {
 			t.Error("the PRF's parameters are not NULL")
 		}
-		out.salt, out.cost = p.Salt, fmt.Sprintf("pbkdf2 %d", p.Iter)
-		key, err = pbkdf2.Key(sha256.New, passphrase, p.Salt, p.Iter, 32)
+		out.salt, out.cost = p.Salt, fmt.Sprintf("%s %d", name, p.Iter)
+		key, err = pbkdf2.Key(h, passphrase, p.Salt, p.Iter, 32)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -318,6 +324,9 @@ func TestMarshalPKCS8PrivateKeyWithPassphrase(t *testing.T) {
 				{"pbkdf2 600000", func() (*secmem.SecureBuffer, error) {
 					return k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: PKCS8PBKDF2})
 				}},
+				{"pbkdf2-sha512 220000", func() (*secmem.SecureBuffer, error) {
+					return k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: PKCS8PBKDF2SHA512})
+				}},
 				{"scrypt N=16384 r=8 p=5", func() (*secmem.SecureBuffer, error) {
 					return k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: PKCS8Scrypt})
 				}},
@@ -342,6 +351,49 @@ func TestMarshalPKCS8PrivateKeyWithPassphrase(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestMarshalPBES2_MatchesOpenSSL writes the key in a file of openssl's again,
+// with the salt and IV openssl drew, and gets openssl's file, byte for byte. The
+// files have the costs PKCS8PBKDF2 and PKCS8PBKDF2SHA512 name.
+func TestMarshalPBES2_MatchesOpenSSL(t *testing.T) {
+	for name, kdf := range map[string]PKCS8KDF{
+		"ed25519-iter600k":                   PKCS8PBKDF2,
+		"ed25519-aes256-cbc-sha512-iter220k": PKCS8PBKDF2SHA512,
+	} {
+		t.Run(name, func(t *testing.T) {
+			file, raw, _ := pkcs8Fixture(t, name)
+			theirs, err := readPBES2(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := pbes2Export(PKCS8PassphraseParams{KDF: kdf}, theirs.salt, theirs.iv)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.iter != theirs.iter || f.prf != theirs.prf || f.keyLen != theirs.keyLen {
+				t.Fatalf("openssl's file has hash %d and %d iterations, KDF %d means %d and %d", theirs.prf, theirs.iter, kdf, f.prf, f.iter)
+			}
+			s, err := ParsePrivateKeyWithPassphrase(file, []byte(testPassphrase))
+			if err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatal(err)
+			}
+			defer s.Destroy()
+			out, err := marshalPBES2(s.(*Ed25519Signer).seedBuf, nil, ed25519PKCS8, []byte(testPassphrase), f)
+			if got := exportedFile(t, out, err); !bytes.Equal(got, file) {
+				t.Errorf("got:\n%s\nopenssl wrote:\n%s", got, file)
+			}
+		})
+	}
+}
+
+// TestPBES2Template_UnknownPRF: a PRF the template has no identifier for is an
+// error, not a file that names another one.
+func TestPBES2Template_UnknownPRF(t *testing.T) {
+	if der, err := pbes2Template(pbes2File{prf: hashSHA384, iter: 1, salt: fipsBytes(16), iv: fipsBytes(16)}, 16); err == nil {
+		t.Errorf("wrote %x", der)
 	}
 }
 
@@ -377,7 +429,7 @@ func TestMarshalPKCS8PrivateKey_Refusals(t *testing.T) {
 					t.Errorf("empty passphrase: %v, %v", buf, err)
 				}
 			}
-			for _, kdf := range []PKCS8KDF{0, -1, PKCS8Scrypt + 1} {
+			for _, kdf := range []PKCS8KDF{0, -1, PKCS8PBKDF2SHA512 + 1} {
 				if buf, err := k.MarshalPKCS8PrivateKeyWithPassphraseParams(pass, PKCS8PassphraseParams{KDF: kdf}); buf != nil || err == nil || !strings.Contains(err.Error(), "KDF") {
 					t.Errorf("KDF %d: %v, %v", kdf, buf, err)
 				}
@@ -410,7 +462,7 @@ func TestMarshalPKCS8PrivateKey_FailuresReleaseBuffers(t *testing.T) {
 	defer func() { newScratchBuffer = orig }()
 	newScratchBuffer = func(bufferOptions, int) (*secmem.SecureBuffer, error) { return nil, boom }
 	releasesBuffers(t, func() {
-		for _, kdf := range []PKCS8KDF{PKCS8PBKDF2, PKCS8Scrypt} {
+		for _, kdf := range []PKCS8KDF{PKCS8PBKDF2, PKCS8Scrypt, PKCS8PBKDF2SHA512} {
 			if buf, err := k.MarshalPKCS8PrivateKeyWithPassphraseParams([]byte(testPassphrase), PKCS8PassphraseParams{KDF: kdf}); buf != nil || !errors.Is(err, boom) {
 				t.Fatalf("got %v, %v", buf, err)
 			}

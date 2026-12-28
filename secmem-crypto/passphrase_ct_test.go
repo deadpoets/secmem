@@ -190,7 +190,7 @@ func TestGenerateDicewarePassphrase_PinsPreviousImplementation(t *testing.T) {
 			t.Skipf("n=%d: generateDiceware: %v", tc.n, err)
 		}
 		var got string
-		_ = buf.WithBytesErr(func(b []byte) error { got = string(b); return nil }) //nolint:secmem-lint // test compares the generated phrase against the reference algorithm
+		_ = buf.WithBytesErr(func(b []byte) error { got = string(b); return nil }) //secmem:allow test compares the generated phrase against the reference algorithm
 		_ = buf.Destroy()
 		if want := previous(tc.n, tc.seed); got != want {
 			t.Errorf("n=%d seed %q:\n  got:  %q\n  want: %q", tc.n, tc.seed, got, want)
@@ -205,8 +205,8 @@ func TestGenerateDicewarePassphrase_PinsPreviousImplementation(t *testing.T) {
 	defer buf.Destroy()
 	const pinned = "outhouse unit trustless rewrite observing running"
 	_ = buf.WithBytesErr(func(b []byte) error {
-		if string(b) != pinned { //nolint:secmem-lint // test compares the generated phrase against a pinned literal
-			t.Errorf("pinned output changed:\n  got:  %q\n  want: %q", b, pinned) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+		if string(b) != pinned { //secmem:allow test compares the generated phrase against a pinned literal
+			t.Errorf("pinned output changed:\n  got:  %q\n  want: %q", b, pinned) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 		return nil
 	})
@@ -225,7 +225,7 @@ func TestGenerateDicewarePassphrase_TrimsToExactLength(t *testing.T) {
 	n := buf.Len() // outside the closure: access methods are not reentrant
 	_ = buf.WithBytesErr(func(b []byte) error {
 		if bytes.IndexByte(b, 0) >= 0 {
-			t.Errorf("buffer contains a NUL: %q", b) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+			t.Errorf("buffer contains a NUL: %q", b) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 		if n != len(b) {
 			t.Errorf("Len() = %d, borrowed %d", n, len(b))

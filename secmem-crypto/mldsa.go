@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"reflect"
 	"runtime"
 	"sync"
@@ -34,7 +35,7 @@ import (
 // All three parameter sets are supported: [mldsa.MLDSA44],
 // [mldsa.MLDSA65] and [mldsa.MLDSA87]. NIST approves all three. For CNSA
 // 2.0 (US national security systems) use ML-DSA-87, the only set CNSA 2.0
-// allows; ML-DSA-65 is the usual general-purpose choice.
+// names; ML-DSA-65 is the usual general-purpose choice.
 //
 // # Signing in place
 //
@@ -55,6 +56,9 @@ import (
 // the expansion runs outside the standard library's FIPS 140-3 module, a key
 // built here is, to that module, an imported one, and in FIPS 140-3 mode the
 // constructors return [ErrFIPSMode] unless given [AllowOutsideFIPSModule].
+// Where a validated module must do the signing, use [crypto/mldsa] itself in a
+// program built with GOFIPS140=v1.26.0. With Go 1.27, GOFIPS140=certified selects
+// module v1.0.0, which has no ML-DSA.
 //
 // # What it leaves behind
 //
@@ -97,14 +101,20 @@ import (
 // the expanded key.
 //
 // Concurrent Sign calls are safe: the standard library only reads the key,
-// and each call borrows the buffer under its read lock.
+// and each call borrows the buffer under its read lock. A signer that nothing
+// refers to any more is wiped and released by the garbage collector: see
+// [Signer], also for its use as a TLS key.
+//
+// Suite: CNSA 2.0 with ML-DSA-87; not CNSA with ML-DSA-44 or ML-DSA-65. NIST-approved. Quantum-resistant.
 type MLDSASigner struct {
 	seedBuf *secmem.SecureBuffer
 	keyBuf  *secmem.SecureBuffer // holds one mldsa.PrivateKey value
 	params  mldsa.Parameters
 	pub     *mldsa.PublicKey // public, captured at construction
 	buf     bufferOptions    // for the buffers the Marshal methods allocate
-	sealMu  sync.Mutex       // makes Seal and Unseal of the two buffers one step
+	// sealMu makes Seal and Unseal of the two buffers one step. A pointer, so
+	// that a copy of the struct, which is the same key, has the same lock.
+	sealMu *sync.Mutex
 }
 
 var _ Signer = (*MLDSASigner)(nil)
@@ -295,14 +305,14 @@ func newMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, b buf
 	})
 	if err != nil {
 		_ = keyBuf.Destroy()
-		return nil, fmt.Errorf("secmemcrypto: new ML-DSA key: %w", err)
+		return nil, onePrefix("secmemcrypto: new ML-DSA key", err)
 	}
 	pub, err := mldsa.NewPublicKey(params, pubBytes)
 	if err != nil {
 		_ = keyBuf.Destroy()
 		return nil, fmt.Errorf("secmemcrypto: new ML-DSA key: %w", err)
 	}
-	return &MLDSASigner{seedBuf: seedBuf, keyBuf: keyBuf, params: params, pub: pub, buf: b}, nil
+	return &MLDSASigner{seedBuf: seedBuf, keyBuf: keyBuf, params: params, pub: pub, buf: b, sealMu: new(sync.Mutex)}, nil
 }
 
 // expandMLDSAInto expands seed into region and returns the public key's
@@ -371,7 +381,7 @@ func (s *MLDSASigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) 
 		return e
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: sign: %w", err)
+		return nil, onePrefix("secmemcrypto: sign", err)
 	}
 	return sig, nil
 }
@@ -467,6 +477,30 @@ func (s *MLDSASigner) Unseal() error {
 	}
 	return nil
 }
+
+// Capabilities reports which protections the memory that holds the key got; see
+// [Ed25519Signer.Capabilities]. The key is in two buffers, and each field has the
+// weaker of their values: a protection is reported if both have it, and Insecure
+// or UnauthenticatedSeal if either does.
+func (s *MLDSASigner) Capabilities() secmem.Capabilities {
+	if s == nil {
+		return noKeyCapabilities()
+	}
+	return weakerCapabilities(s.seedBuf.Capabilities(), s.keyBuf.Capabilities())
+}
+
+// String implements [fmt.Stringer]. It always returns "[REDACTED]".
+func (s MLDSASigner) String() string { return redacted }
+
+// GoString implements [fmt.GoStringer], so %#v also redacts.
+func (s MLDSASigner) GoString() string { return redacted }
+
+// Format implements [fmt.Formatter], so every verb (%v, %s, %x, %+v, %#v, ...)
+// prints "[REDACTED]".
+func (s MLDSASigner) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, redacted) }
+
+// LogValue implements [slog.LogValuer], so slog.Any("key", signer) redacts.
+func (s MLDSASigner) LogValue() slog.Value { return slog.StringValue(redacted) }
 
 // Destroy wipes and releases the expanded key's buffer and the seed's.
 // Destroy is idempotent and nil-receiver safe. Further calls to Sign or

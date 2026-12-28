@@ -50,7 +50,7 @@ import (
 func (s *Ed25519Signer) MarshalOpenSSHPrivateKey(comment string) (*secmem.SecureBuffer, error) {
 	out, err := s.marshalOpenSSH(comment, nil, OpenSSHKDFRounds)
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: marshal openssh private key: %w", err)
+		return nil, onePrefix("secmemcrypto: marshal openssh private key", err)
 	}
 	return out, nil
 }
@@ -108,6 +108,8 @@ const (
 // OpenSSHPassphraseParams is the cost of the passphrase protection on a
 // marshalled OpenSSH private key. It is a struct so that a future knob —
 // the cipher, say — is a new field rather than a new method.
+//
+// Suite: not CNSA. The key derivation is bcrypt_pbkdf.
 type OpenSSHPassphraseParams struct {
 	// Rounds is the bcrypt_pbkdf cost, between 1 and
 	// [MaxOpenSSHKDFRounds]. There is no default: zero is an error, so that
@@ -140,7 +142,7 @@ func (s *Ed25519Signer) MarshalOpenSSHPrivateKeyWithPassphraseParams(comment str
 	}
 	out, err := s.marshalOpenSSH(comment, passphrase, p.Rounds)
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: marshal openssh private key: %w", err)
+		return nil, onePrefix("secmemcrypto: marshal openssh private key", err)
 	}
 	return out, nil
 }

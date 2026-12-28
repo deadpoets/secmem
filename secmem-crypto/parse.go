@@ -110,6 +110,34 @@ var errMalformed = errors.New("malformed private key")
 // 1.27 or later, [MLDSASigner]. It is the static type [ParsePrivateKey]
 // returns; type-switch on it when the algorithm matters.
 //
+// # As a TLS key
+//
+// Each of them works as the PrivateKey of a [crypto/tls.Certificate], for a
+// server or a client:
+//
+//	Type           Go                     Public returns       TLS versions
+//	Ed25519Signer  every supported one    ed25519.PublicKey    1.2, 1.3
+//	ECDSASigner    every supported one    *ecdsa.PublicKey     1.2, 1.3
+//	RSASigner      every supported one    *rsa.PublicKey       1.2, 1.3
+//	MLDSASigner    1.27 and later         *mldsa.PublicKey     1.3 only
+//
+// ECDSASigner and RSASigner copy the key to the heap for every handshake, and
+// are refused on an ordinary build: see [AllowHeapTransients]. crypto/tls sees
+// only this interface, never the private key. One key can sign any number of
+// handshakes at the same time. The Ed25519Signer example named "tlsClient"
+// builds the Certificate from a chain and a key, and checks that they belong
+// together.
+//
+// # Who releases the key
+//
+// Call Destroy when you know that nothing uses the key any more. When you
+// cannot know, because a [crypto/tls.Config] or a connection pool holds it, let
+// it go: once nothing refers to the key, the garbage collector wipes and
+// releases its memory, at some later collection, and logs a warning. That does
+// not happen for keys still in use when the process ends. Call
+// [secmem.WipeAllSecrets] at the end of an orderly shutdown to wipe those. All
+// of this holds for [DecapsulationKey] and [X25519Key] too.
+//
 // # Sealing an idle key
 //
 // Seal is for a key that is loaded and then seldom used. Until Unseal its
@@ -158,6 +186,9 @@ type Signer interface {
 	Seal() error
 	// Unseal reverses Seal. On an error the key stays sealed. Idempotent.
 	Unseal() error
+	// Capabilities reports which protections the memory that holds the key
+	// got; see [Ed25519Signer.Capabilities].
+	Capabilities() secmem.Capabilities
 	// Destroy wipes and releases the key material. Idempotent.
 	Destroy() error
 
@@ -244,6 +275,8 @@ func (*RSASigner) isSigner()     {}
 // [secmem.SecureBuffer.ReadFrom] — and call this from inside its
 // WithBytesErr, then Destroy it — or, for an ordinary []byte, wipe it with
 // [secmem.SecureWipe] afterwards.
+//
+// Suite: set by the key in the file. For CNSA 2.0 that is ML-DSA-87.
 func ParsePrivateKey(data []byte, opts ...Option) (Signer, error) {
 	if len(data) == 0 {
 		return nil, errors.New("secmemcrypto: parse private key: empty input")
@@ -255,7 +288,7 @@ func ParsePrivateKey(data []byte, opts ...Option) (Signer, error) {
 		return perr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("secmemcrypto: parse private key: %w", err)
+		return nil, onePrefix("secmemcrypto: parse private key", err)
 	}
 	return s, nil
 }

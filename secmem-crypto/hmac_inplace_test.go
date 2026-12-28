@@ -95,7 +95,7 @@ func readOut(t *testing.T, b *secmem.SecureBuffer) []byte {
 	t.Helper()
 	var out []byte
 	if err := b.WithBytesErr(func(p []byte) error {
-		out = append([]byte(nil), p...) //nolint:secmem-lint // test oracle: the derived bytes are compared with the reference implementation's
+		out = append([]byte(nil), p...) //secmem:allow test oracle: the derived bytes are compared with the reference implementation's
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)

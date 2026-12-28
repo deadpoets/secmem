@@ -64,7 +64,7 @@ func TestMLKEM1024_RoundTrip(t *testing.T) {
 	// generated keys are not.
 	var seed []byte
 	if err := k.WithSeed(func(s []byte) error {
-		seed = bytes.Clone(s) //nolint:secmem-lint // test persists the seed to verify reload
+		seed = bytes.Clone(s) //secmem:allow test persists the seed to verify reload
 		return nil
 	}); err != nil {
 		t.Fatal(err)

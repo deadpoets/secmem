@@ -22,6 +22,8 @@ import (
 // A passphrase-protected file is an error wrapping [ErrEncryptedKey]; see
 // [ParseX25519KeyWithPassphrase]. In FIPS 140-3 mode every file is refused with
 // [ErrFIPSMode] unless opts include [AllowOutsideFIPSModule].
+//
+// Suite: not CNSA, as for [X25519Key].
 func ParseX25519Key(data []byte, opts ...Option) (*X25519Key, error) {
 	return x25519Files.parse(data, resolveOptions(opts))
 }
@@ -36,6 +38,8 @@ func ParseX25519Key(data []byte, opts ...Option) (*X25519Key, error) {
 // Any 32 bytes are a valid scalar. So, as with an Ed25519 file, damage confined
 // to the scalar of a file without a public key leaves one that opens as another
 // key.
+//
+// Suite: not CNSA, as for [X25519Key].
 func ParseX25519KeyWithPassphrase(data, passphrase []byte, opts ...Option) (*X25519Key, error) {
 	return x25519Files.parseWithPassphrase(data, passphrase, resolveOptions(opts))
 }

@@ -14,6 +14,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"hash"
 	"io"
 	"testing"
@@ -162,38 +163,44 @@ func TestClassification_Contained_X25519(t *testing.T) {
 	}
 }
 
-var (
-	classificationCtor = sha256.New
-	classificationSink hash.Hash
-)
+var classificationSink hash.Hash
 
-// TestClassification_Contained_HKDFHMAC pins HKDF and HMAC over SHA-256 as
-// contained: the only allocation either makes is the one digest instance it
-// asks the caller's constructor for, to identify the hash — measured
+// TestClassification_Contained_HKDFHMAC pins the HKDF and HMAC functions named
+// after a hash as contained: the only allocation each makes is the one digest
+// instance it asks the constructor for, to identify the hash — measured
 // alongside, so the count is "the probe, and nothing else".
 func TestClassification_Contained_HKDFHMAC(t *testing.T) {
-	out, err := secmem.NewEmptyBuffer(32)
-	if err != nil {
-		t.Skipf("NewEmptyBuffer: %v", err)
-	}
-	defer out.Destroy()
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	info := []byte("info")
-	// The probe through a constructor value, stored where it escapes, the
-	// way the library receives it — a direct sha256.New() would stay on the
-	// stack and count as nothing.
-	probeOnly := testing.AllocsPerRun(100, func() { classificationSink = classificationCtor() })
 	for _, tc := range []struct {
 		name string
-		op   func()
+		size int
+		// The probe through a constructor value, stored where it escapes, the
+		// way the library receives it — a direct sha256.New() would stay on the
+		// stack and count as nothing.
+		ctor func() hash.Hash
+		op   func(out *secmem.SecureBuffer) error
 	}{
-		{"HKDFSHA256Into", func() { _ = HKDFSHA256Into(secret, nil, info, out) }},
-		{"HMACSHA256Into", func() { _ = HMACSHA256Into(secret, info, out) }},
+		{"HKDFSHA256Into", 32, sha256.New, func(out *secmem.SecureBuffer) error { return HKDFSHA256Into(secret, nil, info, out) }},
+		{"HMACSHA256Into", 32, sha256.New, func(out *secmem.SecureBuffer) error { return HMACSHA256Into(secret, info, out) }},
+		{"HKDFSHA384Into", 48, sha512.New384, func(out *secmem.SecureBuffer) error { return HKDFSHA384Into(secret, nil, info, out) }},
+		{"HMACSHA384Into", 48, sha512.New384, func(out *secmem.SecureBuffer) error { return HMACSHA384Into(secret, info, out) }},
+		{"HKDFSHA512Into", 64, sha512.New, func(out *secmem.SecureBuffer) error { return HKDFSHA512Into(secret, nil, info, out) }},
+		{"HMACSHA512Into", 64, sha512.New, func(out *secmem.SecureBuffer) error { return HMACSHA512Into(secret, info, out) }},
 	} {
-		tc.op()
-		if got := testing.AllocsPerRun(100, tc.op); got != probeOnly {
+		out, err := secmem.NewEmptyBuffer(tc.size)
+		if err != nil {
+			t.Skipf("NewEmptyBuffer: %v", err)
+		}
+		probeOnly := testing.AllocsPerRun(100, func() { classificationSink = tc.ctor() })
+		if err := tc.op(out); err != nil {
+			skipIfLockRefused(t, err)
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := testing.AllocsPerRun(100, func() { _ = tc.op(out) }); got != probeOnly {
 			t.Errorf("%s: %.1f allocs/op, want %.1f (the hash probe alone)", tc.name, got, probeOnly)
 		}
+		_ = out.Destroy()
 	}
 }
 

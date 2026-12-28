@@ -79,7 +79,7 @@ func TestBufferOptions_NoSecureMemoryPlatform(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := plain.WithBytesErr(func(b []byte) error {
-		pemKey = bytes.Clone(b) //nolint:secmem-lint // test egress of a throwaway test key, to feed it back to the parser
+		pemKey = bytes.Clone(b) //secmem:allow test egress of a throwaway test key, to feed it back to the parser
 		return nil
 	}); err != nil {
 		skipIfLockRefused(t, err)

@@ -111,6 +111,18 @@ var fipsGated = map[string]func(t *testing.T, opts ...Option) error{
 	"HKDFSHA256Into": func(t *testing.T, opts ...Option) error {
 		return fipsWrapOut(t, 32, func(b *secmem.SecureBuffer) error { return HKDFSHA256Into(fipsBytes(32), nil, nil, b, opts...) })
 	},
+	"HMACSHA384Into": func(t *testing.T, opts ...Option) error {
+		return fipsWrapOut(t, 48, func(b *secmem.SecureBuffer) error { return HMACSHA384Into(fipsBytes(32), nil, b, opts...) })
+	},
+	"HKDFSHA384Into": func(t *testing.T, opts ...Option) error {
+		return fipsWrapOut(t, 32, func(b *secmem.SecureBuffer) error { return HKDFSHA384Into(fipsBytes(32), nil, nil, b, opts...) })
+	},
+	"HMACSHA512Into": func(t *testing.T, opts ...Option) error {
+		return fipsWrapOut(t, 64, func(b *secmem.SecureBuffer) error { return HMACSHA512Into(fipsBytes(32), nil, b, opts...) })
+	},
+	"HKDFSHA512Into": func(t *testing.T, opts ...Option) error {
+		return fipsWrapOut(t, 32, func(b *secmem.SecureBuffer) error { return HKDFSHA512Into(fipsBytes(32), nil, nil, b, opts...) })
+	},
 	"Argon2DeriveInto": func(t *testing.T, opts ...Option) error {
 		return fipsWrapOut(t, 32, func(b *secmem.SecureBuffer) error {
 			return Argon2DeriveInto([]byte("password"), fipsBytes(16), b, opts...)
@@ -318,7 +330,7 @@ func fipsKeyFile(t *testing.T, passphrase []byte) []byte {
 	defer file.Destroy()
 	var out []byte
 	err = file.WithBytesErr(func(p []byte) error {
-		out = bytes.Clone(p) //nolint:secmem-lint // a throwaway key, wanted on the heap as a file read from disk would be
+		out = bytes.Clone(p) //secmem:allow a throwaway key, wanted on the heap as a file read from disk would be
 		return nil
 	})
 	if err != nil {

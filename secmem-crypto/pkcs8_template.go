@@ -6,6 +6,8 @@
 package secmemcrypto
 
 import (
+	"errors"
+
 	"golang.org/x/crypto/cryptobyte"
 	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
 )
@@ -26,14 +28,21 @@ func (k pkcs8Seed) template() ([]byte, error) {
 
 // pbes2Template is the EncryptedPrivateKeyInfo for a ciphertext of ctLen bytes
 // under f, with zeros in its place at the end. It is public. f is one of the
-// forms pbes2Export returns: the PRF is HMAC-SHA-256 and the cipher AES-256-CBC.
+// forms pbes2Export returns: a PRF is HMAC-SHA-256 or HMAC-SHA-512, and the
+// cipher is AES-256-CBC.
 func pbes2Template(f pbes2File, ctLen int) ([]byte, error) {
-	oidHMACSHA256 := append(oidHMACArc[:len(oidHMACArc):len(oidHMACArc)], 9)
+	prf := append(oidHMACArc[:len(oidHMACArc):len(oidHMACArc)], 9) // hmacWithSHA256
+	if f.prf == hashSHA512 {
+		prf[len(oidHMACArc)] = 11 // hmacWithSHA512
+	}
+	if !f.scrypt && prfByOID(prf) != f.prf {
+		return nil, errors.New("internal: no identifier for this PRF")
+	}
 	pbkdf2Params := func(b *cryptobyte.Builder) {
 		b.AddASN1OctetString(f.salt)
 		b.AddASN1Int64(int64(f.iter))
 		b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
-			b.AddASN1ObjectIdentifier(oidHMACSHA256)
+			b.AddASN1ObjectIdentifier(prf)
 			b.AddASN1NULL()
 		})
 	}

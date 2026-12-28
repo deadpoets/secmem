@@ -899,7 +899,7 @@ func TestParsePrivateKeyWithPassphrase_PKCS8HeapGate(t *testing.T) {
 					if !errors.Is(perr, ErrHeapTransients) {
 						t.Fatalf("%s: plain parser: %v, want ErrHeapTransients", form, perr)
 					}
-					if want := "secmemcrypto: parse private key: " + errPBES2HeapTransients.Error(); err.Error() != want {
+					if want := onePrefix("secmemcrypto: parse private key", errPBES2HeapTransients).Error(); err.Error() != want {
 						skipIfLockRefused(t, err)
 						t.Fatalf("%s: the refusal is not the fixed text:\n  got:  %v\n  want: %s", form, err, want)
 					}
@@ -1334,7 +1334,7 @@ func TestParsePrivateKeyWithPassphrase_PKCS8ErrorIndependentOfPlaintext(t *testi
 		skipIfLockRefused(t, wrongErr)
 		t.Fatalf("wrong passphrase: %v", wrongErr)
 	}
-	fixed := "secmemcrypto: parse private key: " + errPBES2Unsupported.Error()
+	fixed := onePrefix("secmemcrypto: parse private key", errPBES2Unsupported).Error()
 	seen := map[string]bool{wrongErr.Error(): true}
 	note := func(what string, file []byte) {
 		s, err := ParsePrivateKeyWithPassphrase(file, []byte(testPassphrase))
