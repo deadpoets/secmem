@@ -12,15 +12,19 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hmac"
+	"crypto/mlkem"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/gob"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"math/big"
 	"net"
@@ -75,13 +79,18 @@ func decoders(buf *secmem.SecureBuffer) {
 
 func cryptoKeys(buf *secmem.SecureBuffer) {
 	_ = buf.WithBytes(func(b []byte) {
-		aes.NewCipher(b)               // want `secmem-lint: borrowed secret bytes passed to crypto/aes.NewCipher`
-		chacha20poly1305.New(b)        // want `secmem-lint: borrowed secret bytes passed to golang.org/x/crypto/chacha20poly1305.New`
-		hmac.New(sha256.New, b)        // want `secmem-lint: borrowed secret bytes passed to crypto/hmac.New`
-		ed25519.NewKeyFromSeed(b)      // want `secmem-lint: borrowed secret bytes passed to crypto/ed25519.NewKeyFromSeed`
-		x509.ParsePKCS8PrivateKey(b)   // want `secmem-lint: borrowed secret bytes passed to crypto/x509.ParsePKCS8PrivateKey`
-		ecdh.X25519().NewPrivateKey(b) // want `secmem-lint: borrowed secret bytes passed to crypto/ecdh.Curve.NewPrivateKey`
-		_ = sha256.Sum256(b)           // ok: hashing is not in the table
+		aes.NewCipher(b)                             // want `secmem-lint: borrowed secret bytes passed to crypto/aes.NewCipher`
+		chacha20poly1305.New(b)                      // want `secmem-lint: borrowed secret bytes passed to golang.org/x/crypto/chacha20poly1305.New`
+		hmac.New(sha256.New, b)                      // want `secmem-lint: borrowed secret bytes passed to crypto/hmac.New`
+		ed25519.NewKeyFromSeed(b)                    // want `secmem-lint: borrowed secret bytes passed to crypto/ed25519.NewKeyFromSeed`
+		x509.ParsePKCS8PrivateKey(b)                 // want `secmem-lint: borrowed secret bytes passed to crypto/x509.ParsePKCS8PrivateKey`
+		ecdh.X25519().NewPrivateKey(b)               // want `secmem-lint: borrowed secret bytes passed to crypto/ecdh.Curve.NewPrivateKey`
+		ecdsa.ParseRawPrivateKey(elliptic.P256(), b) // want `secmem-lint: borrowed secret bytes passed to crypto/ecdsa.ParseRawPrivateKey`
+		mlkem.NewDecapsulationKey768(b)              // want `secmem-lint: borrowed secret bytes passed to crypto/mlkem.NewDecapsulationKey768`
+		mlkem.NewDecapsulationKey1024(b)             // want `secmem-lint: borrowed secret bytes passed to crypto/mlkem.NewDecapsulationKey1024`
+		tls.X509KeyPair(nil, b)                      // want `secmem-lint: borrowed secret bytes passed to crypto/tls.X509KeyPair`
+		pem.Decode(b)                                // want `secmem-lint: borrowed secret bytes passed to encoding/pem.Decode`
+		_ = sha256.Sum256(b)                         // ok: hashing is not in the table
 	})
 }
 
@@ -239,5 +248,39 @@ func jsonDestinations(doc *secmem.SecureBuffer) {
 	})
 	_ = doc.WithBytesErr(func(b []byte) error {
 		return json.Unmarshal(b, &reviewed) //nolint:secmem-lint // Token goes to secure memory; User is not secret
+	})
+}
+
+type (
+	logServer  struct{ *log.Logger }
+	logValue   struct{ log.Logger }
+	slogServer struct{ *slog.Logger }
+	bufHolder  struct{ *bytes.Buffer }
+	suite      struct{ *testing.T }
+	nested     struct{ inner logServer }
+	twoDeep    struct{ logServer }
+)
+
+// ownPrintf declares a Printf of its own, which hides the logger's.
+type ownPrintf struct{ *log.Logger }
+
+func (ownPrintf) Printf(format string, args ...any) {}
+
+// embeddedReceivers: a method promoted from an embedded field is the embedded
+// type's method.
+func embeddedReceivers(buf *secmem.SecureBuffer, l logServer, lv *logValue, sl slogServer, h bufHolder, s suite, n nested, d twoDeep, own ownPrintf, tb struct{ testing.TB }, w struct{ io.Writer }) {
+	_ = buf.WithBytes(func(b []byte) {
+		l.Printf("%x", b)        // want `secmem-lint: borrowed secret bytes passed to log.Logger.Printf`
+		lv.Printf("%x", b)       // want `secmem-lint: borrowed secret bytes passed to log.Logger.Printf`
+		l.Logger.Printf("%x", b) // want `secmem-lint: borrowed secret bytes passed to log.Logger.Printf`
+		sl.Info("x", "k", b)     // want `secmem-lint: borrowed secret bytes passed to log/slog.Logger.Info`
+		h.Write(b)               // want `secmem-lint: borrowed secret bytes passed to bytes.Buffer.Write`
+		s.Logf("%x", b)          // want `secmem-lint: borrowed secret bytes passed to testing.common.Logf`
+		tb.Errorf("%x", b)       // want `secmem-lint: borrowed secret bytes passed to testing.TB.Errorf`
+		n.inner.Print(b)         // want `secmem-lint: borrowed secret bytes passed to log.Logger.Print`
+		d.Print(b)               // want `secmem-lint: borrowed secret bytes passed to log.Logger.Print`
+		own.Printf("%x", b)      // ok: not the logger's method
+		w.Write(b)               // ok: an io.Writer is the intended egress
+		l.Printf("n=%d", len(b)) // ok: a length
 	})
 }

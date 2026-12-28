@@ -3,13 +3,14 @@
 //
 // secmem hands out a secret's bytes only inside a borrowing closure — the
 // argument to SecureBuffer.WithBytes / WithBytesErr, ArenaSlot.WithBytes /
-// WithBytesErr and Secret.WithBytes (and the WithScalar / WithSeed / WithDER
-// accessors in secmem-crypto). The library documents one rule for that slice:
+// WithBytesErr and Secret.WithBytes / WithBytesErr (and the WithScalar /
+// WithSeed / WithDER accessors in secmem-crypto). The library documents one rule for that slice:
 // it is valid ONLY for the duration of the closure and must not be stored,
 // copied into an escaping value, sent to another goroutine, or otherwise
 // allowed to outlive the call. This analyzer detects the common shapes in
-// which code breaks that rule, so a misuse fails at build time instead of
-// leaking a secret to the GC heap at run time. It checks a bounded set of
+// which code breaks that rule, so a misuse is found when the analyzer runs
+// instead of leaking a secret to the GC heap at run time. go build does not run
+// it: run it in CI. It checks a bounded set of
 // shapes; it does not prove that nothing escapes.
 //
 // # What is resolved
@@ -56,7 +57,9 @@
 // key stays clean), the variable a type switch binds over a tainted value
 // (switch t := v.(type), in every clause but one whose case is a plain number
 // or bool), method calls on a tainted value, and func literals that capture
-// one.
+// one. Of a call's results only those that can hold the bytes are tainted: not
+// a count, a bool, or an error, so an error a method builds from the secret is
+// missed.
 // Lengths, comparisons and the slice's address as a uintptr are not tainted,
 // and neither is the result of a sink: a leak is reported once, at the sink.
 //
@@ -72,7 +75,8 @@
 //     being stored in one of its named results (err = &myErr{b}; return, also
 //     from a deferred literal); handed to a goroutine; or passed to panic.
 //   - a tainted value in any argument of a known standard-library or x/crypto sink, or as
-//     the receiver of a sink method (the table in sinks.go): fmt, log, log/slog
+//     the receiver of a sink method, also one promoted from an embedded
+//     field (the table in sinks.go): fmt, log, log/slog
 //     (including the package-level slog.With) and testing log methods, the
 //     encoding decoders, json.Marshal and the json / xml / gob Encoder.Encode
 //     methods, the hex / base64 / base32 / pem encoders, the bytes / slices
@@ -87,11 +91,14 @@
 //   - SecureBuffer.ExposeString anywhere, closure or not: called, or taken as
 //     a method value or expression (also through an interface of its shape).
 //     It makes the heap string string(b) would, inside the library.
-//   - SecureBuffer.CopyOut into a slice or array the function made itself and
-//     never wipes (secmem.SecureWipe, clear, a loop storing zeros, a function
-//     named wipe..., zero... or clear...). A borrowed slice, a parameter, a
-//     field or another call's result is not reported, and neither is a
-//     _test.go file (-strict reports those files too).
+//   - SecureBuffer.CopyOut, or copy or append of a tainted value, into a slice
+//     or array the function made itself and never wipes. Wiping is
+//     secmem.SecureWipe, clear, a loop storing zeros, a function whose name
+//     starts with wipe, zero, clear, scrub or erase, or handing the slice to
+//     secmem.NewBuffer or NewSecret. A borrowed slice, a parameter, a field or
+//     another call's result is not reported, and neither is a _test.go file
+//     (-strict reports those files too). A copy that also leaves the closure is
+//     reported once, where it leaves.
 //   - a call that ends the process, such as os.Exit or log.Fatal, while a
 //     deferred Destroy (or arena slot Release, or WipeAllSecrets) is waiting:
 //     the process ends without running it. Functions of the same package that
@@ -116,13 +123,23 @@
 //     ReadOnly / ReadWrite on the slot's arena when the slot came from
 //     slot, err := arena.Acquire() in the same function (they take the
 //     arena's exclusive lock, which the borrow holds for reading).
+//   - secmem.WipeAllSecrets called synchronously inside a borrow of any buffer
+//     or key: it waits for that borrow to end.
 //
 // Not flagged, because it is the recommended idiom: copy or append into
-// another borrowed slice (the decrypt-into pattern), into a local slice whose
-// every value is a fresh allocation, or into an array or struct value declared
-// inside the closure; writes into the borrowed slice itself; and a func
-// literal that calls the buffer but is only assigned, returned or launched
-// with go. A local struct or array value's OWN storage is inside, but a slice,
+// another borrowed slice (the decrypt-into pattern), and writes into the
+// borrowed slice itself.
+//
+// Not flagged either: a func literal that calls the buffer but is only
+// assigned, returned, launched with go, or given to time.AfterFunc or
+// context.AfterFunc.
+//
+// A copy into memory made inside the closure (a local slice whose every value
+// is a fresh allocation, or an array or struct value declared there) has not
+// left it, but it is ordinary Go memory: wipe it with
+// defer secmem.SecureWipe(x). The check above reports a missing wipe only for a
+// slice or array held in a local variable or in none; one held in a field or an
+// element, or filled byte by byte, is not reported. A local struct or array value's OWN storage is inside, but a slice,
 // pointer or map held in one of its fields or elements is wherever that
 // reference points: copy(s.buf, b) is inside when every value ever stored at
 // s.buf (by the initialiser, a literal or an assignment to the field) is fresh
@@ -178,7 +195,12 @@
 // behind a pointer, slice or map; covers reflection and unsafe only in the
 // shapes listed; and declines to guess the identity of receivers written as
 // index expressions or call results, or reached through a method value bound
-// to several receivers. It reports where a secret provably leaves the closure
+// to several receivers. Nor does it see a sink called through a dot import or a
+// function variable, a lock taken inside a local closure that is called by name,
+// or whether a wipe runs after the copy and on every path. A function given to
+// sync.WaitGroup.Go or errgroup.Group.Go counts as run inside the closure, which
+// is wrong when nothing in the closure waits for it. An array reset by assigning
+// a zero value (d = [32]byte{}) is not seen as wiped: use clear(d[:]). It reports where a secret provably leaves the closure
 // in one of those shapes, not everywhere one might.
 //
 // # Usage

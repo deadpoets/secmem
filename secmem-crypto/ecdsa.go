@@ -155,7 +155,7 @@ func newECDSASigner(curve elliptic.Curve, scalarBuf *secmem.SecureBuffer, o opti
 	)
 	err := secmem.ScrubErr(func() error {
 		return scalarBuf.WithBytesErr(func(scalar []byte) error {
-			priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar)
+			priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar) //nolint:secmem-lint // wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
 			if perr != nil {
 				return perr
 			}
@@ -234,7 +234,7 @@ func GenerateECDSASigner(curve elliptic.Curve, opts ...Option) (*ECDSASigner, er
 					return rerr
 				}
 				scalar[0] &= topMask
-				priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar)
+				priv, perr := ecdsa.ParseRawPrivateKey(curve, scalar) //nolint:secmem-lint // wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
 				if perr != nil {
 					return errCandidateRejected
 				}
@@ -299,7 +299,7 @@ func (s *ECDSASigner) Sign(random io.Reader, digest []byte, opts crypto.SignerOp
 	var sig []byte
 	err := secmem.ScrubErr(func() error {
 		return s.scalarBuf.WithBytesErr(func(scalar []byte) error {
-			priv, perr := ecdsa.ParseRawPrivateKey(s.curve, scalar)
+			priv, perr := ecdsa.ParseRawPrivateKey(s.curve, scalar) //nolint:secmem-lint // wipeECDSAPrivateKey wipes priv; what else is left is the residual AllowHeapTransients names
 			if perr != nil {
 				return perr
 			}

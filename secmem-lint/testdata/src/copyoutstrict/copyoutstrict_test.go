@@ -8,3 +8,10 @@ func readBack(buf *secmem.SecureBuffer) []byte {
 	_, _ = buf.CopyOut(got, 0) // want `CopyOut copies the secret into got,`
 	return got
 }
+
+func appendBack(buf *secmem.SecureBuffer) {
+	_ = buf.WithBytes(func(p []byte) {
+		got := append([]byte(nil), p...) // want `append\(\) copies borrowed secret bytes into got,`
+		_ = got
+	})
+}

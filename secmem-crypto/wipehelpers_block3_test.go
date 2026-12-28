@@ -47,7 +47,7 @@ func TestWipeECDSAPrivateKey(t *testing.T) {
 	var priv *ecdsa.PrivateKey
 	if err := buf.WithBytesErr(func(scalar []byte) error {
 		var perr error
-		priv, perr = ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
+		priv, perr = ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar) //nolint:secmem-lint // the heap copy is what this test wipes
 		return perr
 	}); err != nil {
 		skipIfLockRefused(t, err)

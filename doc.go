@@ -140,6 +140,8 @@
 // return:
 //
 //	err = secmem.Scope(len(rawBytes), func(buf *secmem.SecureBuffer) error {
+//	    // CopyIn does not wipe its input, as NewBuffer does.
+//	    defer secmem.SecureWipe(rawBytes)
 //	    if _, err := buf.CopyIn(rawBytes, 0); err != nil {
 //	        return fmt.Errorf("write: %w", err)
 //	    }

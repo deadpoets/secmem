@@ -36,7 +36,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -68,6 +70,9 @@ var errLoginFailed = errors.New("login failed")
 // accepting it would mean replacing the account.
 var errUserExists = errors.New("user already exists")
 
+// errEmptyPassword is register's refusal of an account anyone could open.
+var errEmptyPassword = errors.New("the password is empty")
+
 // dummySalt and dummyStored stand in for the record of a user who does not
 // exist, so that login runs the same Argon2id derivation against them that it
 // runs against a real record and a refusal costs the same either way. Their
@@ -89,6 +94,15 @@ func main() {
 	}
 	cmd, user := os.Args[1], os.Args[2]
 
+	// A signal ends the process without running deferred calls, so wipe the
+	// password on the way out. SIGHUP is a closed terminal; a program started
+	// with it ignored (nohup) keeps ignoring it.
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	secmem.InstallTerminationWipe(signals...)
+
 	if err := run(cmd, user, os.Stdin); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -101,8 +115,9 @@ func run(cmd, user string, in io.Reader) error {
 	// steer the path outside the working directory. Checking untrusted input at
 	// the boundary is the habit worth teaching — the KDF is not the only part
 	// that has to be right.
-	if user == "" || strings.ContainsAny(user, `/\`) || user == "." || user == ".." {
-		return fmt.Errorf("invalid user %q: use a bare name with no path separators", user)
+	// On Windows a colon would name an alternate data stream of another file.
+	if user == "" || strings.ContainsAny(user, `/\:`) || user == "." || user == ".." {
+		return fmt.Errorf("invalid user %q: use a bare name with no path separators or colons", user)
 	}
 
 	fmt.Print("password: ")
@@ -123,6 +138,9 @@ func run(cmd, user string, in io.Reader) error {
 }
 
 func register(user string, password *secmem.SecureBuffer) error {
+	if password.Len() == 0 {
+		return errEmptyPassword
+	}
 	salt := make([]byte, saltLen)
 	if _, err := rand.Read(salt); err != nil {
 		return err
@@ -164,15 +182,25 @@ func register(user string, password *secmem.SecureBuffer) error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.WriteString(record); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
+	if err := writeRecord(f, record); err != nil {
 		return err
 	}
 	fmt.Println("registered", user)
 	return nil
+}
+
+// writeRecord writes record to the file register just created, and closes it.
+// If that fails it removes the file: an incomplete record would leave a name
+// that can neither log in nor be registered again.
+func writeRecord(f *os.File, record string) error {
+	_, err := f.WriteString(record)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(f.Name()) //nolint:gosec // G703: the file register just created, under a name validated in run().
+	}
+	return err
 }
 
 func login(user string, password *secmem.SecureBuffer) error {

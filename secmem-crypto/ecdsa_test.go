@@ -171,7 +171,7 @@ func TestECDSASigner_DifferentialVsStdlib(t *testing.T) {
 			var std *ecdsa.PrivateKey
 			if err := ours.WithScalar(func(scalar []byte) error {
 				var perr error
-				std, perr = ecdsa.ParseRawPrivateKey(curve, scalar)
+				std, perr = ecdsa.ParseRawPrivateKey(curve, scalar) //nolint:secmem-lint // a throwaway test key
 				return perr
 			}); err != nil {
 				skipIfLockRefused(t, err)

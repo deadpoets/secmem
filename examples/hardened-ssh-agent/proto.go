@@ -63,8 +63,9 @@ const (
 
 // maxAgentMessage caps a single agent message. OpenSSH uses 256 KiB; the
 // keys this agent accepts fit in a few hundred bytes, but staying
-// protocol-tolerant costs nothing — the cap exists so a hostile client
-// cannot make the agent allocate unbounded memory.
+// protocol-tolerant costs nothing — the cap exists so one message cannot make
+// the agent allocate unbounded memory. Keyring.Add applies the same cap to the
+// list of identities, which bounds what many adds can make it hold.
 const maxAgentMessage = 256 * 1024
 
 var (
@@ -143,6 +144,15 @@ func appendString(dst, val []byte) []byte {
 	binary.BigEndian.PutUint32(lenBuf[:], uint32(len(val)))
 	dst = append(dst, lenBuf[:]...)
 	return append(dst, val...)
+}
+
+// identitiesHeaderLen is the length of an IDENTITIES_ANSWER with no identities:
+// the message type and the count.
+const identitiesHeaderLen = 1 + 4
+
+// identityLen is what one identity adds to an IDENTITIES_ANSWER: two strings.
+func identityLen(blob []byte, comment string) int {
+	return 4 + len(blob) + 4 + len(comment)
 }
 
 // trimLeadingZeros strips the leading zero octets an SSH mpint carries to

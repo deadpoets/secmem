@@ -184,6 +184,7 @@ func freshInside(buf *secmem.SecureBuffer) {
 	_ = buf.WithBytes(func(b []byte) {
 		var a [32]byte
 		copy(a[:], b)
+		defer secmem.SecureWipe(a[:])
 		a[0] = b[0]
 
 		var r record
@@ -262,6 +263,7 @@ func slicedArrayMayAlias(buf *secmem.SecureBuffer, out []byte) {
 		// does slicing it again afterwards.
 		var a [32]byte
 		copy(a[:], b)
+		defer secmem.SecureWipe(a[:])
 		a2 := a[:]
 		_ = a2
 	})

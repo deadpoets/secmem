@@ -19,7 +19,7 @@
 //	constant-time unlock comparison       ConstantTimeEqual       keyring.go Unlock
 //	no core dumps, no new privs           HardenProcess           main.go
 //	mlock budget raised up front          EnsureMemlockLimit      main.go
-//	wipe on SIGINT/SIGTERM                InstallTerminationWipe  main.go
+//	wipe on SIGINT/SIGTERM/SIGHUP         InstallTerminationWipe  main.go
 //	wire transients wiped every message   SecureWipe              serveConn
 //	log output is filtered                redact.NewHandler       main.go
 //	honest capability report at boot      Probe().Warnings()      main.go
@@ -130,13 +130,7 @@ func run(socketPath string, allowHeapTransients bool, logger *slog.Logger) error
 	// Core dumps off, no-new-privs on (Linux; best effort per platform).
 	// A crash after this point does not write key pages to disk.
 	level, err := secmem.HardenProcess()
-	if err != nil {
-		// Report and continue: partial hardening beats refusing to run,
-		// but the operator must see exactly what they did not get.
-		logger.Warn("process hardening incomplete", "achieved", level, "err", err)
-	} else {
-		logger.Info("process hardened", "level", level)
-	}
+	logHardening(logger, level, err)
 
 	// Raise RLIMIT_MEMLOCK. Without the budget a key cannot be locked, and
 	// its allocation fails rather than go ahead unlocked. 8 MiB covers
@@ -173,10 +167,11 @@ func run(socketPath string, allowHeapTransients bool, logger *slog.Logger) error
 			"remedy", "build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, or pass -allow-heap-transients to accept the residual")
 	}
 
-	// Backstop: if the process is killed by SIGINT/SIGTERM before the
+	// Backstop: if one of these signals ends the process before the
 	// orderly shutdown below runs, registered secure buffers are wiped
 	// in the signal path.
-	uninstallWipe := secmem.InstallTerminationWipe(syscall.SIGINT, syscall.SIGTERM)
+	signals := terminationSignals()
+	uninstallWipe := secmem.InstallTerminationWipe(signals...)
 	defer uninstallWipe()
 
 	// ---- Socket --------------------------------------------------------
@@ -222,7 +217,7 @@ func run(socketPath string, allowHeapTransients bool, logger *slog.Logger) error
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(sigCh, signals...)
 	go func() {
 		s := <-sigCh
 		logger.Info("shutting down", "signal", s.String())
@@ -234,6 +229,33 @@ func run(socketPath string, allowHeapTransients bool, logger *slog.Logger) error
 	fmt.Printf("SSH_AUTH_SOCK=%s; export SSH_AUTH_SOCK;\n", socketPath)
 
 	return serve(ctx, ln, keyring, logger)
+}
+
+// logHardening reports what HardenProcess did. The agent runs on in every case:
+// partial hardening beats refusing to run, but the operator must see exactly
+// what they did not get. A system with nothing to apply may say so with
+// errors.ErrUnsupported or with no error at all.
+func logHardening(logger *slog.Logger, level secmem.HardenLevel, err error) {
+	switch {
+	case level == secmem.HardenNone && (err == nil || errors.Is(err, errors.ErrUnsupported)):
+		logger.Warn("process not hardened on this system")
+	case err != nil:
+		logger.Warn("process hardening incomplete", "achieved", level, "err", err)
+	default:
+		logger.Info("process hardened", "level", level)
+	}
+}
+
+// terminationSignals are the signals that end the agent in an orderly way.
+// SIGHUP, sent when the terminal closes, is one of them unless the agent was
+// started with it ignored: under nohup it is meant to survive that. Call it
+// before anything registers for these signals, which hides the ignore.
+func terminationSignals() []os.Signal {
+	signals := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	return signals
 }
 
 // newSocketDir creates the private directory the default socket lives in,
@@ -366,7 +388,8 @@ func dispatch(msg []byte, keyring *Keyring, logger *slog.Logger) []byte {
 	switch msgType {
 	case agentcRequestIdentities:
 		ids := keyring.List()
-		reply := []byte{agentIdentitiesAnswer, 0, 0, 0, 0}
+		reply := make([]byte, identitiesHeaderLen) // Add keeps the whole within maxAgentMessage
+		reply[0] = agentIdentitiesAnswer
 		//nolint:gosec // G115: identity count, bounded far below uint32 max.
 		binary.BigEndian.PutUint32(reply[1:5], uint32(len(ids)))
 		for _, id := range ids {
@@ -398,10 +421,13 @@ func dispatch(msg []byte, keyring *Keyring, logger *slog.Logger) []byte {
 		if err := keyring.Add(req); err != nil {
 			// A policy refusal is logged where the operator will see it:
 			// ssh-add only reports "agent refused operation".
-			if errors.Is(err, secmemcrypto.ErrHeapTransients) {
+			switch {
+			case errors.Is(err, secmemcrypto.ErrHeapTransients):
 				logger.Warn("ECDSA identity refused on this build",
 					"remedy", "build with GOEXPERIMENT=runtimesecret on linux/amd64 or linux/arm64, or restart with -allow-heap-transients")
-			} else {
+			case errors.Is(err, errFull):
+				logger.Warn("identity refused: the keyring is full", "err", err)
+			default:
 				logger.Debug("add refused", "err", err)
 			}
 			return replyFailure
