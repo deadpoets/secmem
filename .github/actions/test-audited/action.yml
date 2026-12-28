@@ -17,6 +17,12 @@ inputs:
   args:
     description: Extra `go test` flags, e.g. -race.
     default: "-race"
+  require:
+    description: >-
+      Space-separated regular expressions; each must match a top-level test
+      that passed. Give it wherever args selects tests by name: -run drops a
+      renamed test silently while another name still matches.
+    default: ""
   memlock:
     description: >-
       "unlimited" raises RLIMIT_MEMLOCK for this step on Linux, for a module
@@ -49,4 +55,4 @@ runs:
         fi
         echo "memlock soft/hard: $(ulimit -Sl) / $(ulimit -Hl)"
         go test ${{ inputs.args }} -json ./... \
-          | "$RUNNER_TEMP/skipaudit$(go env GOEXE)" -allow "$GITHUB_WORKSPACE/.github/skip-allowlist/${{ inputs.allowlist }}.txt"
+          | "$RUNNER_TEMP/skipaudit$(go env GOEXE)" -allow "$GITHUB_WORKSPACE/.github/skip-allowlist/${{ inputs.allowlist }}.txt" -require '${{ inputs.require }}'

@@ -32,7 +32,7 @@ staged=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -n "$staged" ] || exit 0
 
 blocked=$(printf '%s\n' "$staged" | grep -nE \
-  '(^|/)\.(claude|codex|continue|cursor|opencode)/|(^|/)\.mcp\.json$|(^|/)(CLAUDE|AGENT|AGENTS|GEMINI)\.md$|(^|/)\.(cursorrules|clinerules|windsurfrules|roomodes)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_ecdsa|id_ed25519)|\.(pem|key|p12|pfx)$|(^|/)(credentials|kubeconfig|\.netrc)$' \
+  '(^|/)\.(claude|codex|continue|cursor|opencode|amazonq|augment|devin|goose|junie|kiro|qodo|roo|specstory|tabnine|zed)/|(^|/)\.aider|(^|/)\.github/(instructions|prompts)/|(^|/)\.github/copilot-instructions\.md$|(^|/)\.mcp\.json$|(^|/)(CLAUDE|CLAUDE\.local|AGENT|AGENTS|GEMINI|replit)\.md$|(^|/)\.(cursorrules|clinerules|windsurfrules|roomodes)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_ecdsa|id_ed25519)|\.(pem|key|p12|pfx)$|(^|/)(credentials|kubeconfig|\.netrc)$' \
   || true)
 
 if [ -n "$blocked" ]; then
@@ -87,10 +87,10 @@ status=0
 while read -r _ref sha _rref rsha; do
   [ "$sha" = "$zero" ] && continue # deleting a remote branch
   if [ "$rsha" = "$zero" ]; then
-    # New branch: everything not already on the remote's default branch.
+    # New branch: everything not already on the remote's default branch. With
+    # no common ancestor (an orphan branch) that is its whole history.
     base=$(git merge-base "$sha" refs/remotes/origin/main 2>/dev/null) || base=
-    [ -n "$base" ] || continue
-    range="$base..$sha"
+    range="${base:+$base..}$sha"
   else
     range="$rsha..$sha"
   fi
@@ -128,7 +128,7 @@ echo "installed:"
 echo "  $hooks/pre-commit   — blocks agent-tooling and credential paths, secrets and unformatted Go in the staged changes"
 echo "  $hooks/commit-msg   — blocks AI attribution trailers"
 echo "  $hooks/pre-push     — re-checks every commit being pushed: paths, secrets, trailers, signatures, gofmt, and that the local go is CI's pinned toolchain"
-command -v gitleaks >/dev/null 2>&1 || echo "  NOTE: gitleaks is not installed; pre-push will refuse until it is (go install github.com/zricethezav/gitleaks/v8@latest)"
+command -v gitleaks >/dev/null 2>&1 || echo "  NOTE: gitleaks is not installed; pre-push will refuse until it is (go install github.com/zricethezav/gitleaks/v8@v8.30.1)"
 echo
 echo "All are bypassable with --no-verify, deliberately: a hook that cannot be"
 echo "overridden gets deleted the first time it is wrong. The point is to make"
