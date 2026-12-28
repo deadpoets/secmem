@@ -240,7 +240,7 @@ type Option func(*config)
 // "%" or, as in a URL, with "%25": "[fe80::1%eth0]" and "[fe80::1%25eth0]" are
 // the same entry. "[fe80::1%251]" is therefore zone 1, not zone 251. The Host
 // field of a parsed URL has the zone without the "25": for an address with a zone
-// pass (&url.URL{Scheme: u.Scheme, Host: u.Host}).String() instead. Names are
+// pass the URL as it was written instead, without its path. Names are
 // compared as written, except that the case of the letters A to Z does not
 // matter; there are no wildcards, and an entry does not cover subdomains.
 //
@@ -487,6 +487,26 @@ func parseHostEntry(entry string) (hostEntry, error) {
 	e.port = port
 	e.raw = entry
 	return e, nil
+}
+
+// escapeZone returns the Host field of a parsed URL with an IPv6 zone in the form
+// parseHostEntry reads. [net/url.URL.String] would escape letters outside ASCII
+// too, in names as well, and those are written as they are in an entry.
+func escapeZone(host string) string {
+	start, end := strings.IndexByte(host, '%'), strings.LastIndexByte(host, ']')
+	if !strings.HasPrefix(host, "[") || start < 0 || end < start {
+		return host
+	}
+	var b strings.Builder
+	b.WriteString(host[:start] + "%25")
+	for _, c := range []byte(host[start+1 : end]) {
+		if c < utf8.RuneSelf && notInHostName(rune(c)) {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String() + host[end:]
 }
 
 // notInHostName reports whether c is an ASCII character that no host name has.
@@ -781,8 +801,7 @@ func (t *Transport) admit(req *http.Request) (bool, error) {
 	case !schemeAdmitted:
 		return false, ErrInsecureScheme
 	}
-	// String escapes a zone, and an entry is read in that form.
-	target := (&url.URL{Scheme: scheme, Host: u.Host}).String()
+	target := scheme + "://" + escapeZone(u.Host)
 	return false, fmt.Errorf("%w: it is for %s and WithHosts has only %s; add WithHosts(%q) to send the credential there",
 		ErrHostMismatch, target, strings.Join(named, ", "), target)
 }

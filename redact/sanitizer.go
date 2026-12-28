@@ -55,6 +55,8 @@
 //     the second and later words of an unquoted value (`password: correct
 //     horse`, a struct printed with %+v), and in a Cookie line the cookies after
 //     an unquoted value with a space;
+//     what follows null, true or false and a ",", "}" or "]" after a quoted key
+//     (`"password":true,SECRET`), which is taken for the next field of JSON;
 //     a list inside a list, or a list element that contains "]", past the
 //     first "]";
 //     a DSN with no scheme (`user:pw@tcp(db:3306)/x`), a printed
@@ -503,7 +505,10 @@ const pluralValue = `(?:` + quotedValue + `|` + bracketedValue + `\S*|(?:[^\s0-9
 // credValue it stops at the punctuation after the literal: compact JSON has no
 // space there, and the fields that follow would go too. A value that only starts
 // like a literal is taken whole.
-const jsonLiteral = `\\?"` + credGap + `:` + credGap + `(?:null|true|false)(?:[^\s,}\]]\S*)?`
+const (
+	literalStart = `\\?"` + credGap + `:` + credGap + `(?:null|true|false)`
+	jsonLiteral  = literalStart + `(?:[^\s,}\]]\S*)?`
+)
 
 // credRe builds the matcher for one key=value credential field. names is a
 // regex fragment for the key name(s), plurals one for their plural forms, or "";
@@ -556,9 +561,18 @@ const (
 	// comma in it. What follows the closing quote is taken along.
 	cookiePair = `(?:[^\s;="]+=\\?"[^";]*"[^\s;]*|[^\s;]+)`
 
+	// literalCookie is [jsonLiteral] for a value that can go on after a space:
+	// "true" may only be how the name of the first cookie begins.
+	literalCookie = literalStart + `(?:[^\s;,}\]="]*=\\?"[^";]*"[^\s;]*|[^\s;,}\]][^\s;]*)?(?:;\s*` + cookiePair + `)*`
+
 	// authParam is one name=value of an Authorization scheme that has several,
 	// such as Digest.
 	authParam = `[a-z0-9_*-]+[ \t]*=[ \t]*(?:"(?:[^"\\]|(?s:\\.))*(?:"|\\?$)|[^\s,"]*)`
+
+	// literalAuth is the same for Authorization, where "true" may be how the scheme
+	// begins.
+	literalAuth = literalStart + `(?:[a-z0-9_-]*\s+` + authParam + `(?:\s*,\s*` + authParam + `)*\S*` +
+		`|[a-z0-9_-]*\s+\S+|[^\s,}\]]\S*)?`
 )
 
 // queryValue is the value of a URL query parameter. A backslash belongs to it
@@ -583,11 +597,11 @@ var (
 	// bracketed value is consumed to its closing bracket: that is how fmt prints
 	// an http.Header (map[Authorization:[Bearer x]]) and how JSON encodes one
 	// (["Bearer x"]).
-	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + `(?:` + jsonLiteral + `|` + credSep +
+	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + `(?:` + literalAuth + `|` + credSep +
 		`(?:` + quotedValue + `|` + bracketedValue +
 		`|[a-z0-9_-]+\s+` + authParam + `(?:\s*,\s*` + authParam + `)*\S*` +
 		`|(?:[a-z0-9_-]+\s+)?\S+))`)
-	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + `(?:` + jsonLiteral + `|` + credSep +
+	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + `(?:` + literalCookie + `|` + credSep +
 		`(?:` + quotedValue + `|` + bracketedValue + `\S*|` + cookiePair + `(?:;\s*` + cookiePair + `)*))`)
 	// userinfo password: scheme://user:PASSWORD@host. Group 1 (scheme, user
 	// and the colon) is re-emitted by the tag so the URL stays readable. The

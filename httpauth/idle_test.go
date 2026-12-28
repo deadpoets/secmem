@@ -88,12 +88,17 @@ func TestCloseIdleConnections_WhichBase(t *testing.T) {
 	}
 }
 
-// The error for a refused request names the entry that would admit it. With a
-// zone, that entry has to be spelled as an entry is read.
-func TestHosts_SuggestedEntryAdmitsAZone(t *testing.T) {
+// The error for a refused request names the entry that would admit it. A zone and
+// a name outside ASCII have to be spelled as an entry is read.
+func TestHosts_SuggestedEntryAdmitsTheRequest(t *testing.T) {
 	t.Parallel()
 	tok := newToken(t, []byte("tok"))
-	for _, host := range []string{"[fe80::1%25251]", "[fe80::1%25Ethernet%202]"} { // zones "251" and "Ethernet 2"
+	for _, host := range []string{
+		"[fe80::1%25251]", // zone "251"
+		"[fe80::1%25Ethernet%202]",
+		"[fe80::1%25é%2C]",
+		"[::1]", "bücher.example", "api.example.com",
+	} {
 		target := "https://" + host + ":8443/"
 		err := do(t, mustNew(t)(httpauth.NewBearer(tok, httpauth.WithHosts(host), httpauth.WithBase(&seenBase{}))), target)
 		if !errors.Is(err, httpauth.ErrHostMismatch) {

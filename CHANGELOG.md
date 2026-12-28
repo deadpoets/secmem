@@ -172,7 +172,7 @@ sigma.
   before. If your entry has a numeric zone that starts with 25, write it with `%25`:
   `[fe80::1%251]` is now zone 1, and zone 251 is `[fe80::1%25251]`. The `Host` field of
   a parsed URL has the zone without the `25`, so for an address with a zone pass the
-  whole URL: `(&url.URL{Scheme: u.Scheme, Host: u.Host}).String()`.
+  URL as it was written instead, without its path.
 - `redact.Handler` marks a value that it cuts at 64 KiB with `[REDACTED:truncated]`, and
   drops the token that the cut falls inside. Part of a token could stay, with no sign of
   the cut. This shows only if `WithMaxLen` is off or above 64 KiB. A value that is one
@@ -266,7 +266,8 @@ sigma.
   field with an email address, lost everything between the two, and `null`, `true` or
   `false` under a credential key took the fields after it along. In return, a URL
   password with a double quote followed directly by `,`, `:`, `}` or `]` is no longer
-  recognised; the package documentation lists this.
+  recognised, and a credential that begins with `true,` stays from the comma on if it is
+  unquoted and its key is quoted; the package documentation lists both.
 
 ### Added
 

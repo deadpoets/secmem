@@ -219,6 +219,11 @@ func TestSanitize_CompactJSONKeepsTheOtherFields(t *testing.T) {
 		// Only as a whole value.
 		{`"password":true-SECRET n=1`, `"[REDACTED:password_field] n=1`},
 		{`"password":nullSECRET n=1`, `"[REDACTED:password_field] n=1`},
+		{`"Cookie": trueid=1; sid=SECRET x`, `"[REDACTED:cookie_header] x`},
+		{`"Cookie": null; sid=SECRET x`, `"[REDACTED:cookie_header] x`},
+		{`"Cookie": true_id="a b"; sid=SECRET x`, `"[REDACTED:cookie_header] x`},
+		{`"Authorization": TrueLayer SECRET x`, `"[REDACTED:authorization_header] x`},
+		{`"Authorization": Falsex a="1", response="SECRET" x`, `"[REDACTED:authorization_header] x`},
 		{`password=true,SECRET n=1`, `[REDACTED:password_field] n=1`},
 	} {
 		if got := s.Sanitize(c.in); got != c.want {
