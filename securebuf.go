@@ -200,7 +200,9 @@ func (s *bufferState) region() secRegion { return s.regionRef.region() }
 // WARNING: raw is zeroed whether this call SUCCEEDS OR FAILS, so the plaintext
 // is not left in an ordinary heap slice either way. The caller must not reuse
 // raw afterwards; only raw itself is zeroed, not other copies of the secret the
-// caller holds. A retry after a failure therefore has nothing left to copy.
+// caller holds. So raw must not be a slice borrowed from another buffer: that
+// wipes the other buffer, which then holds a key of zeros. To copy a buffer, use
+// [NewEmptyBuffer] and [SecureBuffer.CopyIn]. A retry after a failure therefore has nothing left to copy.
 // For [ErrNoSecureMemory] a retry would not help: it depends only on the
 // platform and on [WithInsecureFallback], both knowable before the call — see
 // [Probe].
@@ -425,8 +427,8 @@ func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg confi
 // Do not retry on an error, and do not fail the operation the secret was used
 // for: nothing is left to destroy. Log it and look into it. [ErrCanaryViolation]
 // is a bug in this process that wrote out of bounds. [ErrIntegrity] means memory
-// changed while the buffer was sealed. An OS error can mean that the secret was
-// not wiped; the message then says that the region was released unwiped.
+// changed while the buffer was sealed. [ErrWipeFailed] means that the memory was
+// released without the wipe.
 func (s *SecureBuffer) Destroy() error {
 	if s == nil || s.bufferState == nil {
 		return nil

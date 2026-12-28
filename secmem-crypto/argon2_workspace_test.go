@@ -2,6 +2,7 @@ package secmemcrypto
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -318,6 +319,42 @@ func TestArgon2_DestroyNilAndZero(t *testing.T) {
 				}
 			case <-time.After(10 * time.Second):
 				t.Error("Destroy is blocked")
+			}
+		})
+	}
+}
+
+// TestArgon2_DeriveNilAndZero: a derivation on a nil or zero-value workspace or
+// pool is refused. A zero-value pool used to wait for ever.
+func TestArgon2_DeriveNilAndZero(t *testing.T) {
+	out, err := secmem.NewEmptyBuffer(32)
+	if err != nil {
+		t.Skipf("NewEmptyBuffer: %v", err)
+	}
+	defer func() { _ = out.Destroy() }()
+	password, salt := []byte("password"), []byte("0123456789abcdef")
+	params := Argon2Params{Time: 1, Memory: 64, Threads: 1}
+
+	var ws *Argon2Workspace
+	var pool *Argon2Pool
+	if n := pool.Len(); n != 0 {
+		t.Errorf("Len of a nil pool = %d", n)
+	}
+	if n := ws.Size(); n != 0 {
+		t.Errorf("Size of a nil workspace = %d", n)
+	}
+	type derive func(context.Context, []byte, []byte, Argon2Params, *secmem.SecureBuffer) error
+	for name, fn := range map[string]derive{
+		"nil workspace":  ws.DeriveContext,
+		"zero workspace": new(Argon2Workspace).DeriveContext,
+		"nil pool":       pool.DeriveContext,
+		"zero pool":      new(Argon2Pool).DeriveContext,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := fn(ctx, password, salt, params, out); !errors.Is(err, secmem.ErrDestroyed) {
+				t.Errorf("got %v, want an error matching ErrDestroyed", err)
 			}
 		})
 	}

@@ -385,7 +385,7 @@ func TestSealKeyring_PrekeyOnPagesLargerThanItself(t *testing.T) {
 	if len(k.region.inner) <= sealPrekeyLen {
 		t.Fatalf("region is %d bytes; the test needs it longer than the %d-byte prekey", len(k.region.inner), sealPrekeyLen)
 	}
-	err = k.withPrekey(func(prekey []byte, _ uint64) error {
+	err = k.withPrekey(0, func(prekey []byte, _ uint64) error {
 		if len(prekey) != sealPrekeyLen {
 			t.Errorf("prekey is %d bytes, want %d whatever the page size", len(prekey), sealPrekeyLen)
 		}

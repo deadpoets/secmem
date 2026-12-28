@@ -313,7 +313,7 @@ var releaseTestHook atomic.Pointer[func(secRegion)]
 // mark such a region wiped — that flag would make every mutator refuse a
 // secret that is still there and, worse, tell ArenaSlot.Release that a
 // read-only slab had been made writable when it is still PROT_READ.
-var errWipeSkipped = errors.New("secmem: janitor: write access could not be restored; region left as it was, unwiped")
+var errWipeSkipped = fmt.Errorf("%w: janitor could not restore write access; region left as it was", ErrWipeFailed)
 
 // wipeAndFree wipes one mapping and, when unmap is true, releases it. When
 // lockHeld is false, it first acquires the region's exclusive lock to block
@@ -360,7 +360,7 @@ func wipeAndFree(region janitorRegion, lockHeld, unmap bool) error {
 		if !unmap {
 			return fmt.Errorf("%w: %w", errWipeSkipped, err)
 		}
-		werr := fmt.Errorf("secmem: janitor: restoring write access failed, region released unwiped: %w", err)
+		werr := fmt.Errorf("%w: janitor could not restore write access; region released: %w", ErrWipeFailed, err)
 		// The advice needs no write access, so it is the one step that can
 		// still run. Be precise about what it is worth, per tier: on an anon
 		// mapping it drops the frames now instead of at the munmap below,
@@ -678,8 +678,8 @@ func (j *janitor) wipeAllInPlace() error {
 //     region is wiped exactly once per call.
 //
 //   - The error joins what the passes found: [ErrCanaryViolation] for a region
-//     whose canary slack was overwritten, and an error for any region whose
-//     write access could not be restored and so was left unwiped. Neither
+//     whose canary slack was overwritten, and [ErrWipeFailed] for any region
+//     whose write access could not be restored and so was left unwiped. Neither
 //     stops the wipe of any other region. A sealed buffer is wiped without
 //     checking its canary or its seal tag, so an overwrite there is not
 //     reported.

@@ -49,12 +49,24 @@ const redacted = "[REDACTED]"
 // UnmarshalJSON passes the bytes between the quotes to [NewSecret]: those are
 // bytes of the document itself, and NewSecret wipes them there. The example
 // for NewSecret shows it.
+//
+// Two Secrets cannot be compared with ==, and a Secret cannot be a map key: that
+// would compare which buffer they share and never the contents. The same holds for
+// a struct with a Secret in it. Through an interface such code still compiles, and
+// panics when it runs: a key in a map[any]T or a [sync.Map], == on two any values,
+// [log/slog.Value.Equal]. Use [Secret.ConstantTimeEqual].
+//
+// s.Buffer().IsDestroyed() reports that a Secret cannot be used. That is true for
+// the zero value, and also after Destroy and [WipeAllSecrets]. To tell "never set"
+// from those, keep a *Secret or a bool.
 type Secret struct {
+	_   [0]func() // disallow ==; first, because at the end it would add padding
 	buf *SecureBuffer
 }
 
 // NewSecret copies b into hardened memory and returns the Secret. b is wiped
-// after the copy (defense-in-depth) — the caller must not reuse it.
+// after the copy (defense-in-depth) — the caller must not reuse it, and it must
+// not be a slice borrowed from a buffer that is still needed.
 //
 // As with [NewBuffer], b is wiped whether this call succeeds or fails.
 //

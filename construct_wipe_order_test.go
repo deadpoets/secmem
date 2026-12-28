@@ -101,7 +101,7 @@ func TestSealPrekey_WipeWhileItIsProtected(t *testing.T) {
 	}
 	// The wipe was waiting for the lock, so the prekey is gone by the time a
 	// borrow gets it, or the borrow replaces it first. Never a zero prekey.
-	err = k.withPrekey(func(prekey []byte, _ uint64) error {
+	err = k.withPrekey(0, func(prekey []byte, _ uint64) error {
 		if firstNonZero(prekey) < 0 {
 			t.Error("withPrekey handed out a wiped prekey")
 		}
@@ -124,7 +124,7 @@ func TestSealPrekey_WipeBeforeItIsFilled(t *testing.T) {
 		t.Error("a prekey region that was wiped before it was filled is in use")
 	}
 	// The next use makes a new one.
-	if err := k.withPrekey(func([]byte, uint64) error { return nil }); err != nil {
+	if err := k.withPrekey(0, func([]byte, uint64) error { return nil }); err != nil {
 		skipIfLockRefused(t, err)
 		t.Errorf("withPrekey after the wipe: %v", err)
 	}

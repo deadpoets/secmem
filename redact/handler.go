@@ -86,10 +86,10 @@ import (
 //     an unexported pointer. A defined type over such a struct ("type mine
 //     secmem.SecureBuffer") has none of its methods and is walked like any
 //     other struct; for secmem's types that shows "<ptr>", because they hold
-//     their state behind an unexported pointer. The rendered text has a fixed
-//     maximum size. The work has not: a single value or map key is formatted in
-//     full before it is cut, so a map with many large struct keys is slow and
-//     allocates a lot.
+//     their state behind an unexported pointer. The rendered text is cut at
+//     64 KiB, as [WithMaxLen] describes. The work has no such limit: a single
+//     value or map key is formatted in full before it is cut, so a map with many
+//     large struct keys is slow and allocates a lot.
 //
 // Same honesty caveat as the package: this reduces blast radius, it does not
 // guarantee no secret ever escapes. What it does not catch: a secret in an
@@ -127,7 +127,9 @@ func WithSensitiveKeys(keys ...string) HandlerOption {
 
 // WithoutDefaultSensitiveKeys drops [DefaultSensitiveKeys] so that only keys
 // added with [WithSensitiveKeys] are redacted by key. Value-based
-// sanitization is unaffected.
+// sanitization is unaffected. Adding the default keys back with
+// WithSensitiveKeys is not the same as keeping them: numbers and bools under the
+// plurals, such as "total_tokens", are then redacted too.
 func WithoutDefaultSensitiveKeys() HandlerOption {
 	return func(c *handlerConfig) { c.noDefaults = true }
 }
@@ -343,7 +345,8 @@ func appendPath(path, comps []string) []string {
 // so a single []byte, String() or MarshalText result larger than the cap is
 // cut too, and every loop over members stops once the cap is passed, so the
 // names of a great many small members are bounded as well. The overshoot is
-// at most one struct field name and a few delimiters.
+// at most one byte of data, one struct field name and a few delimiters, and
+// [Handler.render] takes it off again.
 const renderCap = 1 << 16
 
 // maxRenderDepth bounds pointer and container nesting, which also breaks
@@ -354,13 +357,15 @@ const maxRenderDepth = 8
 // through an unexported field whose type renders itself (see selfRendering).
 const unexportedTag = "[REDACTED:unexported]"
 
-// capWriter is the builder behind an io.Writer that discards everything past
-// renderCap. It reports the full length written so fmt never sees an error.
+// capWriter is the builder behind an io.Writer that keeps one byte past
+// renderCap and discards the rest. That byte says that something was cut, and
+// whether the cut is inside a token. It reports the full length written so fmt
+// never sees an error.
 type capWriter struct{ b *strings.Builder }
 
 func (w capWriter) Write(p []byte) (int, error) {
 	n := len(p)
-	if room := renderCap - w.b.Len(); room > 0 {
+	if room := renderCap + 1 - w.b.Len(); room > 0 {
 		if len(p) > room {
 			p = p[:room]
 		}
@@ -372,7 +377,7 @@ func (w capWriter) Write(p []byte) (int, error) {
 // WriteString is Write for a string, without the conversion.
 func (w capWriter) WriteString(s string) (int, error) {
 	n := len(s)
-	if room := renderCap - w.b.Len(); room > 0 {
+	if room := renderCap + 1 - w.b.Len(); room > 0 {
 		if len(s) > room {
 			s = s[:room]
 		}
@@ -449,11 +454,14 @@ func selfRendering(t reflect.Type) bool {
 // render produces a %+v-like text form of v with the key set applied to
 // struct field names and map keys (as components appended to path), []byte
 // treated as text, and a value's own rendering methods honoured (see
-// renderByMethod). The result is meant for the Sanitizer, not for
-// round-tripping.
+// renderByMethod). A result past renderCap is cut there as the Sanitizer cuts a
+// message. It is meant for the Sanitizer, not for round-tripping.
 func (h *Handler) render(v any, path []string) string {
 	var b strings.Builder
 	h.renderValue(&b, reflect.ValueOf(v), path, 0)
+	if b.Len() > renderCap {
+		return cutText(b.String(), renderCap)
+	}
 	return b.String()
 }
 
@@ -634,6 +642,7 @@ const binaryTag = "[REDACTED:binary]"
 // and each printable one stay where it is, over a third of a random key. Valid
 // text with control characters is still text: the Sanitizer replaces those.
 func writeBytes(w capWriter, b []byte) {
+	all := b
 	if len(b) > renderCap {
 		// The cut may fall inside a character. Drop the part of it that is
 		// left, so that it does not make text look like binary.
@@ -651,7 +660,7 @@ func writeBytes(w capWriter, b []byte) {
 		w.b.WriteString(binaryTag)
 		return
 	}
-	_, _ = w.Write(b)
+	_, _ = w.Write(all)
 }
 
 // byteView returns the bytes of rv, a slice or array of a uint8 kind, without
@@ -676,15 +685,34 @@ func byteView(rv reflect.Value) []byte {
 // — Format, Error, String — followed by what the encoders honour, MarshalText
 // and MarshalJSON, and last GoString. A
 // value that has any of them is never walked, even when the method fails.
+//
+// slog's own Value and Attr come before all of these. Their String would print
+// what a LogValuer inside hides, and an Attr has a key to check.
 func (h *Handler) renderByMethod(b *strings.Builder, rv reflect.Value, x any, path []string, depth int) bool {
 	w := capWriter{b}
 	switch x := x.(type) {
+	case slog.Value:
+		h.renderLogValue(b, x, path, depth+1)
+	case *slog.Value:
+		if x == nil {
+			b.WriteString("<nil>")
+			break
+		}
+		h.renderLogValue(b, *x, path, depth+1)
+	case slog.Attr:
+		h.renderAttr(b, x, path, depth)
+	case *slog.Attr:
+		if x == nil {
+			b.WriteString("<nil>")
+			break
+		}
+		h.renderAttr(b, *x, path, depth)
 	case slog.LogValuer:
 		// Resolved here as slog resolves one at the attribute level, so the
 		// type's chosen log form stands in for it at any depth.
 		var v slog.Value
 		if callGuarded(b, rv, func() { v = x.LogValue() }) {
-			h.renderLogValue(b, v.Resolve(), path, depth+1)
+			h.renderLogValue(b, v, path, depth+1)
 		}
 	case fmt.Formatter, error, fmt.Stringer:
 		// Through fmt rather than a direct call, because fmt recovers a
@@ -732,6 +760,10 @@ func (h *Handler) renderLogValue(b *strings.Builder, v slog.Value, path []string
 		return
 	}
 	switch v.Kind() {
+	case slog.KindLogValuer:
+		// Not v.Resolve: it turns a panic into an error that holds a stack trace.
+		x := v.LogValuer()
+		h.renderByMethod(b, reflect.ValueOf(x), x, path, depth)
 	case slog.KindAny:
 		h.renderValue(b, reflect.ValueOf(v.Any()), path, depth)
 	case slog.KindGroup:
@@ -743,20 +775,26 @@ func (h *Handler) renderLogValue(b *strings.Builder, v slog.Value, path []string
 			if i > 0 {
 				b.WriteByte(' ')
 			}
-			_, _ = capWriter{b}.WriteString(a.Key)
-			b.WriteByte('=')
-			comps := splitKey(a.Key)
-			full := appendPath(path, comps)
-			if h.keys.match(full, len(comps), isCountValue(a.Value)) {
-				b.WriteString(keyTag)
-				continue
-			}
-			h.renderLogValue(b, a.Value.Resolve(), full, depth+1)
+			h.renderAttr(b, a, path, depth)
 		}
 		b.WriteByte(']')
 	default:
 		_, _ = fmt.Fprint(capWriter{b}, v)
 	}
+}
+
+// renderAttr renders a as slog's "k=v", redacting the value wholesale when the
+// key, as components on top of path, is sensitive.
+func (h *Handler) renderAttr(b *strings.Builder, a slog.Attr, path []string, depth int) {
+	_, _ = capWriter{b}.WriteString(a.Key)
+	b.WriteByte('=')
+	comps := splitKey(a.Key)
+	full := appendPath(path, comps)
+	if h.keys.match(full, len(comps), isCountValue(a.Value)) {
+		b.WriteString(keyTag)
+		return
+	}
+	h.renderLogValue(b, a.Value, full, depth+1)
 }
 
 // renderField renders a named member (struct field or map entry), redacting
