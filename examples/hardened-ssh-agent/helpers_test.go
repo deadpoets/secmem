@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"io"
@@ -13,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/deadpoets/secmem"
 )
 
 // testLogger discards output; the tests assert behavior, not log lines.
@@ -112,3 +115,26 @@ func rawRequest(t *testing.T, conn net.Conn, msg []byte, wait time.Duration) ([]
 // SSH_AGENTC_REQUEST_IDENTITIES, whose reply on an empty keyring is a
 // five-byte SSH_AGENT_IDENTITIES_ANSWER with a count of zero.
 var requestIdentities = []byte{agentcRequestIdentities}
+
+// needBuffers skips the test where n secure buffers cannot be locked at once,
+// which is a limit of the machine and not a fault of the agent.
+func needBuffers(t *testing.T, n int) {
+	t.Helper()
+	for range n {
+		b, err := secmem.NewEmptyBuffer(ed25519.SeedSize)
+		if err != nil {
+			t.Skipf("NewEmptyBuffer: %v", err)
+		}
+		defer func() { _ = b.Destroy() }()
+	}
+}
+
+// ed25519Request is a parsed add of a new Ed25519 key.
+func ed25519Request(t *testing.T, comment string, lifetimeSecs uint32) *addIdentityRequest {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	return &addIdentityRequest{keyType: []byte("ssh-ed25519"), edPub: pub, edSeed: priv.Seed(), comment: comment, lifetimeSecs: lifetimeSecs}
+}
