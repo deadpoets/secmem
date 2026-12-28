@@ -3,6 +3,8 @@
 #
 #   bash .github/scripts/check-commits.sh <range>     e.g. origin/main..HEAD
 #
+# A single commit instead of a range means its whole history.
+#
 # The pre-push hook (install-hooks.sh) runs this on exactly the commits a push
 # would publish. Every check reads git objects, never the working
 # tree, so it gives the same answer whichever branch is checked out — a push of
@@ -28,6 +30,10 @@ set -uo pipefail
 range=${1:?usage: check-commits.sh <range>}
 cd "$(git rev-parse --show-toplevel)" || exit 2
 tip=${range##*..}
+case $range in
+  *..*) diffrange=$range ;;
+  *) diffrange="$(git hash-object -t tree --stdin </dev/null)..$tip" ;; # from the empty tree
+esac
 fail=0
 say() { printf 'check-commits: %s\n' "$*" >&2; }
 
@@ -48,7 +54,7 @@ commits=$(git rev-list --no-merges "$range" $published) || exit 2
 blocked=$(printf '%s\n' "$all" |
   git diff-tree --stdin --root -r -c --no-commit-id --name-only --no-renames --diff-filter=ACMR -z |
   tr '\0' '\n' | sort -u | grep -E \
-  '(^|/)\.(claude|codex|continue|cursor|opencode)/|(^|/)\.mcp\.json$|(^|/)(CLAUDE|AGENT|AGENTS|GEMINI)\.md$|(^|/)\.(cursorrules|clinerules|windsurfrules|roomodes)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_ecdsa|id_ed25519)|\.(pem|key|p12|pfx)$|(^|/)(credentials|kubeconfig|\.netrc)$' \
+  '(^|/)\.(claude|codex|continue|cursor|opencode|amazonq|augment|devin|goose|junie|kiro|qodo|roo|specstory|tabnine|zed)/|(^|/)\.aider|(^|/)\.github/(instructions|prompts)/|(^|/)\.github/copilot-instructions\.md$|(^|/)\.mcp\.json$|(^|/)(CLAUDE|CLAUDE\.local|AGENT|AGENTS|GEMINI|replit)\.md$|(^|/)\.(cursorrules|clinerules|windsurfrules|roomodes)$|(^|/)\.env($|\.)|(^|/)(id_rsa|id_ecdsa|id_ed25519)|\.(pem|key|p12|pfx)$|(^|/)(credentials|kubeconfig|\.netrc)$' \
   || true)
 if [ -n "$blocked" ]; then
   say "agent-tooling or credential paths in the range:"
@@ -72,7 +78,7 @@ elif command -v gitleaks >/dev/null 2>&1; then
   fi
 else
   say "gitleaks is not installed, so the range was NOT scanned for secrets."
-  say "  go install github.com/zricethezav/gitleaks/v8@latest"
+  say "  go install github.com/zricethezav/gitleaks/v8@v8.30.1"
   fail=1
 fi
 
@@ -98,7 +104,7 @@ if command -v gofmt >/dev/null 2>&1; then
       say "not gofmt-clean at the tip: $f"
       fail=1
     fi
-  done < <(git diff --name-only --diff-filter=ACMR "$range" -- '*.go')
+  done < <(git diff --name-only --diff-filter=ACMR "$diffrange" -- '*.go')
 else
   say "gofmt not found; formatting was not checked"
 fi

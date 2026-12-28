@@ -20,10 +20,16 @@
 // starting with '#' are ignored. An entry that never skipped is reported as
 // a note so stale entries do not accumulate; it is not an error.
 //
-// Exit status is non-zero when a skip is not allowlisted, when any test or
-// package failed (so a failure is never lost behind the audit's own verdict),
-// or when no test events arrived at all — an empty pipe is a broken pipe,
-// not a clean run.
+// -require takes space-separated regular expressions; each must match the name
+// of at least one top-level test that passed. A lane that selects its proofs
+// by name uses it, because `go test -run` drops a renamed test silently as long
+// as another name still matches.
+//
+// Exit status is non-zero when a skip is not allowlisted, when a -require
+// pattern matched no passing test, when a test started and never reported a
+// result, when any test or package failed (so a failure is never lost behind
+// the audit's own verdict), or when no test events arrived at all — an empty
+// pipe is a broken pipe, not a clean run.
 package main
 
 import (
@@ -33,8 +39,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -126,6 +134,36 @@ type result struct {
 	nonJSON  int      // lines on stdin that were not test2json records
 	disallow []skip
 	packages map[string]bool // packages that produced any event
+	passed   []string        // names of top-level tests that passed
+	running  map[string]bool // "pkg Test" started and not yet finished
+}
+
+// parseRequire compiles the space-separated patterns of -require.
+func parseRequire(list string) ([]*regexp.Regexp, error) {
+	var out []*regexp.Regexp
+	for _, p := range strings.Fields(list) {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, re)
+	}
+	return out, nil
+}
+
+// checkRequired returns an error naming the patterns that match no passing
+// top-level test, or nil.
+func (res *result) checkRequired(patterns []*regexp.Regexp) error {
+	var missing []string
+	for _, p := range patterns {
+		if !slices.ContainsFunc(res.passed, p.MatchString) {
+			missing = append(missing, p.String())
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("skipaudit: no passing test matched: %s (renamed, or no longer built here?)", strings.Join(missing, ", "))
 }
 
 // audit reads events from r, echoes test output to out, and returns what it
@@ -133,7 +171,7 @@ type result struct {
 // record is passed through, because `go test -json` itself emits build
 // errors as plain text.
 func audit(r io.Reader, out io.Writer, al *allowlist) (*result, error) {
-	res := &result{packages: map[string]bool{}}
+	res := &result{packages: map[string]bool{}, running: map[string]bool{}}
 	// The reason a test skipped is printed as an output line BEFORE the skip
 	// event, so remember the last reason-shaped line per test.
 	lastReason := map[string]string{}
@@ -151,6 +189,14 @@ func audit(r io.Reader, out io.Writer, al *allowlist) (*result, error) {
 		}
 		if e.Package != "" {
 			res.packages[e.Package] = true
+		}
+		if e.Test != "" {
+			switch e.Action {
+			case "run":
+				res.running[key(e)] = true
+			case "pass", "fail", "skip":
+				delete(res.running, key(e))
+			}
 		}
 		switch e.Action {
 		case "output", "build-output":
@@ -173,6 +219,9 @@ func audit(r io.Reader, out io.Writer, al *allowlist) (*result, error) {
 		case "pass":
 			if e.Test != "" {
 				res.events++
+				if !strings.Contains(e.Test, "/") {
+					res.passed = append(res.passed, e.Test)
+				}
 			}
 		case "fail", "build-fail":
 			if e.Test != "" {
@@ -227,12 +276,23 @@ func report(res *result, al *allowlist, out io.Writer) error {
 		}
 		errs = append(errs, fmt.Errorf("skipaudit: %d skip(s) not on the allowlist: %s", len(res.disallow), strings.Join(names, ", ")))
 	}
+	if len(res.running) > 0 {
+		names := slices.Sorted(maps.Keys(res.running))
+		errs = append(errs, fmt.Errorf("skipaudit: %d test(s) started and never finished: %s", len(names), strings.Join(names, ", ")))
+	}
 	return errors.Join(errs...)
 }
 
 func main() {
 	allowPath := flag.String("allow", "", "allowlist file of expected skips (\"<import path> <test name>\" per line)")
+	require := flag.String("require", "", "space-separated regular expressions; each must match a top-level test that passed")
 	flag.Parse()
+
+	required, err := parseRequire(*require)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "skipaudit: -require:", err)
+		os.Exit(2)
+	}
 
 	var al *allowlist
 	if *allowPath != "" {
@@ -254,7 +314,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "skipaudit:", err)
 		os.Exit(2)
 	}
-	if err := report(res, al, os.Stdout); err != nil {
+	if err := errors.Join(report(res, al, os.Stdout), res.checkRequired(required)); err != nil {
 		_, _ = fmt.Fprintln(os.Stdout, err)
 		os.Exit(1)
 	}

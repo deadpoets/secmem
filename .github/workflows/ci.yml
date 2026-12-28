@@ -3,9 +3,9 @@ name: CI
 # Three published Go modules live in this repo: the core (repo root),
 # secmem-crypto/, and the secmem-lint analyzer. Go's ./... pattern does not
 # cross module boundaries, so the library jobs run their steps once per
-# library module — job names stay stable for branch protection. secmem-lint
-# has its own job, which also dogfoods the analyzer over the two library
-# modules.
+# library module — job names stay stable, because branch protection and the
+# ruleset on main both name them. secmem-lint has its own job, which also
+# dogfoods the analyzer over the two library modules.
 #
 # secmem-crypto's go.mod requires the released secmem tag (no replace directive,
 # so the module is consumable outside this checkout). In-repo, every Go job runs
@@ -70,10 +70,11 @@ jobs:
   # that runs a proof therefore goes through internal/skipaudit: `go test
   # -json` piped into the audit, which prints each skipped test with its
   # reason and fails the job on any skip that is not on the lane's allowlist
-  # (.github/skip-allowlist/), on any failure, and when no test ran at all —
-  # so a test renamed out from under a -run pattern fails instead of passing
-  # as "no tests to run". Audited, via ./.github/actions/test-audited: every
-  # test step of test, test-arm64-linux, test-runtimesecret, test-386-linux,
+  # (.github/skip-allowlist/), on any failure, on a test that never finished,
+  # and when no test ran at all. `go test -run` drops a renamed test silently
+  # while another name still matches, so a step that selects its tests by name
+  # also lists them under `require`, and fails when one of those did not pass.
+  # Audited, via ./.github/actions/test-audited: every test step of test, test-arm64-linux, test-runtimesecret, test-386-linux,
   # test-noescape, test-residue and test-residue-windows. Audited by the same
   # program fed through test2json: test-root-linux, where only the test binary
   # may run under sudo. argon2-workspace-ran, run by test and test-arm64-linux,
@@ -127,6 +128,7 @@ jobs:
         with:
           allowlist: ${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'darwin' || 'windows' }}
           args: "-count=1 -run '^(TestScrub_ClearsGeneralPurposeRegisters|TestBorrowPaths_ClearRegistersOnReturn)$'"
+          require: "^TestScrub_ClearsGeneralPurposeRegisters$ ^TestBorrowPaths_ClearRegistersOnReturn$"
       - uses: ./.github/actions/test-audited
         with:
           working-directory: secmem-crypto
@@ -150,6 +152,7 @@ jobs:
         with:
           allowlist: linux
           args: "-count=1 -run '^(TestScrub_ClearsGeneralPurposeRegisters|TestBorrowPaths_ClearRegistersOnReturn)$'"
+          require: "^TestScrub_ClearsGeneralPurposeRegisters$ ^TestBorrowPaths_ClearRegistersOnReturn$"
       - uses: ./.github/actions/test-audited
         with:
           working-directory: secmem-crypto
@@ -187,6 +190,7 @@ jobs:
         with:
           allowlist: linux
           args: "-count=1 -run '^(TestScrub_ClearsGeneralPurposeRegisters|TestBorrowPaths_ClearRegistersOnReturn)$'"
+          require: "^TestScrub_ClearsGeneralPurposeRegisters$ ^TestBorrowPaths_ClearRegistersOnReturn$"
       - uses: ./.github/actions/test-audited
         with:
           working-directory: secmem-crypto
@@ -266,6 +270,7 @@ jobs:
         with:
           allowlist: ${{ runner.os == 'Linux' && 'linux' || 'windows' }}
           args: "-count=1 -run TestNoHeapEscape"
+          require: "^TestNoHeapEscape_HotPaths$ ^TestNoHeapEscape_Scrub$ ^TestNoHeapEscape_Seal$"
       # memlock: without -run the locked Argon2 workspace tests run here too,
       # and they skip under a hosted runner's default limit.
       - name: allocation proofs, whole suite without -race (secmem-crypto)
@@ -311,6 +316,7 @@ jobs:
           allowlist: linux-residue
           memlock: unlimited
           args: "-count=1 -run '^TestKeyResidue(_UnderCollections)?$'"
+          require: "^TestKeyResidue$ ^TestKeyResidue_UnderCollections$"
 
   # The same proof on windows/amd64, where the scan is a different mechanism:
   # every thread of the victim is suspended to freeze it, VirtualQueryEx and
@@ -337,6 +343,7 @@ jobs:
           working-directory: secmem-crypto
           allowlist: windows-residue
           args: "-count=1 -run '^(TestKeyResidue(_UnderCollections)?|TestResidueLockedPages_.*)$'"
+          require: "^TestKeyResidue$ ^TestKeyResidue_UnderCollections$ ^TestResidueLockedPages_Detected$ ^TestResidueLockedPages_SurvivesStackMove$"
 
   # The isolation proofs as ROOT. memfd_secret's claim is that the pages are
   # unreadable through /proc/<pid>/mem and process_vm_readv even by a reader
@@ -373,13 +380,25 @@ jobs:
           go test -c -o "$RUNNER_TEMP/secmem.test" .
           go build -o "$RUNNER_TEMP/skipaudit" ./internal/skipaudit
       - name: isolation, extraction and madvise proofs as root
+        env:
+          REQUIRE: >-
+            ^TestExternalExtraction_SecureBufferUnreadable$
+            ^TestExternalExtraction_SealedBufferIsCiphertext$
+            ^TestMemfdIsolation_HoldsOnSecretMapping$
+            ^TestMemfdSecret_PopulatedAtAllocation$
+            ^TestMemfdSecret_PopulateRefusalFallsThrough$
+            ^TestMadviseBeforeFree_DiscardsLockedAnonFrames$
+            ^TestMadviseBeforeFree_MemfdSecretZapsOnlyPageTables$
+            ^TestMadvise_AnonTierFlagsInForce$
+            ^TestMadvise_MemfdSecretTierFlagsInForce$
+            ^TestMadvise_UnmergeableInForce$
         run: |
           set -o pipefail
           echo "kernel $(uname -r); memfd_secret and ptrace as euid $(sudo id -u)"
           sudo "$RUNNER_TEMP/secmem.test" -test.v=test2json -test.count=1 \
               -test.run 'Extraction|Isolation|MemfdSecret|Madvise' \
             | go tool test2json -t -p github.com/deadpoets/secmem \
-            | "$RUNNER_TEMP/skipaudit" -allow .github/skip-allowlist/linux-root.txt
+            | "$RUNNER_TEMP/skipaudit" -allow .github/skip-allowlist/linux-root.txt -require "$REQUIRE"
 
   # The dependent modules against what is actually PUBLISHED. Every other Go
   # job runs under setup-workspace, which resolves secmem-crypto's core
@@ -389,7 +408,12 @@ jobs:
   # job checks it on every PR, with GOWORK=off and no go.work written, so the
   # module is built and tested exactly as a consumer would build it.
   # secmem-lint has no in-repo dependency, and is included so that stays true
-  # by test rather than by memory.
+  # by test rather than by memory. A replace directive would make this job test
+  # something nobody downloads, since a consumer's build ignores it.
+  #
+  # The one required check that is not in the ruleset, so it does not bind the
+  # maintainer's merges: when the published core is what is broken, only a core
+  # release can turn it green. release.sh makes the same exception.
   released-deps:
     runs-on: ubuntu-latest
     env:
@@ -399,6 +423,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
+      - name: no replace directive in a published module
+        run: |
+          for m in . secmem-crypto secmem-lint; do
+            mod=$(cd "$m" && go mod edit -json)
+            jq -e '.Replace == null' <<<"$mod" >/dev/null || { echo "::error::$m/go.mod has a replace directive"; exit 1; }
+          done
       - name: secmem-crypto against the released core tag
         working-directory: secmem-crypto
         run: |
@@ -669,23 +699,43 @@ jobs:
         working-directory: secmem-crypto
       - run: govulncheck ./...
         working-directory: secmem-lint
+      - run: govulncheck ./...
+        working-directory: examples
+        env:
+          GOWORK: "off" # not in the workspace
 
+  # gitleaks over every commit reachable from HEAD. For a pull request HEAD is
+  # the merge commit, so that is main's history plus all of the branch, however
+  # long; -m shows it what a merge commit itself brought in. Go verifies the
+  # download against the checksum database.
+  #
+  # A newer gitleaks can bring rules that flag old history, so a bump may need an
+  # allowlist entry. Bump it with the two scripts that name the same version
+  # (install-hooks.sh, check-commits.sh).
   secret-scan:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Named explicitly rather than left to auto-detection, so the scan
-          # cannot silently fall back to the default rules and start failing
-          # on redact's synthetic corpus again. See .gitleaks.toml.
-          GITLEAKS_CONFIG: ${{ github.workspace }}/.gitleaks.toml
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+      # gitleaks exits 0 with "no leaks found" when git itself fails, so an ERR
+      # line or a scan of no commits fails the step too. The config is named so
+      # the scan cannot fall back to the default rules. See .gitleaks.toml.
+      - name: scan every commit
+        shell: bash
+        run: |
+          test "$(git rev-parse --is-shallow-repository)" = false
+          "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --no-color \
+            --config .gitleaks.toml --log-opts="-m HEAD" . 2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
+          if grep -qE ' ERR | 0 commits scanned' "$RUNNER_TEMP/gitleaks.log" ||
+            ! grep -q ' commits scanned' "$RUNNER_TEMP/gitleaks.log"; then
+            echo "::error::gitleaks did not scan the history; see its log above"
+            exit 1
+          fi
 
   # gorelease compares each module's exported API with its newest release and
   # posts the report to the job summary. A break against a stable v1 release
@@ -701,16 +751,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
       - uses: ./.github/actions/setup-workspace
-      # Deliberately NOT pinned, unlike govulncheck above. golang.org/x/exp
-      # publishes no semantic tags at all — `go list -m -versions` returns an
-      # empty set — so the only thing to pin to is an opaque pseudo-version
-      # (v0.0.0-<date>-<sha>). A pin nobody can read, nobody will bump, and that
-      # rots invisibly is worse than an honest float: it looks like a control
-      # while being an unmaintained constant. The exposure it buys back is small
-      # and bounded — this job holds a read-only GITHUB_TOKEN on a public repo
-      # with zero repository secrets, and a broken gorelease fails this job loudly
-      # (see the script). Revisit if x/exp ever starts tagging.
-      - run: go install golang.org/x/exp/cmd/gorelease@latest
+      # Pinned to a pseudo-version, because golang.org/x/exp has no release tags:
+      # this tool decides a required check, so it changes only in a pull request.
+      # Dependabot does not see this line. To bump it, take the version from
+      # `go list -m golang.org/x/exp@latest`.
+      - run: go install golang.org/x/exp/cmd/gorelease@v0.0.0-20261221221335-b60be12c2001
       - name: core
         run: bash .github/scripts/apicompat.sh . ''
       - name: secmem-crypto
