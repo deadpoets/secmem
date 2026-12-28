@@ -6,9 +6,9 @@
 // the client's lifetime. That string sits on the garbage-collected heap —
 // unlocked, unwiped, in every core dump — for as long as the client lives,
 // which is usually the life of the process. A [Transport] keeps the credential
-// in a SecureBuffer instead and builds the header value per request, so that no
-// string is held between requests. The per-request copies still exist, and
-// some outlive the request: see below.
+// in a SecureBuffer instead and builds the header value per request, so it holds
+// no string between requests. net/http does keep copies of the value, on a
+// pooled connection for as long as that connection lives: see below.
 //
 // Usage:
 //
@@ -37,7 +37,14 @@
 // "https://host" entry, or with an "http://host" entry for one — and a
 // cleartext request to an admitted host fails with [ErrInsecureScheme]
 // rather than going out without the header, so the downgrade is visible
-// instead of a puzzling 401.
+// instead of a puzzling 401. A request whose URL has no scheme never gets the
+// credential, whatever was opted in.
+//
+// Two things the filter does not decide. It reads the request's URL.Host, which
+// is where the request goes, not its Host field: a request with another name in
+// Host carries the credential to the listed server, under that virtual host.
+// And a cleartext request sent through a proxy shows the credential to the
+// proxy as well as to the network.
 //
 // A Transport is immutable once constructed: its configuration is unexported
 // and fixed by the constructor, which validates it and fails closed on
@@ -65,18 +72,18 @@
 // the base transport lets go of that request.
 //
 // Out of reach entirely — copies net/http makes that this package can
-// neither wipe nor drop:
+// neither wipe nor drop. Destroying the token does not reach them either:
 //
 //   - The bytes written to the connection's bufio.Writer and to the TLS
 //     record buffer. Both are reused for the next request on the connection
-//     and overwritten then, not before.
+//     and overwritten then, as far as that request reaches, not before.
 //   - HTTP/2 HPACK state. The bundled http2 client hands every header field
 //     to the HPACK encoder without marking it Sensitive, so
 //     "authorization: Bearer …" is INSERTED INTO THE CONNECTION'S DYNAMIC
 //     TABLE (4 KB by default) and stays there until enough later fields
 //     evict it — on a pooled connection that can be the life of the
-//     process. The encoder's scratch buffer holds the encoded field until
-//     the next request on that connection overwrites it. [ForceHTTP1]
+//     process. The connection's buffers hold the encoded field as well, and a
+//     later request without the credential need not overwrite it. [ForceHTTP1]
 //     configures a base transport that never negotiates h2, for callers who
 //     want the shorter lifetime more than they want multiplexing.
 //   - The header-writer's pooled sorter. HTTP/1 header writing sorts the
@@ -88,8 +95,14 @@
 //     the sorter.
 //   - An [net/http/httptrace.ClientTrace] with WroteHeaderField set is handed
 //     the value as a string, and keeps whatever it keeps.
+//   - GODEBUG=http2debug=2 makes net/http write every header it sends over
+//     HTTP/2 to the standard logger, the credential included.
 //   - Anything a base transport that logs or caches requests keeps for
 //     itself.
+//
+// [net/http.Client.CloseIdleConnections], once the requests are done, drops the
+// copies that idle connections hold, so that the collector can reclaim them. It
+// does not wipe them: freed memory keeps its contents until it is reused.
 //
 // The package is stdlib + secmem only.
 package httpauth
@@ -144,13 +157,19 @@ var ErrNoHosts = errors.New("httpauth: no host filter: pass WithHosts, or WithAn
 
 // ErrInvalidConfig is returned, wrapped with the detail, by [NewBearer],
 // [NewHeader] and [NewBasic] for a configuration that cannot be used as
-// given: a header name that is not a valid HTTP field name, a prefix
-// containing CR, LF or NUL, a malformed host entry, or both [WithHosts] and
+// given: a header name that is not a valid HTTP field name or is one that
+// net/http does not send from a request's Header, a prefix containing CR, LF or NUL, a malformed host entry, or both [WithHosts] and
 // [WithAnyHost].
 var ErrInvalidConfig = errors.New("httpauth: invalid configuration")
 
 // defaultHeader is the header set when NewHeader is given an empty name.
 const defaultHeader = "Authorization"
+
+// notSentFromHeader are the fields net/http leaves out when it writes a
+// request's Header map, because it writes its own.
+//
+//nolint:gochecknoglobals // fixed table, read-only.
+var notSentFromHeader = [...]string{"Host", "Content-Length", "Transfer-Encoding", "Trailer"}
 
 // Transport is an [http.RoundTripper] that sets a credential header on each
 // request from a [secmem.SecureBuffer]. Construct one with [NewBearer],
@@ -208,8 +227,14 @@ type Option func(*config)
 // "api.example.com:443" admit the same https requests, and neither admits
 // "https://api.example.com:8443": list "api.example.com:8443" for that. An IPv6
 // address needs brackets, as in a URL: "[::1]:8443". Names are compared
-// case-insensitively and otherwise as written; there are no wildcards, and an
-// entry does not cover subdomains.
+// as written, except that the case of the letters A to Z does not matter; there
+// are no wildcards, and an entry does not cover subdomains.
+//
+// A name with letters outside ASCII admits only a URL that spells those letters
+// exactly as the entry does, upper and lower case included: Unicode case rules
+// treat some names as equal that DNS holds as two domains. The entry
+// does not match the "xn--" form of the name, nor the other way round. List
+// the "xn--" form, and use it in the URLs, to avoid the question.
 //
 // A request to a host that no entry names is forwarded to the base transport
 // without the credential, and the token is not read. A request to a host that
@@ -218,10 +243,12 @@ type Option func(*config)
 // look like a rejected one. The same holds for a listed name written with a
 // trailing dot, and a listed address written another way. To send requests to
 // another port of a listed host without the credential, use another client.
+// The host is the one in the request's URL; its Host field is not consulted.
 //
 // An entry may carry a scheme. "https://api.example.com" admits only https
 // requests to that host; "http://localhost:8080" admits only cleartext ones,
-// and is the per-host opt-in for them. A bare "api.example.com" admits https,
+// and is the per-host opt-in for them; if the base transport uses a proxy, that
+// proxy sees the credential too. A bare "api.example.com" admits https,
 // and http only with [WithInsecureHTTP]. A single trailing "/" is tolerated.
 // A cleartext request to a listed host fails with [ErrInsecureScheme] if no
 // entry for that host admits cleartext.
@@ -257,7 +284,8 @@ func WithAnyHost() Option {
 // carries a scheme: a host listed only as "https://host" still refuses
 // cleartext with [ErrInsecureScheme]. Without it, a plain http URL, or an
 // https→http redirect on an admitted host, fails with ErrInsecureScheme
-// instead of sending the token in cleartext. Prefer an "http://host" entry,
+// instead of sending the token in cleartext. A URL with no scheme at all is
+// refused with or without it. Prefer an "http://host" entry,
 // which opts in one host rather than all of them.
 func WithInsecureHTTP() Option {
 	return func(c *config) { c.insecure = true }
@@ -285,13 +313,20 @@ func NewBearer(token *secmem.SecureBuffer, opts ...Option) (*Transport, error) {
 // It fails with [ErrNoToken] for a nil token, [ErrNoHosts] without a host
 // decision, and an error wrapping [ErrInvalidConfig] for a header name that
 // is not an RFC 7230 token, a prefix containing CR, LF or NUL, or an invalid
-// option.
+// option. It also refuses Host, Content-Length, Transfer-Encoding and Trailer:
+// net/http takes those from other fields of the request and drops them from its
+// Header, so the credential would never be sent.
 func NewHeader(header, prefix string, token *secmem.SecureBuffer, opts ...Option) (*Transport, error) {
 	if header == "" {
 		header = defaultHeader
 	}
 	if !validFieldName(header) {
 		return nil, fmt.Errorf("%w: header name %q is not a valid HTTP field name", ErrInvalidConfig, header)
+	}
+	for _, h := range notSentFromHeader {
+		if strings.EqualFold(header, h) {
+			return nil, fmt.Errorf("%w: net/http does not send a %s header set on a request", ErrInvalidConfig, h)
+		}
 	}
 	if strings.ContainsAny(prefix, "\r\n\x00") {
 		return nil, fmt.Errorf("%w: header prefix %q contains CR, LF or NUL", ErrInvalidConfig, prefix)
@@ -357,6 +392,11 @@ func build(t *Transport, token *secmem.SecureBuffer, opts []Option) (*Transport,
 // path, query, fragment, userinfo or whitespace.
 func parseHostEntry(entry string) (hostEntry, error) {
 	var e hostEntry
+	// First, and without quoting the entry as the errors below do: what stands
+	// before an "@" may be a password.
+	if strings.Contains(entry, "@") {
+		return hostEntry{}, fmt.Errorf("%w: a host entry contains \"@\": want host or host:port, without a user name or password", ErrInvalidConfig)
+	}
 	rest := entry
 	if i := strings.Index(rest, "://"); i >= 0 {
 		e.scheme = strings.ToLower(rest[:i])
@@ -369,7 +409,7 @@ func parseHostEntry(entry string) (hostEntry, error) {
 	if rest == "" {
 		return hostEntry{}, fmt.Errorf("%w: host entry %q: empty host", ErrInvalidConfig, entry)
 	}
-	if strings.ContainsAny(rest, "/?#@") || strings.ContainsFunc(rest, unicode.IsSpace) {
+	if strings.ContainsAny(rest, "/?#") || strings.ContainsFunc(rest, unicode.IsSpace) {
 		return hostEntry{}, fmt.Errorf("%w: host entry %q: want host or host:port, optionally with an http:// or https:// scheme", ErrInvalidConfig, entry)
 	}
 	if strings.Contains(rest, "*") {
@@ -433,6 +473,27 @@ func sameHost(a, b string) bool {
 	x, errX := netip.ParseAddr(a)
 	y, errY := netip.ParseAddr(b)
 	return errX == nil && errY == nil && x.Unmap() == y.Unmap()
+}
+
+// equalFoldASCII reports whether two host names are equal when the case of the
+// letters A to Z is ignored. strings.EqualFold ignores more: it takes the two
+// Greek letters sigma for one, and those make two different domains.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	lower := func(c byte) byte {
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		return c
+	}
+	for i := 0; i < len(a); i++ {
+		if lower(a[i]) != lower(b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // validFieldName reports whether name is an RFC 7230 token: one or more
@@ -573,6 +634,13 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		closeBody(req)
 		return nil, err
 	}
+	// Set replaces only the canonical spelling. net/http sends a key stored as
+	// "authorization" too, and the server would receive both values.
+	for k := range clone.Header {
+		if strings.EqualFold(k, t.header) {
+			delete(clone.Header, k)
+		}
+	}
 	clone.Header.Set(t.header, value)
 
 	resp, rerr := t.baseRT().RoundTrip(clone)
@@ -615,8 +683,11 @@ func (t *Transport) admit(req *http.Request) (bool, error) {
 	}
 	scheme := strings.ToLower(u.Scheme)
 	secure := scheme == "https"
+	// Without a scheme nobody knows what the base transport will do with the
+	// request, so no opt-in covers it.
+	insecure := t.insecure && scheme != ""
 	if t.anyHost {
-		if !secure && !t.insecure {
+		if !secure && !insecure {
 			return false, ErrInsecureScheme
 		}
 		return true, nil
@@ -630,8 +701,8 @@ func (t *Transport) admit(req *http.Request) (bool, error) {
 			continue
 		}
 		named = append(named, strconv.Quote(e.raw))
-		admitsScheme := e.scheme == scheme || (e.scheme == "" && (secure || t.insecure))
-		if admitsScheme && strings.EqualFold(e.name, name) && effectivePort(scheme, e.port) == port {
+		admitsScheme := (e.scheme != "" && e.scheme == scheme) || (e.scheme == "" && (secure || insecure))
+		if admitsScheme && equalFoldASCII(e.name, name) && effectivePort(scheme, e.port) == port {
 			return true, nil
 		}
 		schemeAdmitted = schemeAdmitted || admitsScheme

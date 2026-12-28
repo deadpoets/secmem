@@ -178,6 +178,37 @@ func TestNewHeader_CustomHeaderEmptyPrefix(t *testing.T) {
 	}
 }
 
+// A key stored under another spelling is replaced as well: net/http would send
+// both.
+func TestRoundTrip_ReplacesAnySpellingOfTheHeader(t *testing.T) {
+	t.Parallel()
+	tok := newToken(t, []byte("tok"))
+	srv, c := newServer(t)
+	tr := mustNew(t)(httpauth.NewBearer(tok, httpauth.WithBase(srv.Client().Transport), httpauth.WithAnyHost()))
+	req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+	if err != nil {
+		t.Fatalf("NewRequest: %v", err)
+	}
+	req.Header["authorization"] = []string{"Bearer stale"}
+	req.Header["AUTHORIZATION"] = []string{"Bearer staler"}
+	req.Header["x-other"] = []string{"kept"}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("RoundTrip: %v", err)
+	}
+	_ = resp.Body.Close()
+	if got := c.last().Values("Authorization"); len(got) != 1 || got[0] != "Bearer tok" {
+		t.Errorf("the server received Authorization %q, want only the credential", got)
+	}
+	if got := c.last().Get("X-Other"); got != "kept" {
+		t.Errorf("another header was changed: X-Other = %q", got)
+	}
+	if got := req.Header["authorization"]; len(got) != 1 || got[0] != "Bearer stale" {
+		t.Errorf("the caller's request was changed: %q", got)
+	}
+}
+
 func TestNewHeader_EmptyHeaderDefaultsToAuthorization(t *testing.T) {
 	t.Parallel()
 	raw := []byte("tok")

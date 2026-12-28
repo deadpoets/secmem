@@ -81,6 +81,22 @@ func TestHosts_WhatEachEntryAdmits(t *testing.T) {
 		{"127.0.0.1", false, "https://[::ffff:127.0.0.1]/", mismatch},
 		{"[fe80::1%eth0]", false, "https://[fe80::1%25eth0]/", sent},
 
+		// Outside ASCII, case does matter. The two spellings of sigma are
+		// two domains in DNS.
+		{"βόλος.example", false, "https://βόλος.example/", sent},
+		{"βόλος.example", false, "https://βόλοσ.example/", mismatch},
+		{"βόλος.EXAMPLE", false, "https://βόλος.example/", sent},
+		{"bücher.example", false, "https://BÜCHER.example/", mismatch},
+		{"xn--bcher-kva.example", false, "https://XN--bcher-kva.example/", sent},
+		{"xn--bcher-kva.example", false, "https://bücher.example/", bare},
+
+		// No scheme in the URL: no opt-in covers it.
+		{"api.example", false, "//api.example/", insecure},
+		{"api.example", true, "//api.example/", insecure},
+		{"https://api.example", true, "//api.example/", insecure},
+		{"http://api.example", true, "//api.example/", insecure},
+		{"api.example", true, "//other.example/", bare},
+
 		// Other hosts are not this Transport's business.
 		{"api.example", false, "https://other.example/", bare},
 		{"api.example", false, "http://other.example/", bare},
