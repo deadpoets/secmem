@@ -606,6 +606,10 @@ that needs those paths needs the standard library's AES.
 
 ## Versioning
 
+This module stays at `0.x`, also after the core reaches `v1`: a new minor version can
+break its API, and the changelog says so. The core's README says [what version 1
+promises](https://github.com/deadpoets/secmem/blob/main/README.md#what-version-1-promises).
+
 This module is versioned and tagged independently of the core, as
 `secmem-crypto/vX.Y.Z`. Its exported API hands back `*secmem.SecureBuffer`
 values, so raising its `secmem` floor raises the minimum for every consumer —

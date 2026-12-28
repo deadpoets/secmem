@@ -12,7 +12,8 @@ separately.
 | `secmem-lint` | the latest release |
 
 Once `secmem` v1.0.0 is released, `v0.8` gets security fixes for another 90 days
-and then no more. The date will be stated here.
+and then no more. The date will be stated here. Not every fix is backported to
+`v0.8`: the table in the core's changelog says which are.
 
 The changelogs of [the core](CHANGELOG.md#security-fixes) and
 [secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md#security-fixes) list every security fix and the

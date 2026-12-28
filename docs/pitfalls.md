@@ -5,8 +5,8 @@ These mistakes compile, look fine, and defeat the protection.
 not catch every shape, and its README lists the ones it does.
 
 Each entry is the mistake, why it defeats the protection, and the correct
-form. The code is for `v1.0.0-rc.6`; `v0.8` [differs in a few
-places](../README.md#install).
+form. The code is for `v1.0.0-rc.6`; `v0.8` [differs in some
+places](upgrading-to-v1.md).
 
 ## 1. Letting the secret slice escape the borrow
 
@@ -205,6 +205,25 @@ If an API needs its own slice, add `defer secmem.SecureWipe(dst)` right after
 `make`. `secmem-lint` reports a `CopyOut` with no wipe (rule E5, new in
 v0.8.0).
 
+That is right for a slice that has its full length from the start. For one that you
+fill with `append` it wipes nothing: Go evaluates `dst` at the `defer`, when the slice is
+still empty. Wrap the call in a function:
+
+```go
+// BAD — SecureWipe gets the empty slice.
+msg := make([]byte, 0, 64)
+defer secmem.SecureWipe(msg)
+```
+
+```go
+// GOOD — reads msg when the function ends. Make the capacity large enough: when an
+// append has to grow the slice, the old array stays behind and is not wiped.
+msg := make([]byte, 0, len("Bearer ")+len(b))
+defer func() { secmem.SecureWipe(msg) }()
+msg = append(msg, "Bearer "...)
+msg = append(msg, b...)
+```
+
 ## 7. Comparing secrets with `==` or `bytes.Equal`
 
 ```go
@@ -223,6 +242,12 @@ match length through timing. `SecureBuffer.ConstantTimeEqual` (and
 `Secret.ConstantTimeEqual`) compare in constant time. Check the error first: it
 means that nothing was compared, for example because the buffer is sealed. Up to
 `v1.0.0-rc.5` the `Secret` form returns only the bool, which is then false.
+
+From `v1.0.0-rc.7` on, `==` on two `Secret` values does not compile, and a `Secret` cannot
+be a map key. Before that it compiles, and compares which buffer they hold and not the
+contents, so two equal passwords are different. `s.Buffer().IsDestroyed()` tells whether a
+`Secret` can be used. It is true for one that was never set, and also after `Destroy` and
+`WipeAllSecrets`, so do not take it for "no password configured".
 
 `reflect.DeepEqual` is no substitute. On two values that hold a `Secret` or a
 `SecureBuffer` it compares identity: two buffers with equal contents are
@@ -487,6 +512,38 @@ finding out takes one more read, which could wait for ever on a terminal or a pi
 behind a shorter input, so check the count it returns. `NewBufferFromReaderExact`
 does take that extra read. Use it for a file or a response body, not for a pipe that
 stays open, an endless source or a stream of several messages.
+
+## 14. Copying a buffer with `NewBuffer`
+
+```go
+// BAD — NewBuffer wipes its input, and here the input is the first buffer. It now
+// holds only zeros, and err is nil.
+var second *secmem.SecureBuffer
+err := first.WithBytesErr(func(b []byte) error {
+    var err error
+    second, err = secmem.NewBuffer(b)
+    return err
+})
+```
+
+```go
+// GOOD — CopyIn leaves its input as it is.
+second, err := secmem.NewEmptyBuffer(first.Len())
+if err != nil { return err }
+err = first.WithBytesErr(func(b []byte) error {
+    _, err := second.CopyIn(b, 0)
+    return err
+})
+if err != nil {
+    _ = second.Destroy()
+    return err
+}
+```
+
+Why it matters: the first buffer still works afterwards, so the program goes on and signs
+or encrypts under a key of zeros, without an error. If the buffer is read-only, the wipe
+ends the process instead. `NewSecret` does the same. The copy does not take over the
+options of the first buffer, nor its sealed or read-only state.
 
 ---
 

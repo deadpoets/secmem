@@ -7,6 +7,7 @@ not to use secmem.
 
 - [adoption.md](adoption.md): putting secmem into an existing service, and sizing the lock budget
 - [pitfalls.md](pitfalls.md): the mistakes that quietly defeat it
+- [upgrading-to-v1.md](upgrading-to-v1.md): moving a program from `v0.8` to `v1`
 
 **What it does and does not protect**
 
