@@ -347,6 +347,8 @@ sigma.
 
 ## [0.8.5] - 2026-12-28
 
+*Correction, 2026-12-28:* this release was tagged on 2026-12-27.
+
 A maintenance release from the `release/v0.8` branch: the fixes below, on top
 of 0.8.4. Every program should take it.
 
