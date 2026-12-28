@@ -120,7 +120,7 @@ func TestDestroy_WipesTheRegion(t *testing.T) {
 			t.Run(tier.name+"/"+state.name, func(t *testing.T) {
 				buf := newDestroyWipeBuffer(t, state.prepare, append(append([]Option{}, tier.opts...), state.opts...)...)
 				t.Logf("memfd_secret: %v", buf.Capabilities().MemfdSecret)
-				atRelease := watchRelease(t, buf.region.inner)
+				atRelease := watchRelease(t, buf.region().inner)
 				if err := buf.Destroy(); err != nil {
 					skipIfLockRefused(t, err)
 					t.Fatalf("Destroy: %v", err)
@@ -139,7 +139,7 @@ func TestGCCleanup_WipesTheRegion(t *testing.T) {
 		for _, state := range destroyWipeStates {
 			t.Run(tier.name+"/"+state.name, func(t *testing.T) {
 				buf := newDestroyWipeBuffer(t, state.prepare, append(append([]Option{}, tier.opts...), state.opts...)...)
-				atRelease := watchRelease(t, buf.region.inner)
+				atRelease := watchRelease(t, buf.region().inner)
 				buf = nil //nolint:wastedassign,ineffassign // dropping the last reference is the point
 				_ = buf
 				deadline := time.Now().Add(10 * time.Second)
@@ -181,7 +181,7 @@ func TestArenaDestroy_WipesTheSlab(t *testing.T) {
 						t.Fatalf("ReadOnly: %v", err)
 					}
 				}
-				atRelease := watchRelease(t, arena.region.inner)
+				atRelease := watchRelease(t, arena.region().inner)
 				if err := arena.Destroy(); err != nil {
 					t.Fatalf("Destroy: %v", err)
 				}

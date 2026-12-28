@@ -31,12 +31,12 @@ func referenceKeystream(prekey []byte, id uint64, nonce []byte, total int) []byt
 // atRest copies the region as it sits while buf is sealed.
 func atRest(t *testing.T, buf *SecureBuffer) []byte {
 	t.Helper()
-	if err := mprotectSecretMem(buf.region, 1); err != nil {
+	if err := mprotectSecretMem(buf.region(), 1); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("mprotect READ: %v", err)
 	}
-	out := bytes.Clone(buf.region.inner)
-	if err := mprotectSecretMem(buf.region, 0); err != nil {
+	out := bytes.Clone(buf.region().inner)
+	if err := mprotectSecretMem(buf.region(), 0); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("mprotect NONE: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestSeal_RegionIsKeystreamCiphertext(t *testing.T) {
 			t.Fatalf("%d bytes: Unseal: %v", n, err)
 		}
 		mustEqualContents(t, buf, want)
-		for i, p := range buf.region.inner {
+		for i, p := range buf.region().inner {
 			if sealed[i] != p^ks[i] {
 				t.Fatalf("%d bytes: sealed byte %d of %d is not plaintext XOR keystream", n, i, len(sealed))
 			}

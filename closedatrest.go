@@ -66,7 +66,7 @@ func (s *bufferState) closeInitial() error {
 	if s.wiped.Load() {
 		return ErrWiped
 	}
-	if err := protectNewRegion(s.region, 0 /*PROT_NONE*/); err != nil {
+	if err := protectNewRegion(s.region(), 0 /*PROT_NONE*/); err != nil {
 		return fmt.Errorf("secmem: closing a closed-at-rest buffer: %w", err)
 	}
 	s.closedAtRest = true
@@ -92,14 +92,14 @@ func (s *bufferState) open() error {
 		if s.readOnly {
 			prot = 1 /*PROT_READ*/
 		}
-		if err := mprotectSecretMem(s.region, prot); err != nil {
+		if err := mprotectSecretMem(s.region(), prot); err != nil {
 			return fmt.Errorf("secmem: opening a closed-at-rest buffer: %w", err)
 		}
 		// Windows dropped the page lock when the page became no-access. Lock
 		// again before anyone reads: if that is refused, close and fail
 		// rather than hand out a secret in an unlocked page.
-		if err := relockSecretMem(s.region); err != nil {
-			_ = mprotectSecretMem(s.region, 0 /*PROT_NONE*/)
+		if err := relockSecretMem(s.region()); err != nil {
+			_ = mprotectSecretMem(s.region(), 0 /*PROT_NONE*/)
 			return fmt.Errorf("secmem: opening a closed-at-rest buffer: restoring the page lock: %w", err)
 		}
 	}
@@ -121,7 +121,7 @@ func (s *bufferState) close() error {
 	if s.openers > 0 {
 		return nil
 	}
-	if err := mprotectSecretMem(s.region, 0 /*PROT_NONE*/); err != nil {
+	if err := mprotectSecretMem(s.region(), 0 /*PROT_NONE*/); err != nil {
 		return fmt.Errorf("secmem: closing a closed-at-rest buffer: %w", err)
 	}
 	return nil
@@ -143,9 +143,9 @@ func (s *bufferState) borrowClosed(fn func([]byte), fnErr func([]byte) error) (r
 		}
 	}()
 	if fnErr != nil {
-		return fnErr(s.data)
+		return fnErr(s.data())
 	}
-	fn(s.data)
+	fn(s.data())
 	return nil
 }
 
@@ -168,7 +168,7 @@ func (s *bufferState) equalClosed(other []byte) (bool, error) {
 	if err := s.open(); err != nil {
 		return false, err
 	}
-	equal := subtle.ConstantTimeCompare(s.data, other) == 1
+	equal := subtle.ConstantTimeCompare(s.data(), other) == 1
 	return equal, s.close()
 }
 

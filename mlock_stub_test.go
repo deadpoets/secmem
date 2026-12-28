@@ -75,3 +75,12 @@ func TestStub_OptInWorks(t *testing.T) {
 		t.Fatalf("WithBytes: %v", err)
 	}
 }
+
+// TestStub_ReflectionDoesNotReachTheSecret is TestReflection_DoesNotReachTheRegion
+// on the heap fallback, where nothing faults and a read that got through
+// would print the secret.
+func TestStub_ReflectionDoesNotReachTheSecret(t *testing.T) {
+	if err := checkReflection(); err != nil {
+		t.Error(err)
+	}
+}

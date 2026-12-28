@@ -349,7 +349,7 @@ func (s *SecureBuffer) sealKeystream(encrypt bool) error {
 		} else if gen != s.sealGen {
 			return ErrWiped
 		}
-		inner := s.region.inner
+		inner := s.region().inner
 		for off := 0; off < len(inner); off += sealChunkLen {
 			Scrub(func() {
 				chunk := inner[off:min(off+sealChunkLen, len(inner))]
@@ -377,7 +377,7 @@ func (s *SecureBuffer) sealEncipher() error {
 		s.sealStream = true
 		s.sealCipher.Store(true)
 	}
-	applied, err := sealEncrypt(s.region)
+	applied, err := sealEncrypt(s.region())
 	if err != nil {
 		return err
 	}
@@ -394,7 +394,7 @@ func (s *SecureBuffer) sealEncipher() error {
 // writable.
 func (s *SecureBuffer) sealDecipher() error {
 	if s.sealPlatform {
-		if err := sealDecrypt(s.region); err != nil {
+		if err := sealDecrypt(s.region()); err != nil {
 			return err
 		}
 		s.sealPlatform = false
@@ -443,7 +443,7 @@ func (s *SecureBuffer) sealTagUnderPrekey(tag *[sealTagLen]byte) error {
 			return ErrWiped
 		}
 		Scrub(func() {
-			sealComputeTag(tag, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
+			sealComputeTag(tag, prekey, s.janitorKey, &s.sealNonce, s.region().inner)
 		})
 		return nil
 	})

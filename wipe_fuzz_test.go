@@ -85,7 +85,7 @@ func FuzzWipe_RegionReadsBackZero(f *testing.F) {
 			// The tail is out of the borrow's reach, so read it through the
 			// region, under this borrow's lock (as step 2 does): it must be
 			// zero up to the old length.
-			tail := buf.region.inner[n:len(content)]
+			tail := buf.region().inner[n:len(content)]
 			if i := firstNonZero(tail); i >= 0 {
 				t.Fatalf("Truncate left byte %d of the wiped tail non-zero (%#x)", n+i, tail[i])
 			}
@@ -111,14 +111,14 @@ func FuzzWipe_RegionReadsBackZero(f *testing.F) {
 			// Whole secret area, canary slack included: the in-place wipe
 			// must not stop at the data's end.
 			b.mu.rLock()
-			i := firstNonZero(b.region.inner)
+			i := firstNonZero(b.region().inner)
 			var left byte
 			if i >= 0 {
-				left = b.region.inner[i]
+				left = b.region().inner[i]
 			}
 			b.mu.rUnlock()
 			if i >= 0 {
-				t.Fatalf("WipeAllSecrets left byte %d of the %s buffer's %d-byte secret area non-zero (%#x)", i, name, len(b.region.inner), left)
+				t.Fatalf("WipeAllSecrets left byte %d of the %s buffer's %d-byte secret area non-zero (%#x)", i, name, len(b.region().inner), left)
 			}
 			if err := b.WithBytes(func([]byte) {}); !errors.Is(err, ErrWiped) {
 				skipIfLockRefused(t, err)

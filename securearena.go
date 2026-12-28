@@ -186,11 +186,12 @@ type arenaState struct {
 	// callback or while waiting for mu.
 	alloc sync.Mutex
 
-	// region is the guarded slab: inner (wipe/lock/protect target, canary
-	// strips included) bracketed by PROT_NONE guard pages inside outer (the
-	// unmap target). See secRegion for the field contract. Zeroed after
+	// regionRef is the guarded slab, returned by the region method: inner
+	// (wipe/lock/protect target, canary strips included) bracketed by PROT_NONE
+	// guard pages inside outer (the unmap target). See secRegion for the field
+	// contract, and hiddenBytes for why it is not held as slices. Zeroed after
 	// Destroy.
-	region secRegion
+	regionRef hiddenRegion
 
 	// readOnly is true while ReadOnly() has set the slab to PROT_READ.
 	// ArenaSlot.Release checks it and returns ErrReadOnly rather than faulting
@@ -283,6 +284,10 @@ type arenaState struct {
 	// janitorKey identifies this arena's raw slab in emergencyJanitor.
 	janitorKey uint64
 }
+
+// region returns the guarded slab, the zero secRegion after Destroy. Caller
+// holds mu for as long as it uses the slices.
+func (a *arenaState) region() secRegion { return a.regionRef.region() }
 
 // ArenaSlot is a handle to one fixed-size slot in a [SecureArena].
 //
@@ -425,16 +430,16 @@ func NewArena(slotSize, count int, opts ...Option) (*SecureArena, error) {
 	slots[count-1].next = -1
 
 	a := &SecureArena{arenaState: &arenaState{
-		mu:       newBufferRWLock(),
-		wiped:    new(atomic.Bool),
-		region:   region,
-		slots:    slots,
-		freeHead: 0,
-		freeTail: int32(count - 1), //nolint:gosec // G115: count <= math.MaxInt32, checked above
-		slotSize: slotSize,
-		stride:   stride,
-		count:    count,
-		backing:  info,
+		mu:        newBufferRWLock(),
+		wiped:     new(atomic.Bool),
+		regionRef: hideRegion(region),
+		slots:     slots,
+		freeHead:  0,
+		freeTail:  int32(count - 1), //nolint:gosec // G115: count <= math.MaxInt32, checked above
+		slotSize:  slotSize,
+		stride:    stride,
+		count:     count,
+		backing:   info,
 	}}
 
 	// Register the slab with emergency janitor using raw metadata only.
@@ -517,7 +522,7 @@ func (a *SecureArena) Destroy() error {
 	a.mu.lock()
 	defer a.mu.unlock()
 
-	if a.region.inner == nil {
+	if a.region().inner == nil {
 		return nil // already destroyed — idempotent
 	}
 
@@ -526,7 +531,7 @@ func (a *SecureArena) Destroy() error {
 	// Take exclusive ownership from janitor registry and wipe/free exactly once.
 	// If the cleanup or emergency-wipe path already released it, do not touch raw.
 	err := emergencyJanitor.release(a.janitorKey, true)
-	a.region = secRegion{}
+	a.regionRef = hiddenRegion{}
 	a.released.Store(true)
 
 	runtime.KeepAlive(a.arenaState)
@@ -649,13 +654,13 @@ func (a *SecureArena) ReadOnly() error {
 	}
 	a.mu.lock()
 	defer a.mu.unlock()
-	if a.region.inner == nil {
+	if a.region().inner == nil {
 		return fmt.Errorf("secmem.SecureArena.ReadOnly: %w", ErrDestroyed)
 	}
 	if a.wiped.Load() {
 		return fmt.Errorf("secmem.SecureArena.ReadOnly: %w", ErrWiped)
 	}
-	if err := mprotectSecretMem(a.region, 1 /*PROT_READ*/); err != nil {
+	if err := mprotectSecretMem(a.region(), 1 /*PROT_READ*/); err != nil {
 		return fmt.Errorf("secmem.SecureArena.ReadOnly: %w", err)
 	}
 	a.readOnly = true
@@ -679,13 +684,13 @@ func (a *SecureArena) ReadWrite() error {
 	}
 	a.mu.lock()
 	defer a.mu.unlock()
-	if a.region.inner == nil {
+	if a.region().inner == nil {
 		return fmt.Errorf("secmem.SecureArena.ReadWrite: %w", ErrDestroyed)
 	}
 	if a.wiped.Load() {
 		return fmt.Errorf("secmem.SecureArena.ReadWrite: %w", ErrWiped)
 	}
-	if err := mprotectSecretMem(a.region, 3 /*PROT_READ|PROT_WRITE*/); err != nil {
+	if err := mprotectSecretMem(a.region(), 3 /*PROT_READ|PROT_WRITE*/); err != nil {
 		return fmt.Errorf("secmem.SecureArena.ReadWrite: %w", err)
 	}
 	a.readOnly = false
@@ -749,7 +754,7 @@ func (s *ArenaSlot) WithBytesErr(fn func([]byte) error) error {
 	s.arena.mu.rLock()
 	defer s.arena.mu.rUnlock()
 
-	if s.arena.region.inner == nil {
+	if s.arena.region().inner == nil {
 		return ErrDestroyed
 	}
 	// After an emergency wipe the slab is zeros and the arena is dead: a
@@ -781,7 +786,7 @@ func (s *ArenaSlot) WithBytesErr(fn func([]byte) error) error {
 	// argument into the canary strip or the neighbouring slot.
 	start := int(s.idx) * s.arena.stride
 	end := start + s.arena.slotSize
-	return fn(s.arena.region.inner[start:end:end])
+	return fn(s.arena.region().inner[start:end:end])
 }
 
 // Release wipes the slot's byte region and returns it to the arena pool.
@@ -827,7 +832,7 @@ func (s *ArenaSlot) Release() error {
 	// from unmapping mid-wipe.
 	var violated bool
 	s.arena.mu.rLock()
-	live := s.arena.region.inner != nil
+	live := s.arena.region().inner != nil
 	if live {
 		if s.arena.readOnly && !s.arena.wiped.Load() {
 			// The slab is PROT_READ; the canary re-arm and slot wipe below are
@@ -880,7 +885,7 @@ func (s *ArenaSlot) Release() error {
 		// can still write here, and that is a live secret until something
 		// zeroes it.
 		if !s.arena.wiped.Load() {
-			strip := s.arena.region.inner[end : start+s.arena.stride]
+			strip := s.arena.region().inner[end : start+s.arena.stride]
 			if !canaryIntact(strip) {
 				violated = true
 				// Re-arm the strip so a later overflow of the recycled slot
@@ -890,7 +895,7 @@ func (s *ArenaSlot) Release() error {
 				_ = fillCanary(strip)
 			}
 		}
-		secureWipeSlice(s.arena.region.inner[start:end])
+		secureWipeSlice(s.arena.region().inner[start:end])
 	}
 	// Arena was destroyed concurrently — Destroy already wiped everything.
 	s.arena.mu.rUnlock()

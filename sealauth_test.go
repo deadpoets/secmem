@@ -18,12 +18,12 @@ import (
 // to catch, injected deterministically.
 func flipSealedBit(t *testing.T, buf *SecureBuffer, off int, mask byte) {
 	t.Helper()
-	if err := mprotectSecretMem(buf.region, 3); err != nil {
+	if err := mprotectSecretMem(buf.region(), 3); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("mprotect RW: %v", err)
 	}
-	buf.region.inner[off] ^= mask
-	if err := mprotectSecretMem(buf.region, 0); err != nil {
+	buf.region().inner[off] ^= mask
+	if err := mprotectSecretMem(buf.region(), 0); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("mprotect NONE: %v", err)
 	}
@@ -68,7 +68,7 @@ func mustEqualContents(t *testing.T, buf *SecureBuffer, want []byte) {
 func TestSeal_FlipWhileSealedIsRefused(t *testing.T) {
 	const n = 64
 	buf, want := newSealedBuffer(t, n)
-	inner := len(buf.region.inner)
+	inner := len(buf.region().inner)
 	offsets := map[string]int{"first": 0, "last secret": n - 1}
 	if inner > n {
 		offsets["first slack"] = n

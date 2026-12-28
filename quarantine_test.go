@@ -9,8 +9,8 @@ import (
 
 // outerRange returns the bounds of buf's whole reservation, guards included.
 func outerRange(buf *SecureBuffer) (lo, hi uintptr) {
-	lo = uintptr(unsafe.Pointer(&buf.region.outer[0]))
-	return lo, lo + uintptr(len(buf.region.outer))
+	lo = uintptr(unsafe.Pointer(&buf.region().outer[0]))
+	return lo, lo + uintptr(len(buf.region().outer))
 }
 
 // quarantineHeld returns the reservations the quarantine currently holds.
@@ -46,7 +46,7 @@ func TestQuarantine_DestroyedRangeIsNotReused(t *testing.T) {
 		t.Skipf("NewEmptyBuffer: %v", err)
 	}
 	lo, hi := outerRange(buf)
-	inner := uintptr(unsafe.Pointer(&buf.region.inner[0]))
+	inner := uintptr(unsafe.Pointer(&buf.region().inner[0]))
 	if err := buf.Destroy(); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("Destroy: %v", err)

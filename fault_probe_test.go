@@ -77,7 +77,7 @@ var faultProbeCases = map[string]func() (skip bool){
 			return true
 		}
 		defer func() { _ = buf.Destroy() }()
-		inner := buf.region.inner
+		inner := buf.region().inner
 		end := uintptr(unsafe.Pointer(&inner[0])) + uintptr(len(inner))
 		announceAndRead(end)
 		return false
@@ -130,6 +130,17 @@ var faultProbeCases = map[string]func() (skip bool){
 		return false
 	},
 
+	// reflect.DeepEqual and fmt over equal, sealed and closed-at-rest secrets.
+	// Must come back: a read that reaches the region kills the child.
+	"reflect_over_secrets": func() bool {
+		err := checkReflection()
+		if err != nil && !isLockRefused(err) {
+			os.Stderr.WriteString("secmem: " + err.Error() + "\n")
+			os.Exit(faultProbeExitUnknown)
+		}
+		return err != nil
+	},
+
 	// Controls for the harness itself: deaths that are NOT a fault at the
 	// announced address, which the parent must report as inconclusive rather
 	// than as a passing guard-page proof.
@@ -154,7 +165,7 @@ func probeEmptyBuffer(target func(base, end uintptr) uintptr) (skip bool) {
 		return true // secure memory unavailable — skip, per the project convention.
 	}
 	defer func() { _ = buf.Destroy() }()
-	inner := buf.region.inner
+	inner := buf.region().inner
 	base := uintptr(unsafe.Pointer(&inner[0]))
 	end := base + uintptr(len(inner))
 	announceAndRead(target(base, end))
@@ -286,6 +297,15 @@ func probeFaulted(t *testing.T, name string) bool {
 	}
 	t.Fatalf("fault-probe %q: unknown outcome %d", name, outcome)
 	return false
+}
+
+// TestReflection_DoesNotReachTheRegion: comparing or printing a value that holds
+// a secret, in ways that go round the redacting methods, ends without a fault
+// and without the secret. See checkReflection.
+func TestReflection_DoesNotReachTheRegion(t *testing.T) {
+	if probeFaulted(t, "reflect_over_secrets") {
+		t.Error("reflection over a value that holds a secret faulted")
+	}
 }
 
 // TestFaultProbe_OnlyTheAnnouncedFaultCounts pins the harness's own discipline:

@@ -99,7 +99,7 @@ func TestWERExclusion_RegisteredWithWER(t *testing.T) {
 	}
 
 	// Subject: the unregister must find the allocator's registration.
-	inner := buf.region.inner
+	inner := buf.region().inner
 	if hr := werUnregisterHR(uintptr(unsafe.Pointer(&inner[0]))); hr != 0 {
 		t.Fatalf("WER holds no exclusion for the secret area (unregister returned %#x) although the allocator reported one", hr)
 	}

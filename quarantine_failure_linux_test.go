@@ -28,7 +28,7 @@ func TestQuarantine_FailedReplaceLeavesTheRangeAlone(t *testing.T) {
 	if err != nil {
 		t.Skipf("NewBuffer: %v (an mlock refusal is an environment condition)", err)
 	}
-	outer := buf.region.outer
+	outer := buf.region().outer
 	page := os.Getpagesize()
 
 	var planted []byte
