@@ -32,7 +32,9 @@
 # GAUNTLET_STAGES="race-core residue" runs only the stages named, for a machine
 # that is free for a short time; the others are reported as "NOT RUN". The names
 # are those in the stage table. GAUNTLET_TIMEOUT (default 40m) is go test's limit
-# per package: its own default, 10m, is too short for -asan on a small board.
+# per package: its own default, 10m, is too short for -asan on a small board. The
+# root stage's binary gets the same limit; run directly, it would have none, and
+# an ordinary user cannot kill it.
 #
 # On a machine without memfd_secret, or whose /sys gives no cache line sizes, the
 # tests that need them may skip: see .github/skip-allowlist/gauntlet-*.txt. The
@@ -171,7 +173,7 @@ elif [ "$have_sudo" = 1 ]; then
   file=$(allowfile root linux-root)
   (
     cd "$root" && GOWORK=off go test -c -o "$out/secmem.test" . &&
-      sudo -n "$out/secmem.test" -test.v=test2json -test.count=1 -test.run 'Extraction|Isolation|MemfdSecret|Madvise' |
+      sudo -n "$out/secmem.test" -test.v=test2json -test.count=1 -test.timeout="$timeout" -test.run 'Extraction|Isolation|MemfdSecret|Madvise' |
       go tool test2json -t -p github.com/deadpoets/secmem |
         "$out/skipaudit" -allow "$file"
   ) > "$out/root.log" 2>&1
