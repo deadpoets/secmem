@@ -786,7 +786,9 @@ func (s *ArenaSlot) WithBytesErr(fn func([]byte) error) error {
 	// argument into the canary strip or the neighbouring slot.
 	start := int(s.idx) * s.arena.stride
 	end := start + s.arena.slotSize
-	return fn(s.arena.region().inner[start:end:end])
+	err := fn(s.arena.region().inner[start:end:end])
+	runtime.KeepAlive(s.arena) // see SecureBuffer.WithBytes
+	return err
 }
 
 // Release wipes the slot's byte region and returns it to the arena pool.

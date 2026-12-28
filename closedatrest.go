@@ -136,7 +136,8 @@ func (s *bufferState) borrowClosed(fn func([]byte), fnErr func([]byte) error) (r
 	if err := s.open(); err != nil {
 		return err
 	}
-	// The close error is reported only if the callback had none.
+	// The close error is reported only if the callback had none. This also keeps
+	// the state reachable for the length of the callback (see WithBytes).
 	defer func() {
 		if cerr := s.close(); retErr == nil {
 			retErr = cerr

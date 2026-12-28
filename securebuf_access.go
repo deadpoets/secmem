@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 )
 
 // WithBytes calls fn with the underlying byte slice. The slice is valid ONLY
@@ -89,6 +90,10 @@ func (s *SecureBuffer) WithBytes(fn func([]byte)) error {
 		return s.borrowClosed(fn, nil)
 	}
 	fn(s.data())
+	// The rest needs only the lock. Without this the collector could find an
+	// otherwise forgotten buffer unreachable while fn runs, and its cleanup
+	// would wait for this borrow on one of the runtime's few cleanup goroutines.
+	runtime.KeepAlive(s.bufferState)
 	return nil
 }
 
@@ -120,7 +125,9 @@ func (s *SecureBuffer) WithBytesErr(fn func([]byte) error) error {
 	if s.closedAtRest {
 		return s.borrowClosed(nil, fn)
 	}
-	return fn(s.data())
+	err := fn(s.data())
+	runtime.KeepAlive(s.bufferState) // see WithBytes
+	return err
 }
 
 // ExposeString returns the buffer contents as a Go string, for third-party
