@@ -82,15 +82,29 @@ func ExampleEd25519Signer_WithSeed() {
 // OpenInto decrypts an AEAD ciphertext straight into a SecureBuffer, so the
 // plaintext secret never exists as a heap []byte the garbage collector would
 // hold onto. Size the output buffer to exactly the plaintext length.
+//
+// The key here is an ordinary slice, to keep the example short. Hold a real one
+// in a SecureBuffer and get the AEAD from WithAESGCM, which wipes the key
+// schedule that aes.NewCipher leaves on the heap.
 func ExampleOpenInto() {
 	// A key and an encrypted secret you loaded from disk or the network.
 	key := make([]byte, 32)
-	_, _ = io.ReadFull(rand.Reader, key)
-	block, _ := aes.NewCipher(key)
-	gcm, _ := cipher.NewGCM(block)
+	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		panic(err)
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		panic(err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		panic(err)
+	}
 
 	nonce := make([]byte, gcm.NonceSize())
-	_, _ = io.ReadFull(rand.Reader, nonce)
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		panic(err)
+	}
 	secret := []byte("api-token-value")
 	ciphertext := gcm.Seal(nil, nonce, secret, nil)
 
@@ -126,14 +140,26 @@ func ExampleX25519Key() {
 	}
 	defer bob.Destroy()
 
-	alicePub, _ := alice.PublicKey()
-	bobPub, _ := bob.PublicKey()
+	alicePub, err := alice.PublicKey()
+	if err != nil {
+		panic(err)
+	}
+	bobPub, err := bob.PublicKey()
+	if err != nil {
+		panic(err)
+	}
 
 	// Each side computes the same shared secret from its own private key and
 	// the peer's public key.
-	aShared, _ := alice.SharedSecret(bobPub)
+	aShared, err := alice.SharedSecret(bobPub)
+	if err != nil {
+		panic(err)
+	}
 	defer aShared.Destroy()
-	bShared, _ := bob.SharedSecret(alicePub)
+	bShared, err := bob.SharedSecret(alicePub)
+	if err != nil {
+		panic(err)
+	}
 	defer bShared.Destroy()
 
 	// The two shared secrets agree — compared in constant time, borrowing
