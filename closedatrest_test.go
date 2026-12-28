@@ -11,7 +11,7 @@ import (
 
 // innerAddr is the address of the first secret byte of buf's region.
 func innerAddr(buf *SecureBuffer) uintptr {
-	return uintptr(unsafe.Pointer(&buf.region.inner[0]))
+	return uintptr(unsafe.Pointer(&buf.region().inner[0]))
 }
 
 // requireClosed fails unless buf's page is mapped and inaccessible.

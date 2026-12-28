@@ -2,6 +2,7 @@ package secmem
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"math"
 	"reflect"
@@ -179,6 +180,29 @@ func TestBuffer_NilReceiverNeverPanics(t *testing.T) {
 	for m := range reflect.TypeFor[*SecureBuffer]().Methods() {
 		if _, ok := onValue.MethodByName(m.Name); !ok && calls[m.Name] == nil {
 			t.Errorf("%s is not in this test's list", m.Name)
+		}
+	}
+}
+
+// TestNilReceiver_ErrDestroyed: a nil buffer or arena answers like a destroyed
+// one, so one errors.Is covers both.
+func TestNilReceiver_ErrDestroyed(t *testing.T) {
+	t.Parallel()
+	var buf *SecureBuffer
+	var arena *SecureArena
+	for name, err := range map[string]error{
+		"SecureBuffer.ReadOnly":     buf.ReadOnly(),
+		"SecureBuffer.ReadWrite":    buf.ReadWrite(),
+		"SecureBuffer.Seal":         buf.Seal(),
+		"SecureBuffer.Unseal":       buf.Unseal(),
+		"SecureBuffer.Truncate":     buf.Truncate(0),
+		"SecureBuffer.WithBytes":    buf.WithBytes(func([]byte) {}),
+		"SecureBuffer.WithBytesErr": buf.WithBytesErr(func([]byte) error { return nil }),
+		"SecureArena.ReadOnly":      arena.ReadOnly(),
+		"SecureArena.ReadWrite":     arena.ReadWrite(),
+	} {
+		if !errors.Is(err, ErrDestroyed) {
+			t.Errorf("%s on a nil receiver = %v, want ErrDestroyed", name, err)
 		}
 	}
 }

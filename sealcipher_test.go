@@ -40,13 +40,13 @@ func TestSealCipher_ContentsAreCiphertextWhileSealed(t *testing.T) {
 
 	// Internal peek at the raw mapping — the moral equivalent of a memory
 	// dump reading through the kernel. Re-protect RW, snapshot, re-seal.
-	if err := mprotectSecretMem(buf.region, 3); err != nil {
+	if err := mprotectSecretMem(buf.region(), 3); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("test re-protect: %v", err)
 	}
 	snapshot := make([]byte, len(sealPlaintext))
-	copy(snapshot, buf.region.inner[:len(sealPlaintext)])
-	if err := mprotectSecretMem(buf.region, 0); err != nil {
+	copy(snapshot, buf.region().inner[:len(sealPlaintext)])
+	if err := mprotectSecretMem(buf.region(), 0); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("test re-seal: %v", err)
 	}
@@ -149,8 +149,8 @@ func TestSealCipher_RealOverflowStillDetected(t *testing.T) {
 	// literal 0x00 here plants no overflow at all on the ~1/256 of runs where
 	// that pattern byte is already 0x00, and this test then fails claiming the
 	// cipher masked a violation that was never inflicted.
-	base := uintptr(unsafe.Pointer(&buf.region.inner[0]))
-	corruptCanary(base + uintptr(cap(buf.data)))
+	base := uintptr(unsafe.Pointer(&buf.region().inner[0]))
+	corruptCanary(base + uintptr(cap(buf.data())))
 
 	// Cycle the cipher: encrypts the corrupted slack, decrypts it back —
 	// the corruption must survive the round trip and still be detected.

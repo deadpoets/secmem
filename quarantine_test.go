@@ -3,14 +3,15 @@
 package secmem
 
 import (
+	"strings"
 	"testing"
 	"unsafe"
 )
 
 // outerRange returns the bounds of buf's whole reservation, guards included.
 func outerRange(buf *SecureBuffer) (lo, hi uintptr) {
-	lo = uintptr(unsafe.Pointer(&buf.region.outer[0]))
-	return lo, lo + uintptr(len(buf.region.outer))
+	lo = uintptr(unsafe.Pointer(&buf.region().outer[0]))
+	return lo, lo + uintptr(len(buf.region().outer))
 }
 
 // quarantineHeld returns the reservations the quarantine currently holds.
@@ -46,7 +47,7 @@ func TestQuarantine_DestroyedRangeIsNotReused(t *testing.T) {
 		t.Skipf("NewEmptyBuffer: %v", err)
 	}
 	lo, hi := outerRange(buf)
-	inner := uintptr(unsafe.Pointer(&buf.region.inner[0]))
+	inner := uintptr(unsafe.Pointer(&buf.region().inner[0]))
 	if err := buf.Destroy(); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("Destroy: %v", err)
@@ -145,6 +146,60 @@ func TestQuarantine_FIFOAndLimits(t *testing.T) {
 	destroyed(64)
 	if held := quarantineHeld(); len(held) != 0 {
 		t.Errorf("the quarantine held %d regions with zero limits", len(held))
+	}
+}
+
+// TestQuarantine_ReportedPerRegion: the capability is what will happen to the
+// region it describes. A region over the byte limit is not held, so its report
+// is false and Warnings names it, although the quarantine is on.
+func TestQuarantine_ReportedPerRegion(t *testing.T) {
+	if !platformHasSecureMemory {
+		t.Skip("no secure memory on this platform")
+	}
+	small, err := NewEmptyBuffer(64)
+	if err != nil {
+		t.Skipf("NewEmptyBuffer: %v", err)
+	}
+	defer func() { _ = small.Destroy() }()
+	lo, hi := outerRange(small)
+	limits := QuarantineLimits{Regions: 8, Bytes: uint64(hi - lo)} // exactly the small one
+	withQuarantineLimits(t, limits)
+
+	large, err := NewEmptyBuffer(small.MappedLen() + 1)
+	if err != nil {
+		t.Skipf("NewEmptyBuffer: %v", err)
+	}
+	arena, err := NewArena(small.MappedLen(), 1)
+	if err != nil {
+		t.Skipf("NewArena: %v", err)
+	}
+	for _, c := range []struct {
+		name    string
+		caps    Capabilities
+		destroy func() error
+		held    bool
+	}{
+		{"buffer within the limit", small.Capabilities(), small.Destroy, true},
+		{"buffer over the limit", large.Capabilities(), large.Destroy, false},
+		{"arena over the limit", arena.Capabilities(), arena.Destroy, false},
+	} {
+		if c.caps.DestroyQuarantine != c.held {
+			t.Errorf("%s: DestroyQuarantine = %v, want %v", c.name, c.caps.DestroyQuarantine, c.held)
+		}
+		if warned := strings.Contains(strings.Join(c.caps.Warnings(), "\n"), "quarantine"); warned == c.held {
+			t.Errorf("%s: Warnings names the quarantine = %v, want %v", c.name, warned, !c.held)
+		}
+		before := len(quarantineHeld())
+		if err := c.destroy(); err != nil {
+			skipIfLockRefused(t, err)
+			t.Fatalf("%s: Destroy: %v", c.name, err)
+		}
+		if held := len(quarantineHeld()) > before; held != c.held {
+			t.Errorf("%s: held after Destroy = %v, want %v", c.name, held, c.held)
+		}
+	}
+	if !Probe().DestroyQuarantine {
+		t.Error("Probe, whose allocation fits the limit, reports no quarantine")
 	}
 }
 

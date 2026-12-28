@@ -60,8 +60,8 @@ type Secret struct {
 //
 // Errors are those of [NewBuffer]: empty input, allocation or mlock failure,
 // [ErrNoSecureMemory] on platforms without secure memory unless
-// [WithInsecureFallback] is passed, and [ErrWiped] if [WipeAllSecrets] ran
-// during the construction.
+// [WithInsecureFallback] is passed, and [ErrWiped] if a [WipeAllSecrets]
+// reached it during the construction.
 func NewSecret(b []byte, opts ...Option) (Secret, error) {
 	buf, err := NewBuffer(b, opts...)
 	if err != nil {

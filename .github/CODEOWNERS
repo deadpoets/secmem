@@ -2,9 +2,11 @@
 # merge — this file is what makes that a GitHub-enforced rule (with branch
 # protection) rather than a convention that erodes over time.
 #
-# GitHub does not permit self-approval, so the maintainer's own PRs are gated
-# by the required-check matrix instead of by a review. See CONTRIBUTING.md;
-# the distinction is stated there rather than glossed, because it is publicly
-# checkable either way.
+# GitHub does not permit self-approval, so the maintainer merges their own PRs
+# past the review with the administrator bypass, which skips branch protection
+# as a whole. What binds those merges is the ruleset on main, which nobody can
+# bypass: signed commits and every required check except released-deps. See
+# CONTRIBUTING.md; the distinction is stated there rather than glossed, because
+# it is publicly checkable either way.
 
 * @deadpoets

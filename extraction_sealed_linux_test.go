@@ -92,7 +92,7 @@ func TestExtractionSealedVictimHelper(t *testing.T) {
 		fail("Seal", err)
 	}
 
-	fmt.Printf("READY %d %d %s %d\n", os.Getpid(), sealed.janitorKey, hex.EncodeToString(sealed.sealNonce[:]), len(sealed.region.inner))
+	fmt.Printf("READY %d %d %s %d\n", os.Getpid(), sealed.janitorKey, hex.EncodeToString(sealed.sealNonce[:]), len(sealed.region().inner))
 	_ = os.Stdout.Sync()
 	_, _ = io.ReadFull(os.Stdin, make([]byte, 1)) // until the parent closes stdin
 	_ = sealed.Destroy()

@@ -88,17 +88,21 @@ type SecureBuffer struct {
 // AddCleanup fallback is attached to: the region is released when the last
 // handle is gone, not when the first one is.
 type bufferState struct {
-	// data is the usable portion, region.inner[:size:size]. Access is
-	// controlled via methods — never exported directly to prevent heap
-	// copies. The capacity is clamped to the requested size so no re-slice
-	// can reach the canary slack behind it.
-	data []byte
+	// dataRef is the usable portion, region.inner[:size:size]; the data method
+	// returns it as a slice. Access is controlled via methods — never exported
+	// directly to prevent heap copies. The capacity is clamped to the requested
+	// size so no re-slice can reach the canary slack behind it.
+	//
+	// It and regionRef are not []byte, so that reflection cannot follow them
+	// into the region: see hiddenBytes.
+	dataRef hiddenBytes
 
-	// region is the guarded allocation: inner (wipe/lock/protect target,
-	// canary slack included) bracketed by PROT_NONE guard pages inside outer
-	// (the unmap target). See secRegion for the field contract.
+	// regionRef is the guarded allocation, returned by the region method:
+	// inner (wipe/lock/protect target, canary slack included) bracketed by
+	// PROT_NONE guard pages inside outer (the unmap target). See secRegion for
+	// the field contract.
 	// Invariant: &region.inner[0] == &data[0]; region is IMMUTABLE.
-	region secRegion
+	regionRef hiddenRegion
 
 	// mu is held shared by the read-side access methods and exclusively by
 	// everything that changes state, contents, protection or mapping (see
@@ -176,6 +180,14 @@ type bufferState struct {
 	openers int
 }
 
+// data returns the usable bytes, nil after Destroy. Caller holds mu, or is the
+// only one that knows the state, for as long as it uses the slice.
+func (s *bufferState) data() []byte { return s.dataRef.bytes() }
+
+// region returns the guarded allocation, the zero secRegion after Destroy. Same
+// locking rule as data.
+func (s *bufferState) region() secRegion { return s.regionRef.region() }
+
 // ---------------------------------------------------------------------------
 // Constructors
 // ---------------------------------------------------------------------------
@@ -200,9 +212,10 @@ type bufferState struct {
 // ERROR_WORKING_SET_QUOTA). The message then gives the budget; raise it with
 // [EnsureMemlockLimit] at startup, or with `ulimit -l` or systemd
 // LimitMEMLOCK=. On platforms with no lockable off-heap memory the error is
-// [ErrNoSecureMemory] unless [WithInsecureFallback] is passed. If
-// [WipeAllSecrets] ran while the buffer was being constructed, the error is
-// [ErrWiped].
+// [ErrNoSecureMemory] unless [WithInsecureFallback] is passed. If a
+// [WipeAllSecrets] reached the buffer while it was being constructed, the error
+// is [ErrWiped]. That call covers only what exists when it starts, so a buffer
+// constructed while it runs can also succeed and keep its secret.
 func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("secmem.NewBuffer: empty input")
@@ -237,7 +250,9 @@ func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {
 // NewEmptyBuffer allocates a locked, zero-filled buffer of exactly size bytes,
 // to be filled in place with [SecureBuffer.CopyIn], [SecureBuffer.ReadFrom] or a
 // borrow. It fails like [NewBuffer] when the memory cannot be allocated or
-// locked, and refuses a size that is not positive.
+// locked, and refuses a size that is not positive. With [WithClosedAtRest] it
+// can return [ErrWiped], as NewBuffer does; without it, a buffer that a
+// [WipeAllSecrets] reached during construction refuses its first use instead.
 func NewEmptyBuffer(size int, opts ...Option) (*SecureBuffer, error) {
 	if size <= 0 {
 		return nil, fmt.Errorf("secmem.NewEmptyBuffer: invalid size %d", size)
@@ -281,7 +296,7 @@ func (s *SecureBuffer) fillInitial(raw []byte) error {
 		_ = s.Destroy()
 		return err
 	}
-	copy(s.data, raw)
+	copy(s.data(), raw)
 	err := s.close()
 	s.mu.unlock()
 	if err != nil {
@@ -303,9 +318,10 @@ func (s *SecureBuffer) fillInitial(raw []byte) error {
 // copy after registering, see fillInitial — so the wipe is belt and braces.
 func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg config) (*SecureBuffer, error) {
 	backing.unauthenticatedSeal = cfg.unauthenticatedSeal
+	backing.reserved = uint64(len(region.outer))
 	st := &bufferState{
-		data:       data,
-		region:     region,
+		dataRef:    hideBytes(data),
+		regionRef:  hideRegion(region),
 		mu:         newBufferRWLock(),
 		backing:    backing,
 		sealCipher: new(atomic.Bool),
@@ -359,12 +375,10 @@ func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg confi
 	// it for the copy like any other use (fillInitial). Not on the insecure
 	// heap fallback, where there is no page protection to apply.
 	if cfg.closedAtRest && !backing.insecure {
-		if err := mprotectSecretMem(region, 0 /*PROT_NONE*/); err != nil {
+		if err := st.closeInitial(); err != nil {
 			_ = sb.Destroy()
-			return nil, fmt.Errorf("secmem: closing a closed-at-rest buffer: %w", err)
+			return nil, err
 		}
-		st.closedAtRest = true
-		st.backing.closedAtRest = true
 	}
 
 	return sb, nil
@@ -415,7 +429,7 @@ func (s *SecureBuffer) Destroy() error {
 	s.mu.lock()
 	defer s.mu.unlock()
 
-	if s.region.inner == nil {
+	if s.region().inner == nil {
 		return nil // already destroyed — idempotent
 	}
 
@@ -434,11 +448,11 @@ func (s *SecureBuffer) Destroy() error {
 	var integrityErr error
 	verify := s.sealed && s.sealTagged && !s.wiped.Load()
 	if verify || s.sealCipher.Load() {
-		if err := mprotectSecretMem(s.region, 3 /*PROT_READ|PROT_WRITE*/); err == nil {
+		if err := mprotectSecretMem(s.region(), 3 /*PROT_READ|PROT_WRITE*/); err == nil {
 			// Best-effort re-lock (see Unseal): the plaintext is about to
 			// exist for the length of the wipe. A refusal must not stop the
 			// teardown.
-			_ = relockSecretMem(s.region)
+			_ = relockSecretMem(s.region())
 			if verify {
 				if verr := s.sealVerify(); errors.Is(verr, ErrIntegrity) {
 					integrityErr = verr
@@ -456,8 +470,8 @@ func (s *SecureBuffer) Destroy() error {
 	err := errors.Join(integrityErr, emergencyJanitor.release(s.janitorKey, true))
 
 	// Nil the references: IsDestroyed() becomes true and Destroy idempotent.
-	s.data = nil
-	s.region = secRegion{}
+	s.dataRef = hiddenBytes{}
+	s.regionRef = hiddenRegion{}
 
 	// Stop is only guaranteed to cancel the cleanup if the state is reachable
 	// across the call. A cleanup that fired anyway would find the registry
@@ -479,7 +493,7 @@ func (s *SecureBuffer) IsDestroyed() bool {
 	}
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	return s.region.inner == nil
+	return s.region().inner == nil
 }
 
 // ---------------------------------------------------------------------------
@@ -494,7 +508,7 @@ func (s *SecureBuffer) Len() int {
 	}
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	return len(s.data)
+	return len(s.data())
 }
 
 // MappedLen returns the size of the locked secret area: the page-rounded
@@ -508,7 +522,7 @@ func (s *SecureBuffer) MappedLen() int {
 	}
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	return len(s.region.inner)
+	return len(s.region().inner)
 }
 
 // ReadOnly sets the buffer's memory protection to read-only.
@@ -534,14 +548,14 @@ func (s *SecureBuffer) MappedLen() int {
 // or a wrapped OS error if the protection could not be changed.
 func (s *SecureBuffer) ReadOnly() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.ReadOnly: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.ReadOnly: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.ReadOnly: %w", ErrDestroyed)
 	}
 	s.mu.lock()
 	defer s.mu.unlock()
-	if s.region.inner == nil {
+	if s.region().inner == nil {
 		return fmt.Errorf("secmem.SecureBuffer.ReadOnly: %w", ErrDestroyed)
 	}
 	if s.wiped.Load() {
@@ -553,7 +567,7 @@ func (s *SecureBuffer) ReadOnly() error {
 	// A closed-at-rest buffer stays closed: the mode is recorded and applied
 	// each time it is opened.
 	if !s.closedAtRest {
-		if err := mprotectSecretMem(s.region, 1 /*PROT_READ*/); err != nil {
+		if err := mprotectSecretMem(s.region(), 1 /*PROT_READ*/); err != nil {
 			return fmt.Errorf("secmem.SecureBuffer.ReadOnly: %w", err)
 		}
 	}
@@ -568,14 +582,14 @@ func (s *SecureBuffer) ReadOnly() error {
 // [SecureBuffer.ReadOnly].
 func (s *SecureBuffer) ReadWrite() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.ReadWrite: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.ReadWrite: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.ReadWrite: %w", ErrDestroyed)
 	}
 	s.mu.lock()
 	defer s.mu.unlock()
-	if s.region.inner == nil {
+	if s.region().inner == nil {
 		return fmt.Errorf("secmem.SecureBuffer.ReadWrite: %w", ErrDestroyed)
 	}
 	if s.wiped.Load() {
@@ -585,7 +599,7 @@ func (s *SecureBuffer) ReadWrite() error {
 		return fmt.Errorf("secmem.SecureBuffer.ReadWrite: %w", ErrSealed)
 	}
 	if !s.closedAtRest { // see ReadOnly
-		if err := mprotectSecretMem(s.region, 3 /*PROT_READ|PROT_WRITE*/); err != nil {
+		if err := mprotectSecretMem(s.region(), 3 /*PROT_READ|PROT_WRITE*/); err != nil {
 			return fmt.Errorf("secmem.SecureBuffer.ReadWrite: %w", err)
 		}
 	}
@@ -632,6 +646,11 @@ func (s *SecureBuffer) ReadWrite() error {
 // Seal is idempotent: calling it on an already-sealed buffer is a no-op. On a
 // destroyed or wiped buffer it returns [ErrDestroyed] or [ErrWiped].
 //
+// Seal and Unseal are not counted: one Seal seals the buffer for every
+// goroutine that holds it, however many called Unseal. It waits for an access
+// already running, but the next one then fails with [ErrSealed]. Goroutines that
+// share a buffer need a mutex held from Unseal to Seal.
+//
 // Seal takes a keyed tag over the bytes it leaves at rest, and Unseal
 // verifies it before anything reads them: a bit that changed while the buffer
 // was dormant — a Rowhammer flip, a DRAM soft error — is refused with
@@ -645,6 +664,11 @@ func (s *SecureBuffer) ReadWrite() error {
 // the secret: a Seal and an Unseal together take about 0.2 ms for a buffer of
 // one 4 KiB page, and about 1.5 ms for 64 KiB, on a 2025 desktop.
 //
+// A very large buffer can also pause the whole program. The tag, and the wipe
+// in Destroy, each cover the mapping in one step that Go cannot interrupt, and
+// a garbage collection that has to stop every goroutine waits for it: measured
+// for 16 MiB, about 22 ms for the tag and 10 ms for the wipe.
+//
 // A Seal that fails normally leaves the buffer unsealed with its contents
 // intact. The contents are encrypted before the page protection is applied; if
 // the protection fails and the encryption cannot be rolled back either, Seal
@@ -655,14 +679,14 @@ func (s *SecureBuffer) ReadWrite() error {
 // the Seal; Unseal then returns [ErrWiped].
 func (s *SecureBuffer) Seal() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.Seal: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.Seal: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Seal: %w", ErrDestroyed)
 	}
 	s.mu.lock()
 	defer s.mu.unlock()
-	if s.region.inner == nil {
+	if s.region().inner == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Seal: %w", ErrDestroyed)
 	}
 	if s.wiped.Load() {
@@ -685,7 +709,7 @@ func (s *SecureBuffer) Seal() error {
 	// ends at PROT_NONE regardless, the flags stay set, and Unseal re-applies
 	// the protection. The rollback paths below restore it too.
 	if s.readOnly || s.closedAtRest {
-		if err := mprotectSecretMem(s.region, 3 /*PROT_READ|PROT_WRITE*/); err != nil {
+		if err := mprotectSecretMem(s.region(), 3 /*PROT_READ|PROT_WRITE*/); err != nil {
 			return fmt.Errorf("secmem.SecureBuffer.Seal: %w", err)
 		}
 	}
@@ -700,7 +724,7 @@ func (s *SecureBuffer) Seal() error {
 			return s.rollbackSeal(err)
 		}
 	}
-	if err := sealProtect(s.region); err != nil {
+	if err := sealProtect(s.region()); err != nil {
 		return s.rollbackSeal(err)
 	}
 	s.sealed = true
@@ -745,7 +769,7 @@ var sealProtect = func(region secRegion) error {
 // the region is live.
 func (s *SecureBuffer) reapplyReadOnly() {
 	if prot := s.restProtection(); prot != 3 /*PROT_READ|PROT_WRITE*/ {
-		_ = mprotectSecretMem(s.region, prot)
+		_ = mprotectSecretMem(s.region(), prot)
 	}
 }
 
@@ -762,21 +786,22 @@ func (s *SecureBuffer) reapplyReadOnly() {
 // or with the wrong protection.
 //
 // After a successful Unseal, all access methods work normally. To re-protect
-// after use, call Seal again.
+// after use, call Seal again. The calls are not counted, so a Seal from another
+// goroutine ends this Unseal: see [SecureBuffer.Seal] on sharing a buffer.
 //
 // Unseal is idempotent: calling it on an already-unsealed buffer is a no-op. On
 // a destroyed buffer it returns [ErrDestroyed]. It returns [ErrWiped] once
 // [WipeAllSecrets] has wiped the buffer, or the prekey it needs.
 func (s *SecureBuffer) Unseal() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.Unseal: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.Unseal: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", ErrDestroyed)
 	}
 	s.mu.lock()
 	defer s.mu.unlock()
-	if s.region.inner == nil {
+	if s.region().inner == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", ErrDestroyed)
 	}
 	if s.wiped.Load() {
@@ -785,7 +810,7 @@ func (s *SecureBuffer) Unseal() error {
 	if !s.sealed {
 		return nil // idempotent
 	}
-	if err := mprotectSecretMem(s.region, 3 /*PROT_READ|PROT_WRITE*/); err != nil {
+	if err := mprotectSecretMem(s.region(), 3 /*PROT_READ|PROT_WRITE*/); err != nil {
 		return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", err)
 	}
 	// Windows dropped the page lock when Seal made the page no-access, and
@@ -793,8 +818,8 @@ func (s *SecureBuffer) Unseal() error {
 	// decrypt, so the plaintext never exists in a pageable page; if the lock
 	// is refused (the working-set quota it gave up has gone elsewhere),
 	// re-protect and stay sealed rather than hand out an unlocked secret.
-	if err := relockSecretMem(s.region); err != nil {
-		_ = mprotectSecretMem(s.region, 0 /*PROT_NONE*/)
+	if err := relockSecretMem(s.region()); err != nil {
+		_ = mprotectSecretMem(s.region(), 0 /*PROT_NONE*/)
 		return fmt.Errorf("secmem.SecureBuffer.Unseal: restoring the page lock: %w", err)
 	}
 	// Verify before anything reads or transforms the bytes. On a mismatch
@@ -803,7 +828,7 @@ func (s *SecureBuffer) Unseal() error {
 	// a bit and flips it back does recover.
 	if s.sealTagged {
 		if err := s.sealVerify(); err != nil {
-			_ = mprotectSecretMem(s.region, 0 /*PROT_NONE*/)
+			_ = mprotectSecretMem(s.region(), 0 /*PROT_NONE*/)
 			return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", err)
 		}
 	}
@@ -811,7 +836,7 @@ func (s *SecureBuffer) Unseal() error {
 		if err := s.sealDecipher(); err != nil {
 			// Contents are still ciphertext: re-protect and stay sealed so
 			// no access method can hand out garbage as the secret.
-			_ = mprotectSecretMem(s.region, 0 /*PROT_NONE*/)
+			_ = mprotectSecretMem(s.region(), 0 /*PROT_NONE*/)
 			return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", err)
 		}
 	}
@@ -820,7 +845,7 @@ func (s *SecureBuffer) Unseal() error {
 	// failure the buffer stays sealed (fail closed) rather than exposing a
 	// writable region.
 	if rest := s.restProtection(); rest != 3 /*PROT_READ|PROT_WRITE*/ {
-		if err := unsealRestoreReadOnly(s.region, rest); err != nil {
+		if err := unsealRestoreReadOnly(s.region(), rest); err != nil {
 			// The region is read-write plaintext at this point, which is not
 			// what sealed means, and Seal would return nil without touching
 			// it. Seal it again: encrypt under a fresh nonce, tag, then
@@ -833,7 +858,7 @@ func (s *SecureBuffer) Unseal() error {
 			if eerr := s.sealEncipher(); eerr == nil && s.sealAuth {
 				_ = s.sealAuthenticate()
 			}
-			_ = sealProtect(s.region)
+			_ = sealProtect(s.region())
 			return fmt.Errorf("secmem.SecureBuffer.Unseal: restoring read-only: %w", err)
 		}
 	}
@@ -868,14 +893,14 @@ func (s *SecureBuffer) IsSealed() bool {
 // [ErrReadOnly] while read-only, and [ErrDestroyed] or [ErrWiped] afterwards.
 func (s *SecureBuffer) Truncate(n int) error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.Truncate: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.Truncate: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Truncate: %w", ErrDestroyed)
 	}
 	s.mu.lock()
 	defer s.mu.unlock()
-	if s.region.inner == nil {
+	if s.region().inner == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Truncate: %w", ErrDestroyed)
 	}
 	if s.wiped.Load() {
@@ -891,10 +916,10 @@ func (s *SecureBuffer) Truncate(n int) error {
 		// at the API boundary instead of crashing.
 		return fmt.Errorf("secmem.SecureBuffer.Truncate: %w", ErrReadOnly)
 	}
-	if n < 0 || n > len(s.data) {
-		return fmt.Errorf("secmem.SecureBuffer.Truncate: n=%d out of range [0, %d]", n, len(s.data))
+	if n < 0 || n > len(s.data()) {
+		return fmt.Errorf("secmem.SecureBuffer.Truncate: n=%d out of range [0, %d]", n, len(s.data()))
 	}
-	tail := s.data[n:]
+	tail := s.data()[n:]
 	if len(tail) > 0 {
 		if err := s.open(); err != nil {
 			return fmt.Errorf("secmem.SecureBuffer.Truncate: %w", err)
@@ -906,6 +931,6 @@ func (s *SecureBuffer) Truncate(n int) error {
 	}
 	// Capacity clamped to n as well as length, so the slice a later borrow
 	// hands out reaches exactly the live bytes.
-	s.data = s.data[:n:n]
+	s.dataRef = hideBytes(s.data()[:n:n])
 	return nil
 }

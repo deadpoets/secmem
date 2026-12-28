@@ -62,7 +62,7 @@ func TestMemfdIsolation_HoldsOnSecretMapping(t *testing.T) {
 	// must FAIL. A successful read means the area is not secretmem, or that
 	// the kernel no longer isolates it.
 	leak := make([]byte, 64)
-	addr := int64(uintptr(unsafe.Pointer(&buf.region.inner[0])))
+	addr := int64(uintptr(unsafe.Pointer(&buf.region().inner[0])))
 	n, err := mem.ReadAt(leak, addr)
 	if err == nil && n > 0 {
 		skipIfLockRefused(t, err)

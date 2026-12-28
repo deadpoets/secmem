@@ -32,7 +32,7 @@ func newOverrunBuffer(t *testing.T) *SecureBuffer {
 		t.Fatalf("NewBuffer: %v", err)
 	}
 	t.Cleanup(func() { _ = buf.Destroy() })
-	corruptCanary(uintptr(unsafe.Pointer(&buf.region.inner[0])) + uintptr(cap(buf.data)))
+	corruptCanary(uintptr(unsafe.Pointer(&buf.region().inner[0])) + uintptr(cap(buf.data())))
 	return buf
 }
 

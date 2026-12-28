@@ -16,12 +16,12 @@ func TestMprotectSecretMem_RefusesUnknownProtection(t *testing.T) {
 	defer func() { _ = buf.Destroy() }()
 
 	for _, prot := range []int{2, 4, 5, 7, -1} {
-		if err := mprotectSecretMem(buf.region, prot); err == nil {
+		if err := mprotectSecretMem(buf.region(), prot); err == nil {
 			t.Errorf("mprotectSecretMem(prot=%d) = nil, want a refusal", prot)
 		}
 	}
 	for _, prot := range []int{1, 3} {
-		if err := mprotectSecretMem(buf.region, prot); err != nil {
+		if err := mprotectSecretMem(buf.region(), prot); err != nil {
 			skipIfLockRefused(t, err)
 			t.Errorf("mprotectSecretMem(prot=%d) = %v, want nil", prot, err)
 		}

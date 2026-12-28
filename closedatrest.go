@@ -55,6 +55,25 @@ func (s *bufferState) restProtection() int {
 	}
 }
 
+// closeInitial makes a buffer that has just been registered closed at rest. It
+// holds the exclusive lock because the janitor can already reach the region: a
+// wipe makes it writable and then writes to it, and closing the region between
+// the two would fault the wipe and end the process with other secrets
+// unwiped. Returns ErrWiped if a wipe came first, as fillInitial does.
+func (s *bufferState) closeInitial() error {
+	s.mu.lock()
+	defer s.mu.unlock()
+	if s.wiped.Load() {
+		return ErrWiped
+	}
+	if err := protectNewRegion(s.region(), 0 /*PROT_NONE*/); err != nil {
+		return fmt.Errorf("secmem: closing a closed-at-rest buffer: %w", err)
+	}
+	s.closedAtRest = true
+	s.backing.closedAtRest = true
+	return nil
+}
+
 // open makes a closed-at-rest buffer accessible for one use and counts the
 // use; every successful open is paired with a close. A no-op for an ordinary
 // buffer. The caller holds s.mu, shared or exclusive, and has already
@@ -73,14 +92,14 @@ func (s *bufferState) open() error {
 		if s.readOnly {
 			prot = 1 /*PROT_READ*/
 		}
-		if err := mprotectSecretMem(s.region, prot); err != nil {
+		if err := mprotectSecretMem(s.region(), prot); err != nil {
 			return fmt.Errorf("secmem: opening a closed-at-rest buffer: %w", err)
 		}
 		// Windows dropped the page lock when the page became no-access. Lock
 		// again before anyone reads: if that is refused, close and fail
 		// rather than hand out a secret in an unlocked page.
-		if err := relockSecretMem(s.region); err != nil {
-			_ = mprotectSecretMem(s.region, 0 /*PROT_NONE*/)
+		if err := relockSecretMem(s.region()); err != nil {
+			_ = mprotectSecretMem(s.region(), 0 /*PROT_NONE*/)
 			return fmt.Errorf("secmem: opening a closed-at-rest buffer: restoring the page lock: %w", err)
 		}
 	}
@@ -102,7 +121,7 @@ func (s *bufferState) close() error {
 	if s.openers > 0 {
 		return nil
 	}
-	if err := mprotectSecretMem(s.region, 0 /*PROT_NONE*/); err != nil {
+	if err := mprotectSecretMem(s.region(), 0 /*PROT_NONE*/); err != nil {
 		return fmt.Errorf("secmem: closing a closed-at-rest buffer: %w", err)
 	}
 	return nil
@@ -117,16 +136,17 @@ func (s *bufferState) borrowClosed(fn func([]byte), fnErr func([]byte) error) (r
 	if err := s.open(); err != nil {
 		return err
 	}
-	// The close error is reported only if the callback had none.
+	// The close error is reported only if the callback had none. This also keeps
+	// the state reachable for the length of the callback (see WithBytes).
 	defer func() {
 		if cerr := s.close(); retErr == nil {
 			retErr = cerr
 		}
 	}()
 	if fnErr != nil {
-		return fnErr(s.data)
+		return fnErr(s.data())
 	}
-	fn(s.data)
+	fn(s.data())
 	return nil
 }
 
@@ -149,7 +169,7 @@ func (s *bufferState) equalClosed(other []byte) (bool, error) {
 	if err := s.open(); err != nil {
 		return false, err
 	}
-	equal := subtle.ConstantTimeCompare(s.data, other) == 1
+	equal := subtle.ConstantTimeCompare(s.data(), other) == 1
 	return equal, s.close()
 }
 

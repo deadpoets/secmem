@@ -9,7 +9,7 @@ import (
 // [ArenaSlot] methods once the buffer or arena has been destroyed. It is the
 // one sentinel for "this object is dead": [ErrWiped], returned after
 // [WipeAllSecrets], wraps it, so errors.Is(err, ErrDestroyed) holds however the
-// object died.
+// object died. A nil or zero-value buffer or arena answers with it too.
 var ErrDestroyed = errors.New("secmem: secure memory has been destroyed")
 
 // ErrWiped is returned by every borrow, read and mutation after

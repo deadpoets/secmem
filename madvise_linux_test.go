@@ -101,7 +101,7 @@ func requireSecretmemLock(t *testing.T, buf *SecureBuffer) {
 	if !strings.Contains(header, "secretmem") {
 		t.Fatalf("Capabilities reports memfd_secret, but the secret area is neither VM_LOCKED nor a secretmem mapping:\n%s\n%s", header, flags)
 	}
-	for i, in := range residentPages(t, buf.region.inner) {
+	for i, in := range residentPages(t, buf.region().inner) {
 		if !in {
 			t.Fatalf("secretmem page %d is not resident: its memlock charge has not been taken", i)
 		}
@@ -158,7 +158,7 @@ func hasVMFlag(vmFlags, flag string) bool {
 
 // secretAreaAddr is the start of the buffer's secret VMA.
 func secretAreaAddr(buf *SecureBuffer) uintptr {
-	return uintptr(unsafe.Pointer(&buf.region.inner[0]))
+	return uintptr(unsafe.Pointer(&buf.region().inner[0]))
 }
 
 // requireVMFlag is the per-flag assertion. claimed is what Capabilities
@@ -180,7 +180,7 @@ func requireVMFlag(t *testing.T, buf *SecureBuffer, flag, what string, claimed b
 		t.Fatalf("Capabilities reports %s in force but the kernel's VmFlags lack %q: %s", what, flag, flags)
 	}
 	// Not claimed and not recorded. Ask the kernel why, on the same mapping.
-	if err := unix.Madvise(buf.region.inner, advice); err != nil {
+	if err := unix.Madvise(buf.region().inner, advice); err != nil {
 		t.Skipf("kernel refuses %s on this mapping (%v); Capabilities agrees it is not in force", what, err)
 	}
 	after, err := vmFlagsFor(secretAreaAddr(buf))
@@ -356,7 +356,7 @@ func ksmMergeAnyChild(t *testing.T) {
 	// The guard reservation the area was split from was never advised, so it
 	// still carries the mark — which shows the clear came from the advice on
 	// the secret area, not from the mapping's construction.
-	if guard, err := vmFlagsFor(uintptr(unsafe.Pointer(&buf.region.outer[0]))); err == nil {
+	if guard, err := vmFlagsFor(uintptr(unsafe.Pointer(&buf.region().outer[0]))); err == nil {
 		t.Logf("guard reservation (not advised): %s", guard)
 	}
 	t.Logf("secret area under PR_SET_MEMORY_MERGE: %s", flags)
