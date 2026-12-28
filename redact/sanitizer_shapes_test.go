@@ -277,17 +277,18 @@ func timeSanitize(s *redact.Sanitizer, msg string) time.Duration {
 }
 
 // TestSanitize_MaxLenBoundsWork: with the default 4096 cap a multi-megabyte
-// message costs what 4 KB costs.
+// message costs what 8 KB costs. Both are cut to the same length, so the two
+// times are close on any host; without the cut the ratio is about 400.
 func TestSanitize_MaxLenBoundsWork(t *testing.T) {
 	t.Parallel()
 	s := redact.NewDefaultSanitizer()
-	msg := pathological(4096)
-	start := time.Now()
-	got := s.Sanitize(msg)
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("4 MB with maxLen 4096 took %v; truncation is not bounding the work", d)
+	small, large := pathological(8), pathological(4096)
+	timeSmall, timeLarge := timeSanitize(s, small), timeSanitize(s, large)
+	t.Logf("8 KB: %v, 4 MB: %v", timeSmall, timeLarge)
+	if timeLarge > 50*timeSmall {
+		t.Errorf("4 MB with maxLen 4096 took %v, 8 KB took %v; truncation is not bounding the work", timeLarge, timeSmall)
 	}
-	if len(got) > 4096+len("[REDACTED:truncated]") {
+	if got := s.Sanitize(large); len(got) > 4096+len("[REDACTED:truncated]") {
 		t.Errorf("output length %d exceeds maxLen plus marker", len(got))
 	}
 }
