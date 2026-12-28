@@ -9,8 +9,7 @@ feature.
 says how to turn it on. Rows older than v1.0.0-rc.3 tested an earlier way of
 building the `memfd_secret` mapping.
 
-The newest rows are for v1.0.0-rc.7, on amd64. The newest arm64 rows are for
-v0.2.0. CI also runs the suite on GitHub's Ubuntu runners, amd64 and arm64, for
+The newest rows are for v1.0.0-rc.7, on amd64 and arm64. CI also runs the suite on GitHub's Ubuntu runners, amd64 and arm64, for
 every change.
 
 ## What a row means
@@ -18,7 +17,8 @@ every change.
 A row is recorded only when the complete gauntlet ran on real hardware or a
 real VM (never cross-compiled-and-assumed), against the released library code:
 both library modules under `-race`, the `GOEXPERIMENT=runtimesecret` variant,
-the no-heap-escape gates, and `-asan`. **Proofs n/3** counts the executed
+the no-heap-escape gates, and `-asan`. A row marked **incomplete** is the exception:
+the text below its table says what was left out. **Proofs n/3** counts the executed
 security proofs beyond unit tests:
 
 1. **guard-fault** — reading one byte past either edge of the secret area
@@ -37,19 +37,39 @@ isolated tier itself was exercised and not only the fallback to `mmap` and
 
 ## v1.0.0-rc.7 — verified kernels
 
-Run with `.github/scripts/kernel-gauntlet.sh` and go1.27.5 at `031971b`, before the
-release was tagged. `secmem-crypto` was tested against the core of the same commit.
+Run with `.github/scripts/kernel-gauntlet.sh` and go1.27.5 before the release was
+tagged: amd64 at `031971b`, arm64 at `2e54fae`. The library code is the same in both.
+Between them, two of the core's tests were changed to need less memory. `secmem-crypto`
+was tested against the core of the same commit.
 
 | Date | Kernel | Arch | Environment | secretmem | Result |
 |---|---|---|---|---|---|
 | 2026-12-28 | 7.0.0-44-generic | amd64 | Local Hyper-V VM (Secure Boot, lockdown `integrity`), Ubuntu 26.04.1, Intel Core Ultra 7 265KF, limited to 4 CPUs | live | PASS · 3/3 |
 | 2026-12-28 | 6.18.26.1-microsoft-standard-WSL2 | amd64 | WSL2, Ubuntu 26.04.1, Intel Core Ultra 7 265KF, limited to 4 CPUs | live | PASS · 3/3 |
+| 2026-12-28 | 7.0.0-56-generic-64k (64 KiB pages) | arm64 | OCI Ampere VM (Neoverse N1), Ubuntu 26.04.1, limited to 1 CPU | live | no failures, **incomplete** (see below) · 3/3 |
+| 2026-12-28 | 6.8.12-1021-tegra | arm64 | NVIDIA Jetson Orin Nano (Cortex-A78AE), Ubuntu 24.04.4, limited to 4 CPUs | fallback | no failures, **incomplete** (see below) · 2/3 |
 
-Every stage passed on both machines, the key residue scan and the root stage
+**amd64**: every stage passed on both machines, the key residue scan and the root stage
 included. The WSL2 row was made in two runs at the same commit. In the first, the
-`secmem-crypto` stages skipped two or three tests each, because an ordinary user there may
-lock 64 MiB. They were run again with that limit lifted, as CI does, together with
+`secmem-crypto` stages skipped two or three tests each, because an ordinary user there
+may lock 64 MiB. They were run again with that limit lifted, as CI does, together with
 the root stage.
+
+**arm64**: both machines are shared with other work, so the runs had no root access and
+a limit on memory. What that left out:
+
+- The root stage, on both.
+- The tests of `secmem-lint`, on both. They need up to 2.8 GB with the race detector, and
+  the linter only reads source code. CI runs them for every change.
+- On the 64 KiB machine, 14 to 16 tests in each of the four `secmem-crypto` stages. An
+  ordinary user there may lock 8 MiB, and these need more. They are the ones that derive
+  a key with scrypt or with Argon2 at its full size. They ran on the Jetson and passed.
+
+All other stages passed, the key residue scan included. The 64 KiB row was made in two
+runs at the same commit: the first was stopped after its first stage, which had passed.
+The Jetson has no working `memfd_secret`, for
+[the reason below](#arm64-config_secretmemy-is-not-enough--can_set_direct_map-gates-it),
+so the tests that need it skipped there.
 
 ## v1.0.0-rc.6 — verified kernels
 
