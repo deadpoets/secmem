@@ -736,16 +736,11 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
       - uses: ./.github/actions/setup-workspace
-      # Deliberately NOT pinned, unlike govulncheck above. golang.org/x/exp
-      # publishes no semantic tags at all — `go list -m -versions` returns an
-      # empty set — so the only thing to pin to is an opaque pseudo-version
-      # (v0.0.0-<date>-<sha>). A pin nobody can read, nobody will bump, and that
-      # rots invisibly is worse than an honest float: it looks like a control
-      # while being an unmaintained constant. The exposure it buys back is small
-      # and bounded — this job holds a read-only GITHUB_TOKEN on a public repo
-      # with zero repository secrets, and a broken gorelease fails this job loudly
-      # (see the script). Revisit if x/exp ever starts tagging.
-      - run: go install golang.org/x/exp/cmd/gorelease@latest
+      # Pinned to a pseudo-version, because golang.org/x/exp has no release tags:
+      # this tool decides a required check, so it changes only in a pull request.
+      # Dependabot does not see this line. To bump it, take the version from
+      # `go list -m golang.org/x/exp@latest`.
+      - run: go install golang.org/x/exp/cmd/gorelease@v0.0.0-20261221221335-b60be12c2001
       - name: core
         run: bash .github/scripts/apicompat.sh . ''
       - name: secmem-crypto
