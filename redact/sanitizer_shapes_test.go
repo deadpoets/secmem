@@ -98,8 +98,8 @@ func TestSanitize_BracketedHeaderDoesNotSwallowSiblings(t *testing.T) {
 	}
 }
 
-// TestSanitize_PEMWithoutFooter: a block cut off before its footer still has
-// its header tagged, and the body lines fall to the entropy rule.
+// TestSanitize_PEMWithoutFooter: a block cut off before its footer is replaced
+// to the end of the text.
 func TestSanitize_PEMWithoutFooter(t *testing.T) {
 	t.Parallel()
 	in := "-----BEGIN EC PRIVATE KEY-----\n" + pemBody + "\n" + pemBody
@@ -204,7 +204,7 @@ func TestRule_TagExpansion(t *testing.T) {
 func TestSanitize_TruncatesBeforeRules(t *testing.T) {
 	t.Parallel()
 	s := redact.NewSanitizer(redact.DefaultRules(), redact.WithMaxLen(16))
-	in := strings.Repeat("x", 20) + " password=hunter2"
+	in := strings.Repeat("x ", 10) + "password=hunter2"
 	got := s.Sanitize(in)
 	if strings.Contains(got, "hunter2") {
 		t.Errorf("text past the cut leaked: %q", got)
@@ -212,7 +212,7 @@ func TestSanitize_TruncatesBeforeRules(t *testing.T) {
 	if strings.Contains(got, "[REDACTED:password_field]") {
 		t.Errorf("rule ran over text past the cut: %q", got)
 	}
-	if want := strings.Repeat("x", 16) + "[REDACTED:truncated]"; got != want {
+	if want := strings.Repeat("x ", 8) + "[REDACTED:truncated]"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if again := s.Sanitize(got); again != got {

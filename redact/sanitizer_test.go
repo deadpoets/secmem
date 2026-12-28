@@ -124,7 +124,7 @@ func TestSanitize_Idempotent_TruncationBoundary(t *testing.T) {
 func TestSanitize_Truncation(t *testing.T) {
 	t.Parallel()
 	s := redact.NewSanitizer(redact.DefaultRules(), redact.WithMaxLen(10))
-	got := s.Sanitize(strings.Repeat("a", 100))
+	got := s.Sanitize(strings.Repeat("a ", 50))
 	if !strings.HasSuffix(got, "[REDACTED:truncated]") {
 		t.Errorf("no truncation suffix: %q", got)
 	}
