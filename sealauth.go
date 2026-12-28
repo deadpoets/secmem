@@ -125,9 +125,9 @@ var (
 //
 // After WipeAllSecrets the region holds zeros and wiped is set. A zeroed
 // prekey must never derive a key, so the next Seal allocates a fresh one and
-// bumps gen; a buffer sealed under an earlier generation can only have
-// survived the wipe through errWipeSkipped, and its Unseal reports ErrWiped
-// rather than a misleading ErrIntegrity.
+// bumps gen. A buffer sealed under an earlier generation survived the wipe
+// through errWipeSkipped, or was made after the wipe had started; its Unseal
+// reports ErrWiped rather than a misleading ErrIntegrity.
 type sealKeyring struct {
 	mu     sync.Mutex // guards region, lock, wiped, key, gen — the init state
 	region secRegion
@@ -139,17 +139,23 @@ type sealKeyring struct {
 
 var sealKeys sealKeyring //nolint:gochecknoglobals // one prekey per process, by design
 
-// withPrekey runs fn with the live prekey under the keyring's shared lock,
-// initialising or regenerating it first. The lock is a leaf: nothing is
+// withPrekey runs fn with the live prekey under the keyring's shared lock. need
+// is the generation the caller must have: if that prekey is gone it returns
+// ErrWiped. 0 takes any, and makes a prekey if there is none. The lock is a leaf: nothing is
 // acquired while it is held, so taking it under a buffer's exclusive lock
 // cannot deadlock against the janitor's passes, which lock one region at a
 // time.
-func (k *sealKeyring) withPrekey(fn func(prekey []byte, gen uint64) error) error {
+func (k *sealKeyring) withPrekey(need uint64, fn func(prekey []byte, gen uint64) error) error {
 	// Each further round takes another WipeAllSecrets. The bound only keeps a
 	// program that wipes in a loop from holding the caller here.
 	for range prekeyAttempts {
 		k.mu.Lock()
-		if k.lock == nil || k.wiped.Load() {
+		gone := k.lock == nil || k.wiped.Load()
+		if need != 0 && (gone || k.gen != need) {
+			k.mu.Unlock()
+			return ErrWiped
+		}
+		if gone {
 			if err := k.initLocked(); err != nil {
 				k.mu.Unlock()
 				return err
@@ -162,8 +168,8 @@ func (k *sealKeyring) withPrekey(fn func(prekey []byte, gen uint64) error) error
 		if wiped.Load() {
 			// Wiped between the check above and the lock. The caller's region is
 			// not necessarily part of that pass: a buffer made after it started
-			// is not. Take a fresh prekey; a caller that needs the old one sees
-			// the generation differ and returns ErrWiped.
+			// is not. Go round for a fresh prekey, or for ErrWiped if the caller
+			// needs this one.
 			lock.rUnlock()
 			continue
 		}
@@ -356,12 +362,12 @@ func sealXORKeystream(chunk, prekey []byte, id uint64, nonce *[sealNonceLen]byte
 // before the first byte changes, so the region is never half done. Caller
 // holds s.mu with the region writable.
 func (s *SecureBuffer) sealKeystream(encrypt bool) error {
-	return sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
-		if encrypt {
-			s.sealGen = gen
-		} else if gen != s.sealGen {
-			return ErrWiped
-		}
+	need := s.sealGen
+	if encrypt {
+		need = 0
+	}
+	return sealKeys.withPrekey(need, func(prekey []byte, gen uint64) error {
+		s.sealGen = gen
 		inner := s.region().inner
 		for off := 0; off < len(inner); off += sealChunkLen {
 			Scrub(func() {
@@ -451,10 +457,7 @@ func (s *SecureBuffer) sealVerify() error {
 // sealTagUnderPrekey computes the tag over region.inner into tag, or returns
 // ErrWiped if the prekey is no longer the one the region was encrypted under.
 func (s *SecureBuffer) sealTagUnderPrekey(tag *[sealTagLen]byte) error {
-	return sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
-		if gen != s.sealGen {
-			return ErrWiped
-		}
+	return sealKeys.withPrekey(s.sealGen, func(prekey []byte, _ uint64) error {
 		Scrub(func() {
 			sealComputeTag(tag, prekey, s.janitorKey, &s.sealNonce, s.region().inner)
 		})

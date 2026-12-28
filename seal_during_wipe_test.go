@@ -1,6 +1,7 @@
 package secmem
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -70,4 +71,25 @@ func TestSeal_LiveBufferDuringAWipe(t *testing.T) {
 		t.Fatalf("Unseal: %v", err)
 	}
 	mustEqualContents(t, buf, secret)
+}
+
+// TestUnseal_WipedPrekeyMakesNoNewOne: a new prekey cannot open a buffer that was
+// sealed under a wiped one, and making it can fail over the lock budget. Unseal
+// must report the wipe and not try.
+func TestUnseal_WipedPrekeyMakesNoNewOne(t *testing.T) {
+	buf, _ := newSealedBuffer(t, 16)
+	defer func() { _ = buf.Destroy() }()
+	wipePrekey(t)
+	sealKeys.mu.Lock()
+	before := sealKeys.gen
+	sealKeys.mu.Unlock()
+	if err := buf.Unseal(); !errors.Is(err, ErrWiped) {
+		t.Errorf("Unseal = %v, want ErrWiped", err)
+	}
+	sealKeys.mu.Lock()
+	after := sealKeys.gen
+	sealKeys.mu.Unlock()
+	if after != before {
+		t.Error("Unseal made a prekey that it cannot use")
+	}
 }

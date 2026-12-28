@@ -99,7 +99,8 @@ var ErrLockBudget = errors.New(
 // the memory writable. [SecureBuffer.Destroy] and [SecureArena.Destroy] have then
 // released the memory unwiped: the operating system clears it before anyone else
 // gets it, but nothing says when. After [WipeAllSecrets] the secret is still in
-// place and the buffer still works; end the process. The error also matches the
+// place and the buffer still works, unless it was sealed: then the key of its
+// contents is gone (see [ErrWiped]). End the process. The error also matches the
 // system's own. This is not known to happen in practice.
 var ErrWipeFailed = errors.New("secmem: a secret could not be wiped")
 
