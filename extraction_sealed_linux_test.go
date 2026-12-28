@@ -10,6 +10,9 @@
 // its contents. The scan also looks for what would decrypt the first one, the
 // root key and the keystream, anywhere in the process; the victim's prekey is
 // set to known bytes so that this process can compute them.
+//
+// The second test stops the victim after Unseal instead, whose last step is a
+// use of the keystream: nothing runs after it that would overwrite what it left.
 
 package secmem
 
@@ -17,18 +20,28 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha512"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
-const sealedVictimEnv = "SECMEM_SEALED_EXTRACTION_VICTIM"
+// sealedVictimEnv selects what the victim has done when it is scanned.
+const (
+	sealedVictimEnv   = "SECMEM_SEALED_EXTRACTION_VICTIM"
+	victimSealsLast   = "sealed"
+	victimUnsealsLast = "unsealed"
+)
 
 // Contents and prekey are derived, so none of them is in the binary, and each
 // byte is written straight to locked memory.
@@ -46,7 +59,8 @@ func fillBytes(p []byte, f func(int) byte) {
 
 // TestExtractionSealedVictimHelper is the victim subprocess, a no-op otherwise.
 func TestExtractionSealedVictimHelper(t *testing.T) {
-	if os.Getenv(sealedVictimEnv) != "1" {
+	mode := os.Getenv(sealedVictimEnv)
+	if mode == "" {
 		return
 	}
 	fail := func(step string, err error) {
@@ -84,12 +98,22 @@ func TestExtractionSealedVictimHelper(t *testing.T) {
 	}
 	sealed := newSealed(sealedMarkerByte)
 	control := newSealed(sealedControlByte, WithUnauthenticatedSeal())
-	// A whole cycle more, so that what Unseal leaves behind is scanned too.
-	if err := sealed.Unseal(); err != nil {
-		fail("Unseal", err)
+	unseal := func() {
+		if err := sealed.Unseal(); err != nil {
+			fail("Unseal", err)
+		}
 	}
-	if err := sealed.Seal(); err != nil {
-		fail("Seal", err)
+	switch mode {
+	case victimSealsLast:
+		// A whole cycle more, so that what Unseal leaves behind is scanned too.
+		unseal()
+		if err := sealed.Seal(); err != nil {
+			fail("Seal", err)
+		}
+	case victimUnsealsLast:
+		if err := withPendingPreemption(unseal); err != nil {
+			fail("signal mask", err)
+		}
 	}
 
 	fmt.Printf("READY %d %d %s %d\n", os.Getpid(), sealed.janitorKey, hex.EncodeToString(sealed.sealNonce[:]), len(sealed.region().inner))
@@ -100,14 +124,48 @@ func TestExtractionSealedVictimHelper(t *testing.T) {
 	os.Exit(0)
 }
 
-// TestExternalExtraction_SealedBufferIsCiphertext is the parent.
+// withPendingPreemption runs fn with the runtime's preemption signal pending and
+// blocked on this thread, and lets it through as soon as fn returns. The kernel
+// then saves the registers, as fn left them, to the signal stack. That is what a
+// collection does to a Scrub window it wants to stop, minus the luck.
+func withPendingPreemption(fn func()) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	var block, prev unix.Sigset_t
+	if err := sigaddset(&block, unix.SIGURG); err != nil {
+		return err
+	}
+	if err := unix.PthreadSigmask(unix.SIG_BLOCK, &block, &prev); err != nil {
+		return err
+	}
+	if err := unix.Tgkill(os.Getpid(), unix.Gettid(), unix.SIGURG); err != nil {
+		return err
+	}
+	fn()
+	return unix.PthreadSigmask(unix.SIG_SETMASK, &prev, nil)
+}
+
+// TestExternalExtraction_SealedBufferIsCiphertext: while a buffer is sealed, no
+// readable memory of the process holds its contents or what decrypts them.
 func TestExternalExtraction_SealedBufferIsCiphertext(t *testing.T) {
+	scanSealedVictim(t, victimSealsLast)
+}
+
+// TestExternalExtraction_UnsealLeavesNoKey: nor does Unseal leave the root key
+// or the keystream behind, on a dead stack or in registers that a preemption
+// then saves. The root key decrypts every other buffer sealed at the time.
+func TestExternalExtraction_UnsealLeavesNoKey(t *testing.T) {
+	scanSealedVictim(t, victimUnsealsLast)
+}
+
+// scanSealedVictim is the parent.
+func scanSealedVictim(t *testing.T, mode string) {
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
 	cmd := exec.Command(exe, "-test.run=^TestExtractionSealedVictimHelper$")
-	cmd.Env = append(os.Environ(), sealedVictimEnv+"=1")
+	cmd.Env = append(os.Environ(), sealedVictimEnv+"="+mode)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -180,17 +238,36 @@ func TestExternalExtraction_SealedBufferIsCiphertext(t *testing.T) {
 		"the first keystream block":     ks[:sealRootLen],
 		"the last keystream block used": ks[len(ks)-sealRootLen:],
 	}
-	hits := map[string]int{}
+	if mode == victimUnsealsLast {
+		delete(secrets, "the sealed plaintext") // it is in the open buffer, where it belongs
+	}
+	// SHA-512 keeps its state as words, so each digest is looked for that way too.
+	for name, s := range maps.Clone(secrets) {
+		if name != "the sealed plaintext" {
+			secrets[name+", as SHA-512 state"] = sha512StateWords(s)
+		}
+	}
+	hits := map[string][]string{}
 	controlHits, ciphertextHits := 0, 0
-	readable := scanProcess(t, pid, func(img []byte) {
+	readable := scanProcess(t, pid, func(img []byte, start uint64, mapping string) {
 		controlHits += bytes.Count(img, control)
 		ciphertextHits += bytes.Count(img, ciphertext)
 		for name, s := range secrets {
-			hits[name] += bytes.Count(img, s[:len(s)/2]) + bytes.Count(img, s[len(s)/2:])
+			for i, half := range [][]byte{s[:len(s)/2], s[len(s)/2:]} {
+				for off := 0; ; off++ {
+					n := bytes.Index(img[off:], half)
+					if n < 0 {
+						break
+					}
+					off += n
+					hits[name] = append(hits[name], fmt.Sprintf("half %d at %#x in %s%s",
+						i+1, start+uint64(off), mapping, signalFrameNote(img, off-i*len(half)))) //nolint:gosec // G115: an offset into a slice
+				}
+			}
 		}
 	})
 
-	if controlHits == 0 || ciphertextHits == 0 {
+	if controlHits == 0 || ciphertextHits == 0 && mode == victimSealsLast {
 		msg := fmt.Sprintf("in %d MiB of readable memory the scan found the unencrypted control %d times and the sealed ciphertext %d times; it needs both to prove anything",
 			readable>>20, controlHits, ciphertextHits)
 		if os.Geteuid() == 0 {
@@ -198,18 +275,36 @@ func TestExternalExtraction_SealedBufferIsCiphertext(t *testing.T) {
 		}
 		t.Skip(msg)
 	}
-	for name, n := range hits {
-		if n != 0 {
-			t.Errorf("%s was found %d time(s) in the memory of a process whose buffer is sealed", name, n)
-		}
+	for name, at := range hits {
+		t.Errorf("%s was found %d time(s) in the memory of the process:\n\t%s", name, len(at), strings.Join(at, "\n\t"))
 	}
-	t.Logf("scanned %d MiB: control found %d time(s), ciphertext %d, no plaintext or key", readable>>20, controlHits, ciphertextHits)
+	t.Logf("scanned %d MiB: control found %d time(s), ciphertext %d", readable>>20, controlHits, ciphertextHits)
+}
+
+// sha512StateWords returns the digest b as the eight words it is encoded from,
+// in this machine's byte order.
+func sha512StateWords(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i += 8 {
+		out = binary.NativeEndian.AppendUint64(out, binary.BigEndian.Uint64(b[i:]))
+	}
+	return out
+}
+
+// signalFrameNote says so if off is where an x86 FXSAVE image keeps X0, which is
+// how the kernel saves the vector registers when it delivers a signal. The
+// image has MXCSR at byte 24, usually 0x1f80 plus sticky flags, and X0 at 160.
+func signalFrameNote(img []byte, off int) string {
+	if off >= 160 && binary.LittleEndian.Uint32(img[off-136:])&^0x3f == 0x1f80 {
+		return " (X0 onwards in the registers saved for a signal)"
+	}
+	return ""
 }
 
 // scanProcess hands visit every mapping of pid that can be read through
 // /proc/<pid>/mem, PROT_NONE ones included, and returns how many bytes that
 // was. Reservations over 1 GiB (the race detector's) are skipped.
-func scanProcess(t *testing.T, pid int, visit func(img []byte)) (readable int64) {
+func scanProcess(t *testing.T, pid int, visit func(img []byte, start uint64, mapping string)) (readable int64) {
 	t.Helper()
 	mem, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid))
 	if err != nil {
@@ -243,7 +338,7 @@ func scanProcess(t *testing.T, pid int, visit func(img []byte)) (readable int64)
 		}
 		if read > 0 {
 			readable += int64(read)
-			visit(img)
+			visit(img, start, strings.Join(strings.Fields(line), " "))
 		}
 	}
 	return readable

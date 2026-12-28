@@ -1,4 +1,4 @@
-//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64) && !asan
+//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64 || 386) && !asan
 
 // Excluded under -asan on purpose. This proof observes dead stack through a raw
 // uintptr and asserts the wipe assembly zeroed it; AddressSanitizer instruments
@@ -22,8 +22,8 @@ import (
 )
 
 // Regression guard for the legacy Scrub stack scrub on every architecture where
-// wipeScratchFrameFull is real assembly — amd64 (scrubframe_amd64.s) and arm64
-// (scrubframe_arm64.s). Running it is part of the point: the arm64 prologue
+// wipeScratchFrameFull is real assembly — amd64, arm64 and 386
+// (scrubframe_*.s). Running it is part of the point: the arm64 prologue
 // stores its saved link register INSIDE the frame the wipe clears, so an
 // off-by-eight there is a crash rather than a silent miss.
 //

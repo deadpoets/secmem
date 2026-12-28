@@ -1,0 +1,49 @@
+#include "textflag.h"
+
+// func DumpXMM(buf *[128]byte)
+TEXT ·DumpXMM(SB), NOSPLIT, $0-4
+	MOVL  buf+0(FP), AX
+	MOVOU X0, 0(AX)
+	MOVOU X1, 16(AX)
+	MOVOU X2, 32(AX)
+	MOVOU X3, 48(AX)
+	MOVOU X4, 64(AX)
+	MOVOU X5, 80(AX)
+	MOVOU X6, 96(AX)
+	MOVOU X7, 112(AX)
+	RET
+
+// func FillXMM(buf *[128]byte)
+TEXT ·FillXMM(SB), NOSPLIT, $0-4
+	MOVL  buf+0(FP), AX
+	MOVOU 0(AX), X0
+	MOVOU 16(AX), X1
+	MOVOU 32(AX), X2
+	MOVOU 48(AX), X3
+	MOVOU 64(AX), X4
+	MOVOU 80(AX), X5
+	MOVOU 96(AX), X6
+	MOVOU 112(AX), X7
+	RET
+
+// func DumpGP(buf *[24]byte)
+TEXT ·DumpGP(SB), NOSPLIT, $0-4
+	MOVL buf+0(FP), AX
+	MOVL BX, 0(AX)
+	MOVL CX, 4(AX)
+	MOVL DX, 8(AX)
+	MOVL SI, 12(AX)
+	MOVL DI, 16(AX)
+	MOVL BP, 20(AX)
+	RET
+
+// func FillGP(buf *[24]byte)
+TEXT ·FillGP(SB), NOSPLIT, $0-4
+	MOVL buf+0(FP), AX
+	MOVL 0(AX), BX
+	MOVL 4(AX), CX
+	MOVL 8(AX), DX
+	MOVL 12(AX), SI
+	MOVL 16(AX), DI
+	MOVL 20(AX), BP
+	RET

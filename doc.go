@@ -81,7 +81,7 @@
 //     killed, crashes, or exits without calling Destroy wipes nothing.
 //
 //   - Scrub windows. A SecureBuffer governs where a secret lives, not the copies
-//     a computation makes of it on the stack. On amd64 and arm64, Scrub zeroes
+//     a computation makes of it on the stack. On amd64, arm64 and 386, Scrub zeroes
 //     a fixed-size band of the stack its callback ran on, and the
 //     general-purpose and vector registers of the thread it ran on. On Linux
 //     it also blocks Go's preemption signal for the duration, so the runtime

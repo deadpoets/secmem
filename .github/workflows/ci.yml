@@ -384,6 +384,7 @@ jobs:
           REQUIRE: >-
             ^TestExternalExtraction_SecureBufferUnreadable$
             ^TestExternalExtraction_SealedBufferIsCiphertext$
+            ^TestExternalExtraction_UnsealLeavesNoKey$
             ^TestMemfdIsolation_HoldsOnSecretMapping$
             ^TestMemfdSecret_PopulatedAtAllocation$
             ^TestMemfdSecret_PopulateRefusalFallsThrough$
