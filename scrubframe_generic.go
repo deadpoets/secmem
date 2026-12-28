@@ -1,7 +1,7 @@
-//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && !amd64 && !arm64
+//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && !amd64 && !arm64 && !386
 
-// Stub for architectures with no scrub-frame assembly (everything except amd64
-// and arm64, both of which have real implementations).
+// Stub for architectures with no scrub-frame assembly (everything except amd64,
+// arm64 and 386, which have real implementations).
 //
 // wipeScratchFrameFull is a no-op: zeroing stack memory safely needs
 // architecture-specific assembly, so Scrub's frame scrub does nothing here and

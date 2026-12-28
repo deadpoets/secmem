@@ -1,4 +1,4 @@
-//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64)
+//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64 || 386)
 
 // scrub_hold.go keeps the collector from moving a goroutine's stack while a
 // legacy Scrub window is open on it.

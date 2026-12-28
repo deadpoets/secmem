@@ -86,7 +86,7 @@ type Capabilities struct {
 	RuntimeSecret bool
 
 	// FrameScrub reports that [Scrub]'s wipe of a fixed-size stack band is real
-	// assembly on this architecture (amd64, arm64) rather than the no-op stub.
+	// assembly on this architecture (amd64, arm64, 386) rather than the no-op stub.
 	// It does not mean that every frame of a deep call tree is covered: see
 	// [Scrub] for the size of the band. When false,
 	// Scrub reserves no headroom and erases no stack residue; only the
@@ -112,10 +112,10 @@ type Capabilities struct {
 
 	// VectorRegisterClear reports that [Scrub] zeroes the vector register file
 	// (X0–X15 at full YMM/ZMM width plus Z16–Z31 under AVX-512 on amd64; V0–V31
-	// on arm64) on the thread that ran its callback, as the first thing after
+	// on arm64; X0–X7 at full width on 386) on the thread that ran its callback, as the first thing after
 	// the callback returns. Vectorised crypto keeps its working state there and
-	// nothing else in the process ever clears it. Real assembly on amd64 and
-	// arm64, proven by a register-dump test; a no-op elsewhere. When false and
+	// nothing else in the process ever clears it. Real assembly on amd64,
+	// arm64 and 386, proven by a register-dump test; a no-op elsewhere. When false and
 	// RuntimeSecret is also false, residue in the vector file outlives the
 	// window.
 	//
@@ -128,8 +128,8 @@ type Capabilities struct {
 	// on the thread that ran its callback, right after the vector clear.
 	// Scalar code and short copies leave secrets there, and an asynchronous
 	// preemption on the thread soon afterwards would save them onto a goroutine
-	// stack outside the window. Real assembly on amd64 and arm64, proven by a
-	// register-dump test; a no-op elsewhere. When false and RuntimeSecret is
+	// stack outside the window. Real assembly on amd64, arm64 and 386, proven
+	// by a register-dump test; a no-op elsewhere. When false and RuntimeSecret is
 	// also false, that residue outlives the window.
 	GPRegisterClear bool
 

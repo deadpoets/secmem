@@ -238,12 +238,12 @@ func TestCapabilities_VectorClearWarning(t *testing.T) {
 }
 
 // TestProbe_VectorClearMatchesArchitecture verifies the reported flag is the
-// build's truth: the clear is real assembly on amd64 and arm64 and a no-op
+// build's truth: the clear is real assembly on amd64, arm64 and 386 and a no-op
 // everywhere else, and String carries it as vector-clear.
 func TestProbe_VectorClearMatchesArchitecture(t *testing.T) {
 	t.Parallel()
 	c := Probe()
-	want := runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
+	want := runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64" || runtime.GOARCH == "386"
 	if c.VectorRegisterClear != want {
 		t.Errorf("Probe().VectorRegisterClear = %v on %s, want %v", c.VectorRegisterClear, runtime.GOARCH, want)
 	}

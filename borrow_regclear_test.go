@@ -1,4 +1,4 @@
-//go:build (amd64 || arm64) && !race
+//go:build (amd64 || arm64 || 386) && !race
 
 // Not under the race detector, for the reason scrub_gpclear_test.go gives.
 
@@ -22,13 +22,19 @@ type regProbe struct {
 }
 
 // plant fills both pattern buffers: vector bytes never zero, general-purpose
-// words at a non-canonical address no pointer can equal.
+// words at a non-canonical address no pointer can equal, or on a 32-bit machine,
+// which has none, a value nothing around the probe computes.
 func (p *regProbe) plant() {
+	word := len(p.gpPlanted) / len(p.gpNames)
 	for i := range p.vPlanted {
 		p.vPlanted[i] = byte(i%0xEE) + 0x11
 	}
 	for i := range p.gpNames {
-		binary.LittleEndian.PutUint64(p.gpPlanted[8*i:], 0xB0B0_5EC3_0000_0000|uint64(i+1)*0x01010101)
+		if word == 4 {
+			binary.LittleEndian.PutUint32(p.gpPlanted[4*i:], 0xB0B0_5E00|uint32(i+1))
+		} else {
+			binary.LittleEndian.PutUint64(p.gpPlanted[8*i:], 0xB0B0_5EC3_0000_0000|uint64(i+1)*0x01010101)
+		}
 	}
 }
 
@@ -49,8 +55,9 @@ func (p *regProbe) survivors() (int, []string) {
 		}
 	}
 	var gp []string
+	word := len(p.gpPlanted) / len(p.gpNames)
 	for i, n := range p.gpNames {
-		if binary.LittleEndian.Uint64(p.gpGot[8*i:]) == binary.LittleEndian.Uint64(p.gpPlanted[8*i:]) {
+		if bytes.Equal(p.gpGot[word*i:word*(i+1)], p.gpPlanted[word*i:word*(i+1)]) {
 			gp = append(gp, n)
 		}
 	}

@@ -1,10 +1,11 @@
-//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64)
+//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64 || 386)
 
 package secmem
 
 import (
 	"errors"
 	"fmt"
+	"math/bits"
 	"runtime"
 	"runtime/metrics"
 	"testing"
@@ -113,7 +114,11 @@ func TestScrub_StackStaysPut(t *testing.T) {
 		}
 	}
 	t.Run("default", check)
-	for _, size := range []int{512 << 10, 4 << 20} {
+	sizes := []int{512 << 10, 4 << 20}
+	if bits.UintSize == 32 {
+		sizes[1] = 1 << 20 // the goroutine that raises the average would pass the 250 MB stack limit
+	}
+	for _, size := range sizes {
 		t.Run(fmt.Sprintf("start=%dKiB", size>>10), func(t *testing.T) {
 			growStartingStacks(t, size)
 			check(t)

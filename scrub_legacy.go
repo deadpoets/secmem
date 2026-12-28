@@ -15,8 +15,8 @@ package secmem
 // is instead backed by runtime/secret, which erases the registers and stack of
 // fn's entire call tree, and its heap allocations once they are unreachable,
 // with runtime cooperation. Every other build uses this fallback. It zeroes the
-// 32 KiB of stack below the frame that called fn, and the registers, on amd64
-// and arm64. On every other architecture it only runs fn (see
+// 32 KiB of stack below the frame that called fn, and the registers, on amd64,
+// arm64 and 386. On every other architecture it only runs fn (see
 // [Capabilities.FrameScrub]).
 //
 // # Why the stack is grown first
@@ -41,17 +41,17 @@ package secmem
 //
 // While it scans a goroutine that uses less than a quarter of its stack, the
 // collector moves it to a smaller one and frees the old one unwiped, with
-// whatever fn had on it. On amd64 and arm64 the window prevents that by keeping
+// whatever fn had on it. On amd64, arm64 and 386 the window prevents that by keeping
 // more than a quarter in use: it runs fn below as many empty frames as that
 // takes, usually 17 or 34 KiB of them (scrub_hold.go). An fn that goes deeper
 // than the band can still grow the stack past what was held for.
 //
 // # Registers
 //
-// On amd64 and arm64 the window also zeroes, on the thread that ran fn and as
+// On amd64, arm64 and 386 the window also zeroes, on the thread that ran fn and as
 // the first thing that happens after fn returns, the vector register file —
-// X0–X15 at full YMM/ZMM width plus Z16–Z31 where AVX-512 is present, or
-// V0–V31 — and every general-purpose register a callee may clobber. Vectorised
+// X0–X15 at full YMM/ZMM width plus Z16–Z31 where AVX-512 is present,
+// V0–V31, or X0–X7 — and every general-purpose register a callee may clobber. Vectorised
 // crypto keeps its working state in the first, scalar code and short copies in
 // the second, and nothing in the Go runtime ever clears either: left there,
 // the next asynchronous preemption on the thread, after the window has stopped
@@ -78,7 +78,7 @@ package secmem
 //   - goroutines fn starts;
 //   - the registers a signal handler's kernel frame saved while fn ran, or, off
 //     Linux, that an asynchronous preemption saved to runtime buffers;
-//   - anything at all on architectures other than amd64 and arm64.
+//   - anything at all on architectures other than amd64, arm64 and 386.
 //
 // runtime/secret, which has the runtime's cooperation, does better on the
 // first three and on spawned goroutines (since Go 1.27), where it is available.
