@@ -93,7 +93,7 @@ func TestArenaSlot_StaleReleaseDoesNotWipeNextTenant(t *testing.T) {
 	}
 	if err := next.WithBytes(func(b []byte) {
 		if !bytes.Equal(b, want) {
-			t.Errorf("a stale Release wiped the next owner's slot: % x", b[:8]) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+			t.Errorf("a stale Release wiped the next owner's slot: % x", b[:8]) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 	}); err != nil {
 		skipIfLockRefused(t, err)

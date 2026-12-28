@@ -20,7 +20,7 @@ type config struct {
 }
 
 // Option configures a constructor ([NewBuffer], [NewEmptyBuffer],
-// [NewBufferFromReader], [NewSecret], [NewArena]).
+// [NewBufferFromReader], [NewBufferFromReaderExact], [NewSecret], [NewArena]).
 type Option func(*config)
 
 // WithInsecureFallback permits a constructor to fall back to plain Go heap

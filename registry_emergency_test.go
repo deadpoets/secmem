@@ -597,7 +597,7 @@ func TestWipeInPlace_RefusesAliasedRegistration(t *testing.T) {
 	}
 	if err := bystander.WithBytes(func(b []byte) {
 		if !bytes.Equal(b, secret) {
-			t.Errorf("bystander was ZEROED by a wipe holding a different buffer's lock — "+ //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+			t.Errorf("bystander was ZEROED by a wipe holding a different buffer's lock — "+ //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 				"got %x…, want %x…", b[:8], secret[:8])
 		}
 	}); err != nil {

@@ -329,7 +329,7 @@ type ArenaSlot struct {
 // no Seal: one list of options can serve buffers and arenas.
 //
 // Common errors: the operating system refuses the lock because the process is
-// over its lock budget; see [NewBuffer]. On
+// over its lock budget, which matches [ErrLockBudget]; see [NewBuffer]. On
 // platforms with no lockable off-heap memory the error is [ErrNoSecureMemory]
 // unless [WithInsecureFallback] is passed.
 //

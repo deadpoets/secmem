@@ -25,7 +25,7 @@ func TestWithBytes_Basic(t *testing.T) {
 	if err := buf.WithBytes(func(b []byte) {
 		called = true
 		if !bytes.Equal(b, want) {
-			t.Errorf("WithBytes: got %x, want %x", b, want) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+			t.Errorf("WithBytes: got %x, want %x", b, want) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 		}
 	}); err != nil {
 		skipIfLockRefused(t, err)
@@ -267,7 +267,7 @@ func TestExposeString_ReturnsCopy(t *testing.T) {
 			}
 			defer func() { _ = buf.Destroy() }()
 
-			got, err := buf.ExposeString() //nolint:secmem-lint // the accessor under test; test fixture, not a secret
+			got, err := buf.ExposeString() //secmem:allow the accessor under test; test fixture, not a secret
 			if err != nil {
 				skipIfLockRefused(t, err)
 				t.Fatalf("ExposeString: %v", err)
@@ -321,7 +321,7 @@ func TestExposeString_BufferStateErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			buf := tc.setup(t)
-			got, err := buf.ExposeString() //nolint:secmem-lint // the accessor under test; test fixture, not a secret
+			got, err := buf.ExposeString() //secmem:allow the accessor under test; test fixture, not a secret
 			if !errors.Is(err, tc.want) {
 				skipIfLockRefused(t, err)
 				t.Errorf("ExposeString err = %v, want %v", err, tc.want)
@@ -347,7 +347,7 @@ func TestExposeString_CopySurvivesDestroy(t *testing.T) {
 		t.Fatalf("NewBuffer: %v", err)
 	}
 
-	got, err := buf.ExposeString() //nolint:secmem-lint // the accessor under test; test fixture, not a secret
+	got, err := buf.ExposeString() //secmem:allow the accessor under test; test fixture, not a secret
 	if err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("ExposeString: %v", err)

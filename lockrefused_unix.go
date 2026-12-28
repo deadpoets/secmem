@@ -10,8 +10,9 @@ import (
 )
 
 // lockRefused wraps an error of mlock. When the lock budget can be the cause,
-// the message carries the budget and the call that raises it, because the
-// errno alone ("cannot allocate memory") reads as a machine out of memory.
+// the error matches ErrLockBudget and the message carries the budget and the
+// call that raises it, because the errno alone ("cannot allocate memory") reads
+// as a machine out of memory.
 func lockRefused(err error) error {
 	var rl unix.Rlimit
 	if unix.Getrlimit(unix.RLIMIT_MEMLOCK, &rl) != nil {
@@ -28,5 +29,5 @@ func lockRefusedUnder(err error, limit uint64) error {
 	if !budget {
 		return fmt.Errorf("mlock: %w", err)
 	}
-	return fmt.Errorf("mlock: %w (RLIMIT_MEMLOCK allows this process %d bytes of locked memory; secmem.EnsureMemlockLimit raises it)", err, limit)
+	return lockBudgetError{fmt.Errorf("mlock: %w (RLIMIT_MEMLOCK allows this process %d bytes of locked memory; secmem.EnsureMemlockLimit raises it)", err, limit)}
 }

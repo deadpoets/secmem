@@ -130,7 +130,8 @@ func DisableCoreDumps() error {
 // [SecureBuffer.Capabilities] reports. Do not design against a remembered
 // number: read the runtime limit. A server holding one buffer per live secret
 // can hit the ceiling; call EnsureMemlockLimit once at startup, before the
-// first allocation. It never lowers the budget.
+// first allocation. It never lowers the budget. A lock refused because the
+// budget is spent gives an error that matches [ErrLockBudget].
 //
 // # It disarms an implicit guard
 //

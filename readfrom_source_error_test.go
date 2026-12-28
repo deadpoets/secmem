@@ -51,8 +51,8 @@ func newReadFromBuffer(t *testing.T) *SecureBuffer {
 func requireContents(t *testing.T, buf *SecureBuffer, want string) {
 	t.Helper()
 	if err := buf.WithBytes(func(b []byte) {
-		if string(b) != want { //nolint:secmem-lint // a test fixture, not a secret
-			t.Errorf("the buffer holds %q, want %q", b, want) //nolint:secmem-lint // a test fixture, not a secret
+		if string(b) != want { //secmem:allow a test fixture, not a secret
+			t.Errorf("the buffer holds %q, want %q", b, want) //secmem:allow a test fixture, not a secret
 		}
 	}); err != nil {
 		skipIfLockRefused(t, err)

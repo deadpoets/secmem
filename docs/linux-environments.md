@@ -48,7 +48,7 @@ distro images), running the identical binary in three privilege contexts:
 |---|---|---|
 | **root** (or any `CAP_IPC_LOCK` holder) | allocation **succeeds** | `CAP_IPC_LOCK` lifts `RLIMIT_MEMLOCK` for `mlock`, and for `memfd_secret` on kernels that charge it at `mmap` (the others are described below). |
 | **non-root**, allocation within `RLIMIT_MEMLOCK` | allocation **succeeds** | small secrets fit the default per-user memlock budget. |
-| **non-root**, allocation exceeds `RLIMIT_MEMLOCK` (e.g. `ulimit -l 0`) | **fails closed** (the wrapped `mlock` error: `ENOMEM` over a non-zero limit, `EPERM` at a zero one; from `v1.0.0-rc.6` on the message gives the limit and names `EnsureMemlockLimit`) | the pages cannot be locked, so secmem refuses rather than leave the secret swappable. |
+| **non-root**, allocation exceeds `RLIMIT_MEMLOCK` (e.g. `ulimit -l 0`) | **fails closed** (the wrapped `mlock` error: `ENOMEM` over a non-zero limit, `EPERM` at a zero one; from `v1.0.0-rc.6` on the message gives the limit and names `EnsureMemlockLimit`, and from `v1.0.0-rc.7` on the error matches `ErrLockBudget`) | the pages cannot be locked, so secmem refuses rather than leave the secret swappable. |
 
 **Kernels that charge `memfd_secret` per fault** ("mm/secretmem: properly
 account locked pages": mainline since September 2026, and backported to stable
@@ -112,6 +112,9 @@ filter mode, container uid 0 mapped to an ordinary host uid, no
 ```
 linux/amd64 [off-heap mlock memfd_secret no-dump no-fork wipe+flush frame-scrub preempt-suppress vector-clear gp-clear guard-pages destroy-quarantine] missing:[runtime-secret]
 ```
+
+(From `v1.0.0-rc.7` on the same report ends in `not-built:[runtime-secret]`: that is a
+choice made when the program is built, not a fault of the host.)
 
 Each row sets the soft and hard limit to the same value, so nothing inside the
 container can raise it.

@@ -44,6 +44,7 @@ Go 1.26 or later.
   comes from an environment variable. That copy cannot be wiped.
 - **The program is a short command-line tool.** It holds the secret for seconds.
 - **You need FIPS-validated cryptography.** `secmem-crypto` is not validated.
+  [docs/cnsa.md](docs/cnsa.md) says what that means for CNSA 2.0.
 
 It fits a long-running service or agent, best on Linux, that holds bearer tokens,
 symmetric keys, or Ed25519, X25519 or post-quantum keys.
@@ -108,9 +109,14 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.6
     ML-DSA, ML-KEM and X25519, and writing PKCS#8 files.
 - **Fixed in `v0.8.4` and `v1.0.0-rc.6`:** `ReadFrom` and `NewBufferFromReader`
   accepted a secret cut short by a dropped connection. On anything older, upgrade.
+- **Fixed in `v0.8.5` and `v1.0.0-rc.7`:** `reflect.DeepEqual` on equal secrets ended
+  the process, `redact` left part of a list in the log, and `httpauth` could send the
+  credential to a host whose name differs in a Greek sigma.
+- **Fixed only in `v1.0.0-rc.7`, not in `v0.8`:** among others, `Scrub` on 386 erases
+  the stack and the registers.
 
-The changelogs of [the core](CHANGELOG.md), [secmem-crypto](secmem-crypto/CHANGELOG.md)
-and [secmem-lint](secmem-lint/CHANGELOG.md) say what is in which release. The first two
+The changelogs of [the core](CHANGELOG.md), [secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md)
+and [secmem-lint](https://github.com/deadpoets/secmem/blob/main/secmem-lint/CHANGELOG.md) say what is in which release. The first two
 list the security fixes with the versions they affect.
 
 ## Quick start
@@ -134,8 +140,14 @@ err = buf.WithBytesErr(func(borrowed []byte) error {
 ```
 
 `sign` is yours, and what it does with the bytes matters: most of the standard
-library's crypto copies a key to the heap. [`secmem-crypto`](secmem-crypto/) has
+library's crypto copies a key to the heap. [`secmem-crypto`](https://github.com/deadpoets/secmem/tree/main/secmem-crypto) has
 operations that do not. [docs/pitfalls.md](docs/pitfalls.md) lists the common mistakes.
+
+To read a key of a known length from a file, use `NewBufferFromReaderExact` (from
+`v1.0.0-rc.7` on). For a passphrase use `NewBufferFromReader`. It cuts input that is
+longer than the size you give, without an error:
+[pitfall 13](docs/pitfalls.md#13-reading-a-secret-into-a-buffer-that-is-too-small)
+shows how to notice.
 
 For values you hold and might log, wrap them in a
 [`Secret`](https://pkg.go.dev/github.com/deadpoets/secmem#Secret): it renders as
@@ -162,17 +174,17 @@ this protects against is in [docs/threat-model.md](docs/threat-model.md).
 | No THP/KSM secret copies | ✓ madvise | ✓ madvise | n/a | n/a | ✗ |
 | Wiped on `Destroy` | ✓ asm + cache flush (the wipe is tested, [the flush is not](docs/testing.md#deliberately-not-proven--and-why)) | ✓ (amd64/arm64 asm; else ⚠ barriered store loop) | ✓ asm | ✓ asm (amd64; arm64 is built, never executed: see [docs/windows.md](docs/windows.md)) | ⚠ barriered store loop, no flush |
 | Guard pages + overflow canary | ✓ | ✓ | ✓ | ✓ | ✗ (heap fallback) |
-| Stack-frame scrub inside [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) | ✓ asm | ✓ asm on amd64/arm64; ✗ stub elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ stub |
+| Stack-frame scrub inside [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) | ✓ asm | ✓ asm on amd64/arm64/386; ✗ stub elsewhere | ✓ asm | ✓ asm (amd64/arm64/386) | ✗ stub |
 | Go's preemption cannot save registers during [`Scrub`](https://pkg.go.dev/github.com/deadpoets/secmem#Scrub) (signal blocked) | ✓ SIGURG+SIGPROF | ✓ SIGURG+SIGPROF | ✗ no `pthread_sigmask` binding | ✗ unmaskable (`SetThreadContext`) | ✗ |
-| Vector registers cleared after `Scrub` | ✓ asm | ✓ asm on amd64/arm64; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ |
-| General-purpose registers cleared after `Scrub` | ✓ asm | ✓ asm on amd64/arm64; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ |
-| Registers cleared when a borrow or copy (`WithBytes`, `CopyIn`, `CopyOut`, …) returns | ✓ asm | ✓ asm on amd64/arm64; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64) | ✗ |
+| Vector registers cleared after `Scrub` | ✓ asm | ✓ asm on amd64/arm64/386; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64/386) | ✗ |
+| General-purpose registers cleared after `Scrub` | ✓ asm | ✓ asm on amd64/arm64/386; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64/386) | ✗ |
+| Registers cleared when a borrow or copy (`WithBytes`, `CopyIn`, `CopyOut`, …) returns | ✓ asm | ✓ asm on amd64/arm64/386; ✗ elsewhere | ✓ asm | ✓ asm (amd64/arm64/386) | ✗ |
 | Heap objects allocated inside `Scrub` erased, at a later garbage collection and not on return | ✓ with `GOEXPERIMENT=runtimesecret` | ✓ if set (amd64/arm64) | ✗ | ✗ | ✗ |
 | Encrypted while sealed, off Windows from `v1.0.0-rc.6` on ([`Seal`](https://pkg.go.dev/github.com/deadpoets/secmem#SecureBuffer.Seal)) | ✓ HMAC-SHA-512 keystream, 16 KiB prekey | ✓ | ✓ | ✓ and CryptProtectMemory over it | ⚠ `Seal` itself is advisory |
 | Sealed bytes authenticated — a bit flipped while dormant (Rowhammer, soft error) is refused by `Unseal` | ✓ HMAC-SHA-512, 16 KiB prekey | ✓ | ✓ | ✓ (over the ciphertext) | ⚠ tag over heap bytes; `Seal` itself is advisory |
 | Destroy quarantine: a slice kept past `Destroy` faults instead of reading the next allocation, for as long as the range is held ([`SetQuarantineLimits`](https://pkg.go.dev/github.com/deadpoets/secmem#SetQuarantineLimits)) | ✓ | ✓ | ✗ | ✓ | ✗ |
 | No-access except while in use ([`WithClosedAtRest`](https://pkg.go.dev/github.com/deadpoets/secmem#WithClosedAtRest)) | **opt-in** | **opt-in** | **opt-in** | **opt-in** (a closed page is unlocked: see [docs/windows.md](docs/windows.md)) | ✗ |
-| Process hardening ([`HardenProcess`](https://pkg.go.dev/github.com/deadpoets/secmem#HardenProcess)) | ✓ dumpable=0, no-new-privs on every thread (calling thread only with cgo) | ✓ | ✗ | ✓ ACG + strict handles | ✗ |
+| Process hardening ([`HardenProcess`](https://pkg.go.dev/github.com/deadpoets/secmem#HardenProcess)) | ✓ dumpable=0, no-new-privs on every thread (calling thread only with cgo) | ✓ | ✗ returns `errors.ErrUnsupported` | ✓ ACG + strict handles | ✗ returns `errors.ErrUnsupported` |
 | Fails loudly, never silently degrades | ✓ | ✓ | ✓ | ✓ | ✓ (**LOUD** opt-in) |
 
 CI runs the suite on Linux (amd64, arm64, 386), macOS and Windows (amd64).
@@ -240,14 +252,14 @@ cold-boot protection.
 Two further modules live in this repository and are versioned and tagged
 independently, so neither adds anything to the core's dependency graph:
 
-- **[`secmem-crypto`](secmem-crypto/)** — signing, key agreement, ML-KEM, AEAD,
+- **[`secmem-crypto`](https://github.com/deadpoets/secmem/tree/main/secmem-crypto)** — signing, key agreement, ML-KEM, AEAD,
   KDFs and key files for keys held in a `SecureBuffer`. Most of it leaves no copy
   of the key behind; RSA and ECDSA cannot avoid it, and are refused by default
   except on a `GOEXPERIMENT=runtimesecret` build. It contains its own Ed25519
   signer and modified copies of standard library and `golang.org/x/crypto` code,
   and its README explains why. Depends on the core,
   `filippo.io/edwards25519`, `golang.org/x/crypto` and `golang.org/x/sys`.
-- **[`secmem-lint`](secmem-lint/)** — a `go vet` tool that finds common ways the
+- **[`secmem-lint`](https://github.com/deadpoets/secmem/tree/main/secmem-lint)** — a `go vet` tool that finds common ways the
   slice handed to `WithBytes` escapes its callback, every `ExposeString` call,
   and exits such as `log.Fatal` that skip a deferred `Destroy`. It detects a
   documented set of shapes, not every possible escape. Depends only on
@@ -257,13 +269,14 @@ independently, so neither adds anything to the core's dependency graph:
 
 API documentation and runnable examples are on
 [pkg.go.dev](https://pkg.go.dev/github.com/deadpoets/secmem).
-[`examples/`](examples/) has two complete programs: a password login and an SSH
+[`examples/`](https://github.com/deadpoets/secmem/tree/main/examples) has two complete programs: a password login and an SSH
 agent.
 
 | Document | Read it for |
 |---|---|
 | [docs/protection.md](docs/protection.md) | what is protected, per key type and per attack |
 | [docs/threat-model.md](docs/threat-model.md) | what is not protected, and why |
+| [docs/cnsa.md](docs/cnsa.md) | which algorithms are in CNSA 2.0, and what secmem does not claim |
 | [docs/adoption.md](docs/adoption.md) | putting secmem into an existing service, and sizing the lock budget |
 | [docs/pitfalls.md](docs/pitfalls.md) | the mistakes that quietly defeat it |
 | [docs/design.md](docs/design.md) | why each mechanism exists |
@@ -271,7 +284,7 @@ agent.
 | [docs/linux-environments.md](docs/linux-environments.md) | root, non-root and containers on Linux |
 | [docs/kernels.md](docs/kernels.md) | the Linux kernels the suite has run on |
 | [docs/windows.md](docs/windows.md) | how Windows differs, and the builds the suite has run on |
-| [CHANGELOG.md](CHANGELOG.md) | what changed in each release of the core; [secmem-crypto](secmem-crypto/CHANGELOG.md) and [secmem-lint](secmem-lint/CHANGELOG.md) have their own |
+| [CHANGELOG.md](CHANGELOG.md) | what changed in each release of the core; [secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md) and [secmem-lint](https://github.com/deadpoets/secmem/blob/main/secmem-lint/CHANGELOG.md) have their own |
 
 ## Contributing
 

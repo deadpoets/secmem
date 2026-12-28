@@ -87,7 +87,7 @@ func TestArenaSlot_StaleHandleRefusedUnderLock(t *testing.T) {
 	ran := make(chan []byte, 1)
 	go func() {
 		borrowErr <- subject.WithBytesErr(func(b []byte) error {
-			ran <- append([]byte(nil), b...) //nolint:secmem-lint // test copies its own fixture out to assert on it after the borrow
+			ran <- append([]byte(nil), b...) //secmem:allow test copies its own fixture out to assert on it after the borrow
 			return nil
 		})
 	}()
@@ -144,7 +144,7 @@ func TestArenaSlot_StaleHandleRefusedUnderLock(t *testing.T) {
 	// The new owner's secret is intact.
 	if err := next.WithBytes(func(b []byte) {
 		if !bytes.Equal(b, second) {
-			t.Errorf("next tenant's slot = %x…, want %x…", b[:4], second[:4]) //nolint:secmem-lint // diagnostic on failure only; test fixture, not a secret
+			t.Errorf("next tenant's slot = %x…, want %x…", b[:4], second[:4]) //secmem:allow diagnostic on failure only; test fixture, not a secret
 		}
 	}); err != nil {
 		skipIfLockRefused(t, err)

@@ -62,6 +62,10 @@ plaintext, where a sealed one holds ciphertext ([windows.md](windows.md)).
 [protection.md](protection.md) lists, per key type, how far this holds and
 what stays open.
 
+If you need CNSA 2.0, plan for ML-DSA-87 and ML-KEM-1024 in place of Ed25519 and
+X25519, and SHA-384 for HKDF. [cnsa.md](cnsa.md) says more, and shows how
+`secmem-lint -cnsa20` finds the calls to change.
+
 RSA and ECDSA keys are the exception. The standard library has no in-place API
 for them, so `RSASigner` and `ECDSASigner` keep the durable key in the buffer
 but copy it through the heap on every signature, and on a build without
@@ -78,9 +82,11 @@ to disk, a password handed to a database driver, a secret passed to a child
 process. A copy at the boundary is unavoidable, so the goal changes: one copy
 per crossing, as short-lived as the crossing allows, built inside a `Scrub`
 window and wiped after, and a written residual for whatever the helper cannot
-reach. `httpauth` is the model: the header string exists for one request, the
-scratch it was assembled from is wiped, and the package doc says what is still
-a string.
+reach. `httpauth` is the model: it holds no string between requests,
+wipes the scratch the header was assembled from, and its package doc says what
+is left. `net/http` keeps copies of the header on a pooled connection, over
+HTTP/2 possibly for as long as the connection lives, and `Destroy` on the token
+does not reach them. That is the residual to write down.
 
 A secret can be both in sequence. The database password is EXTERNAL at
 connect time and should be gone afterwards; the driver's own copy is a
@@ -98,7 +104,7 @@ crossings this repository has a helper for:
 
 | Crossing | Helper |
 |---|---|
-| File or stream into a buffer | `NewBufferFromReader`, `SecureBuffer.ReadFrom` |
+| File or stream into a buffer | `NewBufferFromReaderExact` for a known length (from `v1.0.0-rc.7` on); `NewBufferFromReader`, `SecureBuffer.ReadFrom` |
 | Key file into a signer | `ParsePrivateKey`, `ParsePrivateKeyWithPassphrase`; RSA and EC key files need `AllowHeapTransients()` on a build without `GOEXPERIMENT=runtimesecret`, and opting in is a residual to record |
 | ML-KEM key file into a key | `ParseDecapsulationKey`, `ParseDecapsulationKeyWithPassphrase` |
 | X25519 key file into a key | `ParseX25519Key`, `ParseX25519KeyWithPassphrase` |
@@ -126,10 +132,10 @@ Two shapes to look for on the map:
   file parsers, the `*Into` KDFs and the Argon2 workspace, the OpenSSH
   marshallers) and `httpauth`'s header build run inside `Scrub` or `ScrubErr`
   already. The core's copy helpers do not: `NewBuffer`,
-  `NewBufferFromReader`, `SecureBuffer.ReadFrom` and `WriteTo` clear the
-  registers when they return and open no window, so a preemption that lands
-  during the copy can still save secret-bearing registers to the goroutine
-  stack, and `ReadFrom` and `WriteTo` (and so `NewBufferFromReader`) stage
+  `NewBufferFromReader`, `NewBufferFromReaderExact`, `SecureBuffer.ReadFrom` and
+  `WriteTo` clear the registers when they return and open no window, so a
+  preemption that lands during the copy can still save secret-bearing registers to the goroutine
+  stack, and `ReadFrom` and `WriteTo` (and so both `NewBufferFromReader` forms) stage
   the bytes in a heap slice that is wiped before they return. Where that
   matters, wrap the call in a window of your own when the source or sink
   cannot stall (a regular file, not a pipe or a socket); blocking I/O inside
@@ -206,8 +212,9 @@ where:
   scratch of a couple of pages plus the decoded key (for a PKCS#8 PBES2 file
   under PBKDF2, one page: the PBKDF2 region is under 1 KiB); `BcryptPBKDFInto`
   takes a workspace of a little over 4 KiB, which is two 4 KiB pages; the
-  parsers allocate the decoded file and the key they return. Multiply by the
-  peak number of concurrent calls.
+  parsers allocate the decoded file and the key they return. The [table
+  below](#locked-memory-per-call) has the measured numbers. Multiply by the peak
+  number of concurrent calls.
 - **A scrypt PBES2 file is the exception among the transients.** The file
   names its own memory, and the call that opens it locks all of it for its
   duration: 128·r·(N + 2·p + 2) bytes, which is 16 MiB for what
@@ -236,7 +243,10 @@ Then set it:
   returns the value achieved together with a non-nil error when the request
   could not be met; treat that error as a deployment error, not a warning,
   because the alternative is a wrapped `mlock` or `VirtualLock` error from
-  whichever allocation first crosses the line. (`ErrNoSecureMemory` is a
+  whichever allocation first crosses the line. That error matches
+  `ErrLockBudget` (from `v1.0.0-rc.7` on), so `errors.Is` tells "raise the budget, or
+  hold fewer secrets" from other failures. The first `Seal` can return it too, and on
+  Windows `Unseal` and any use of a `WithClosedAtRest` buffer. (`ErrNoSecureMemory` is a
   different condition: a platform with no lockable memory at all.)
 - On Linux, raising the soft limit up to the hard limit needs no privilege.
   Raising the hard limit needs `CAP_SYS_RESOURCE`, or the deployment sets it:
@@ -252,6 +262,38 @@ Then set it:
 [linux-environments.md](linux-environments.md) records the measured behaviour under root,
 non-root and containers.
 
+### Locked memory per call
+
+Buffers and locked bytes that each call holds at its peak, and what stays locked for
+the value it returns. Measured in December 2026 on Windows with 4 KiB pages, by
+counting in the allocator, one call at a time. With larger pages, every buffer that
+fits in one page costs one of those. On Linux with `memfd_secret`, add two pages for
+each buffer where the kernel charges at mmap, as above.
+
+| Call | Peak during the call | Stays locked |
+|---|---|---|
+| `NewBuffer`, `NewSecret`, up to one page | 1 buffer, 4 KiB | the same |
+| `NewBufferFromReader(r, size)` | 1 buffer of `size`, rounded up to pages | the same, however few bytes were read |
+| `NewArena(32, 500)` | 1 region, 24 KiB | the same |
+| The first `Seal` in the process | 1 buffer, 16 KiB | the same, until the process ends |
+| `GenerateEd25519Signer`, `GenerateX25519Key`, `GenerateMLKEM768Key`, `GenerateMLKEM1024Key`, `GenerateECDSASigner`, `GenerateRSASigner` | 1 buffer, 4 KiB | the same |
+| `NewEd25519Signer`, `NewX25519Key`, `NewMLKEM1024Key` | nothing more than the buffer you pass | that buffer |
+| `GenerateMLDSASigner`, `NewMLDSASigner`, every parameter set | 2 buffers, 96 KiB, with the seed's | the same |
+| `ParsePrivateKey`: Ed25519 and ECDSA in every format, RSA in OpenSSH format; `ParseX25519Key`; `ParseDecapsulationKey` | 2 buffers, 8 KiB | 1 buffer, 4 KiB |
+| `ParsePrivateKey`: RSA in PKCS#1 or PKCS#8 | 1 buffer, 4 KiB: the signer keeps the decoded file | the same |
+| `ParsePrivateKey`: ML-DSA | 3 buffers, 100 KiB; 104 KiB for a file that also has the expanded key, in ML-DSA-65 and -87 | 2 buffers, 96 KiB |
+| With a passphrase, OpenSSH | 3 buffers, 16 KiB | 1 buffer, 4 KiB |
+| With a passphrase, PKCS#8 with PBKDF2 | 3 buffers, 12 KiB; ML-DSA 100 KiB | 1 buffer, 4 KiB; ML-DSA 2 buffers, 96 KiB |
+| With a passphrase, PKCS#8 with scrypt at openssl's defaults | 3 buffers, a little over 16 MiB | as with PBKDF2 |
+| `MarshalPKCS8PrivateKey`, also with a passphrase under PBKDF2; `MarshalOpenSSHPrivateKey` | 2 buffers, 8 KiB | 1 buffer, 4 KiB: the file |
+| `MarshalOpenSSHPrivateKeyWithPassphrase` | 2 buffers, 12 KiB | 1 buffer, 4 KiB |
+| `MarshalPKCS8PrivateKeyWithPassphraseParams` with `PKCS8Scrypt` | 2 buffers, a little over 16 MiB | 1 buffer, 4 KiB |
+| `SharedSecret`, `Decapsulate`, `Encapsulate1024`, `GenerateDicewarePassphrase` | 1 buffer, 4 KiB: the result | the same |
+| `Sign` on an Ed25519 or ML-DSA key, `WithAESGCM`, `Argon2Into`, `httpauth.NewBearer` | none | none |
+| `HMACInto`, `HKDFInto` | none; 1 buffer, 8 KiB, with 4 KiB of input | none |
+| `BcryptPBKDFInto` | 1 buffer, 8 KiB | none |
+| `NewArgon2Workspace` with the default 64 MiB | 1 buffer, 64 MiB and 16 KiB | the same, for each workspace in an `Argon2Pool` |
+
 ## 5. Startup and shutdown order
 
 Before the first secret exists:
@@ -261,7 +303,9 @@ Before the first secret exists:
    `core_pattern` pipes dumps to a program (systemd-coredump, apport) the
    kernel ignores the `RLIMIT_CORE=0` that `DisableCoreDumps` sets, and only
    `HardenProcess` stops the dump. Check the level `HardenProcess` returns
-   rather than assuming it: a cgo binary does not get `HardenNoNewPriv`.
+   rather than assuming it: a cgo binary does not get `HardenNoNewPriv`. On
+   macOS nothing is applied, and it returns an error wrapping
+   `errors.ErrUnsupported` (up to `v1.0.0-rc.6`, and in every `v0.8`, a nil error).
 2. `EnsureMemlockLimit` with the budget from section 4.
 3. `Probe`, and log its `Warnings` (they contain no secrets). Decide in advance
    which capabilities your deployment requires and refuse to start without them,
@@ -270,6 +314,9 @@ Before the first secret exists:
    when it is set the probe allocation was refused, no constructor will succeed
    either, and the other fields describe nothing.
 4. `InstallTerminationWipe`, so SIGINT and SIGTERM wipe every registered buffer.
+   **Not in a server that finishes its running requests on SIGTERM.** The wipe
+   happens at the signal, and those requests still need the keys: see
+   [below](#a-server-that-drains-its-requests).
    In a program that runs in a terminal and does not reload on SIGHUP, name
    `syscall.SIGHUP` too, or closing the terminal ends it without a wipe.
    SIGKILL, the OOM killer, `os.Exit`, `log.Fatal` and a crash do not ([pitfall
@@ -284,12 +331,52 @@ document field into buffer, password into key. On shutdown, `Destroy` each
 buffer as its owner finishes with it; `WipeAllSecrets` is the last resort for
 whatever is still registered, not the plan.
 
+Some keys have no clear owner: a signer inside a `tls.Config` that a connection pool
+holds, for example. Such a key is wiped and released by the garbage collector some
+time after nothing refers to it any more. A key that is still in use when the process
+ends is not. `WipeAllSecrets` at the end of the shutdown covers those.
+
+### A server that drains its requests
+
+Handle the signal yourself, and wipe after the last request:
+
+```go
+ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+defer stop()
+go func() {
+    if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+        log.Print(err)
+        stop() // not log.Fatal, which would skip the wipe
+    }
+}()
+<-ctx.Done()
+
+drain, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+defer cancel()
+if err := srv.Shutdown(drain); err != nil {
+    log.Print(err)
+}
+
+// WipeAllSecrets waits for a borrow that is still running. Do not wait for ever.
+wiped := make(chan struct{})
+go func() { secmem.WipeAllSecrets(); close(wiped) }()
+select {
+case <-wiped:
+case <-time.After(5 * time.Second):
+    log.Print("some secrets were still in use and were not wiped")
+}
+```
+
+Give the whole sequence less time than your supervisor waits before it sends
+SIGKILL, which wipes nothing.
+
 ## 6. Keep it true in CI
 
-- Run `secmem-lint` as a vet tool. It finds the common ways a borrowed slice
+- Run `secmem-lint` as a vet tool, pinned in your `go.mod` with
+  `go get -tool` ([how](https://github.com/deadpoets/secmem/blob/main/secmem-lint/README.md#install)). It finds the common ways a borrowed slice
   escapes its closure, a mistake with no visible symptom, and flags every
   `ExposeString` call, so each heap string copy of a secret is a reviewed
-  `//nolint:secmem-lint` line.
+  `//secmem:allow reason` line (`secmem-lint` v0.9.0 or later).
 - Run the test suite once with a small lock budget (`ulimit -l 64` on Linux)
   to see the fail-closed path exercised, and once with the production budget.
 - Keep the residual list from section 3 in your own threat model and revisit

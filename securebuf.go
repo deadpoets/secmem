@@ -208,10 +208,9 @@ func (s *bufferState) region() secRegion { return s.regionRef.region() }
 // An empty raw is refused.
 //
 // Common errors: the operating system refuses the lock because the process is
-// over its lock budget (mlock: EPERM or ENOMEM; VirtualLock:
-// ERROR_WORKING_SET_QUOTA). The message then gives the budget; raise it with
-// [EnsureMemlockLimit] at startup, or with `ulimit -l` or systemd
-// LimitMEMLOCK=. On platforms with no lockable off-heap memory the error is
+// over its lock budget. The error then matches [ErrLockBudget] and the message
+// gives the budget; raise it with [EnsureMemlockLimit] at startup, or with
+// `ulimit -l` or systemd LimitMEMLOCK=. On platforms with no lockable off-heap memory the error is
 // [ErrNoSecureMemory] unless [WithInsecureFallback] is passed. If a
 // [WipeAllSecrets] reached the buffer while it was being constructed, the error
 // is [ErrWiped]. That call covers only what exists when it starts, so a buffer
@@ -250,7 +249,8 @@ func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {
 // NewEmptyBuffer allocates a locked, zero-filled buffer of exactly size bytes,
 // to be filled in place with [SecureBuffer.CopyIn], [SecureBuffer.ReadFrom] or a
 // borrow. It fails like [NewBuffer] when the memory cannot be allocated or
-// locked, and refuses a size that is not positive. With [WithClosedAtRest] it
+// locked ([ErrLockBudget] over the lock budget), and refuses a size that is not
+// positive. With [WithClosedAtRest] it
 // can return [ErrWiped], as NewBuffer does; without it, a buffer that a
 // [WipeAllSecrets] reached during construction refuses its first use instead.
 func NewEmptyBuffer(size int, opts ...Option) (*SecureBuffer, error) {
@@ -781,7 +781,8 @@ func (s *SecureBuffer) reapplyReadOnly() {
 // Unseal verifies the seal tag before anything reads the bytes. If they
 // changed while dormant it returns [ErrIntegrity] and the buffer stays sealed.
 // Every other failure also leaves it sealed: on Windows, where Seal gave up
-// the page lock, a refused re-lock; a failed decrypt; or a failure to restore
+// the page lock, a refused re-lock ([ErrLockBudget] if the budget has been spent
+// since); a failed decrypt; or a failure to restore
 // the rest protection. The secret is never handed out unlocked, undecrypted
 // or with the wrong protection.
 //

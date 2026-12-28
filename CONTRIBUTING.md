@@ -22,7 +22,12 @@ secret scanning. The exact list is in the branch protection settings; not every
 job in `ci.yml` is on it.
 
 This is a single-maintainer project, and GitHub does not permit self-approval,
-so the maintainer's own PRs are gated by the checks and not by a second reviewer.
+so the maintainer merges their own PRs without a second reviewer, using the
+administrator bypass of branch protection. A ruleset on `main` that nobody can
+bypass still applies to those merges. It requires signed commits and every
+required check except `released-deps`. That job tests `secmem-crypto` against
+the published core, so when the published core is what is broken, only a new
+core release can turn it green.
 
 ## Workflow
 
@@ -73,6 +78,11 @@ contributions:
   is a minimal, auditable surface. The core depends on `golang.org/x/sys`
   only; `secmem-crypto` adds `filippo.io/edwards25519`, `golang.org/x/crypto`
   and `golang.org/x/sys`; `secmem-lint` depends on `golang.org/x/tools` only.
+- **A `secmem-lint` finding that is meant carries `//secmem:allow` and the
+  reason**, not `//nolint:secmem-lint`, which makes golangci-lint warn.
+- **A new exported function in `secmem-crypto`** needs a `Suite:` line in its
+  documentation and a line in `cnsaRules` (`secmem-lint/cnsa20.go`). A test
+  fails without either.
 
 ## Maintaining the forks
 

@@ -2,7 +2,7 @@
 
 What changed in each release of the core module, `github.com/deadpoets/secmem`, and
 in this repository's tests and tools. The other two modules have their own:
-[secmem-crypto](secmem-crypto/CHANGELOG.md) and [secmem-lint](secmem-lint/CHANGELOG.md).
+[secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md) and [secmem-lint](https://github.com/deadpoets/secmem/blob/main/secmem-lint/CHANGELOG.md).
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -20,15 +20,21 @@ one. Take the newest release rather than the one in "Fixed in". "Before 0.8.0"
 means every earlier release; the core's `1.0.0` release candidates came after
 0.8.0 and are affected only where they are named. Each range was checked on
 2026-12-27 by reading or searching the code at the first and the last affected
-tag and at the fixing one; most were not reproduced by running the old release. A
-*legacy build* is one without `GOEXPERIMENT=runtimesecret`.
+tag and at the fixing one; most were not reproduced by running the old release.
+The two rows about `redact` and the one about `httpauth` were: that code was run at
+the first `.0` release that has the package, at every later one, and at 0.8.4, 0.8.5
+and 1.0.0-rc.1, rc.5 and rc.6. A *legacy build* is one without `GOEXPERIMENT=runtimesecret`.
 
 To see which version your program uses: `go list -m github.com/deadpoets/secmem`.
 
-`secmem-crypto` has [its own table](secmem-crypto/CHANGELOG.md#security-fixes).
+`secmem-crypto` has [its own table](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md#security-fixes).
 
 | Affected | Fixed in | What was wrong | Advisory |
 |---|---|---|---|
+| every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | 386 only: `Scrub` erased nothing, as `Capabilities` said. In 1.0.0-rc.6 `Seal` relies on it, and could leave keystream and half of its root key in memory. On 0.8 `Seal` does not use that keystream | |
+| before 0.8.5; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `redact` removed only the first value of a list, such as two cookies in a printed `http.Header`, and only part of a quoted value that was cut off | |
+| every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | `redact` left other credentials in the text: a URL password with an unescaped `@`, the parameters of `Authorization: Digest`, a key in terminal colours, a PGP private key, a PEM private key without its footer. `redact.Handler` also wrote the printable bytes of a raw key, and showed what a nested type had hidden in `LogValue` | |
+| 0.5.0 to 0.8.4; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `httpauth` could send the credential to a host that was not listed, if a listed name has a Greek sigma: the two forms of that letter make two domains | |
 | before 0.8.4; 1.0.0-rc.1 to rc.5 | 0.8.4, 1.0.0-rc.6 | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. On a release candidate, compare the length with what you expect | [GHSA-9m7h-5h3v-x3fm](https://github.com/deadpoets/secmem/security/advisories/GHSA-9m7h-5h3v-x3fm) |
 | before 0.8.3; 1.0.0-rc.1 to rc.4 | 0.8.3, 1.0.0-rc.5 | Legacy builds: a garbage collection inside `Scrub` could leave the key in freed stack memory | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
 | before 0.8.0 | 0.8.0 | Windows: after `Seal` and `Unseal` a buffer was no longer locked, and could be written to the pagefile | [GHSA-3r5h-2wp7-397v](https://github.com/deadpoets/secmem/security/advisories/GHSA-3r5h-2wp7-397v) |
@@ -60,12 +66,237 @@ These could end the process or refuse to work, and exposed nothing:
 
 | Affected | Fixed in | What was wrong |
 |---|---|---|
+| before 0.8.5; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `reflect.DeepEqual` on two values with equal secrets, or `%s` on a struct that holds a buffer by value in an unexported field, crashed the process. (With `WithInsecureFallback`, on a platform without secure memory, `%s` printed the secret) |
+| 0.8.0 to 0.8.4; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `WipeAllSecrets` during the first `Seal` of the process could crash it, with other secrets still unwiped. In the release candidates also while a `WithClosedAtRest` buffer was made |
 | 0.8.0 to 0.8.1; 1.0.0-rc.1 to rc.3 | 0.8.2, 1.0.0-rc.4 | Linux with 64 KiB pages: every `Seal` failed |
 | before 0.8.1; 1.0.0-rc.1 | 0.8.1, 1.0.0-rc.2 | Linux, on kernels that charge `memfd_secret` memory per page fault: an allocation over the limit killed the process with `SIGBUS` |
 | before 0.8.0 | 0.8.0 | Linux: a refused `memfd_secret` allocation could unmap memory in use elsewhere in the program and crash it |
 | 0.1.0 | 0.2.0 | Writing to a buffer or releasing a slot after `ReadOnly` crashed the process |
 
 ## [Unreleased]
+
+Fixes from an audit of the whole library, and from the first outside users. The
+first group can change what a program that upgrades sees. Four of the fixes are also
+in 0.8.5: the ones for `reflect.DeepEqual` and `%s`, for `WipeAllSecrets` during the
+first `Seal`, for `redact` on lists and cut values, and for `httpauth` and the Greek
+sigma.
+
+### Changed
+
+- **`HardenProcess` returns an error wrapping `errors.ErrUnsupported` where it
+  applied nothing**: on macOS and on every other system except Linux and Windows. It
+  returned `HardenNone` and a nil error, so a program that checked only the error
+  believed it was hardened. If your program exits on any error from `HardenProcess`
+  and also runs on macOS, let this one pass. A Linux binary that links cgo still
+  gets a nil error and a level without `HardenNoNewPriv`.
+- **`httpauth`: a name with letters outside ASCII matches only as written**, apart
+  from the case of A to Z. A URL that spells it another way fails with
+  `ErrHostMismatch`. Unicode rules take the two Greek letters sigma for one letter
+  and DNS holds them as two domains, so an entry could send the credential to the
+  other one. List the `xn--` form to avoid the question. ASCII names are not
+  affected.
+- **`httpauth.NewHeader` refuses `Host`, `Content-Length`, `Transfer-Encoding` and
+  `Trailer`** with `ErrInvalidConfig`. `net/http` never sends those from a request's
+  `Header`, so the credential was dropped without a word.
+- **`redact` hides more**, so logs can look different:
+  - By key: the plurals (`tokens`, `secrets`, `passwords`, `api_keys`, …),
+    `encryption_key`, and names in one word (`dbpassword`, `accesstoken`,
+    `sessionid`, …).
+  - In text: the same plurals, `encryption_key`, `passcode`, and names with a few
+    suffixes (`password_confirmation=`, `password2=`, `DB_PASSWORD_PROD=`).
+  - A number or a bool under a plural is taken for a count and stays
+    (`total_tokens=512`), except under a key you added with `WithSensitiveKeys`.
+  - A private key block without its footer now hides the rest of the text. It was
+    left as it was.
+  - When the length limit cuts a token in two, the first part is dropped too. The
+    marker `[REDACTED:truncated]` is now always at the end of a cut message. Text
+    that is one unbroken run of token characters longer than the limit leaves only
+    the marker.
+  - `Handler` asks a nested value for `LogValue` before `Format`, `Error` and
+    `String`. A type that hid its value in `LogValue` and showed it in `String` was
+    shown.
+  - `Handler` writes bytes that are not UTF-8 as one `[REDACTED:binary]`. Of a raw
+    key, every byte that happened to be printable was in the log.
+- **`Capabilities.String` lists `runtime-secret`, when it is off, as
+  `not-built:[runtime-secret]`** and no longer under `missing:`. It is chosen when the
+  program is built and is not a fault of the host. The list comes last, and `missing:`
+  is absent when nothing is missing. The `Warnings` line keeps its beginning and adds
+  that this is a build choice. If you parse the text, use the bool fields instead.
+- `ReadOnly`, `ReadWrite`, `Seal`, `Unseal` and `Truncate` on a nil `*SecureBuffer`,
+  and `ReadOnly` and `ReadWrite` on a nil `*SecureArena`, return an error that
+  matches `ErrDestroyed`, as the other methods already did.
+- `Capabilities.DestroyQuarantine` is false, and `Warnings` says so, for a buffer or
+  arena larger than `QuarantineLimits.Bytes`. Such a region is unmapped at once, but
+  was reported as held. With the default limits this concerns regions over 4 GiB, or
+  over 16 MiB on 32-bit platforms.
+
+### Fixed
+
+- **`reflect.DeepEqual` on two values that hold equal secrets no longer kills the
+  process.** It read past the secret into a guard page, which is a fatal error that
+  `recover` does not catch. Comparing an old and a new configuration was enough, and
+  it happened only when the secret had not changed. Two sealed buffers, and test
+  libraries that dump values with reflection, crashed in the same way. `DeepEqual`
+  now compares identity: two buffers are different even with equal contents. Use
+  `ConstantTimeEqual` to compare secrets.
+- Printing a struct that holds a `SecureBuffer`, `SecureArena` or `ArenaSlot` by
+  value in an unexported field with `%s` or `%q` crashed in the same way. On a
+  platform without secure memory, with `WithInsecureFallback`, it printed the secret.
+- **On 386, `Scrub` wipes the stack and clears the registers.** It only ran the
+  function there, as `Capabilities` said. What an operation left on its stack
+  stayed there, and the last block it copied stayed in the vector registers, which
+  the kernel saves to ordinary memory when it delivers a signal. In `1.0.0-rc.6` that
+  included the end of the keystream that encrypts a sealed buffer and, after
+  `Unseal`, half of the root key. `WithBytes`, `CopyIn`, `CopyOut` and the other
+  borrow and copy paths now clear the registers on 386 too, and `Capabilities`
+  reports `FrameScrub`, `VectorRegisterClear` and `GPRegisterClear`. Architectures
+  other than amd64, arm64 and 386 still have none of the three:
+  [docs/threat-model.md](docs/threat-model.md) says what that means.
+- **`WipeAllSecrets`, and so the termination handler, could crash the process** if it
+  ran at the moment another goroutine constructed a `WithClosedAtRest` buffer, or
+  made the first `Seal` of the process or the first after a wipe. Secrets it had not
+  reached yet stayed unwiped. If the wipe comes first, the constructor, or `Seal`,
+  now returns `ErrWiped`.
+- **`httpauth`: a request whose URL has no scheme got the credential** if the host
+  was listed without one, or with `WithInsecureHTTP`. It now fails with
+  `ErrInsecureScheme`, whatever was opted in. `net/http`'s own transport refuses such
+  a request, so only a custom base transport could send it. The first case is in
+  `0.5.0` and `1.0.0-rc.6` only.
+- **`httpauth`: a header already on the request under another spelling was sent as
+  well**, for example `Header["authorization"]`. Every spelling is now replaced.
+- **`httpauth`: the error for a host entry with a user name and password quoted the
+  password.**
+- **`redact` left part of a credential in the text** in these forms: the second and
+  later values of a list (two cookies in a printed `http.Header`, a JSON array); a
+  quoted value whose closing quote was cut off; a URL password with an unescaped `@`;
+  every parameter of `Authorization: Digest` but the first; a key in terminal
+  colours; a PGP private key block. An opening quote or bracket after a credential
+  key that is never closed now takes the rest of the text with it.
+- **`redact`: some texts took time in the square of their length**, with
+  `WithMaxLen(0)` or a large limit: open brackets after `Authorization:`, and
+  private key headers without a footer.
+- **`redact.Handler`: a `LogValuer` that returns a group containing itself used up
+  the memory or the stack.** Groups nested more than 16 deep are replaced by
+  `[REDACTED:depth]`.
+- A buffer or arena that nothing else refers to can no longer be collected while it
+  is borrowed. Its cleanup waited for the callback, and could hold up the cleanup of
+  other forgotten buffers, and of unrelated packages, until it returned.
+- Linux: a `memfd_secret` buffer is excluded from fork directly after it is mapped,
+  not after its pages are filled. A child that C code forked in between, without an
+  exec, shared the buffer although `NoFork` was true. A very short window remains;
+  the `NoFork` documentation describes it.
+- **`examples/hardened-ssh-agent`:**
+  - What a client can make the agent hold is bounded. Comments and the number of keys
+    had no limit: a client could fill the agent's memory, and two large comments made
+    `ssh-add -l` fail. An add is refused when the list of identities would no longer
+    fit in one 256 KiB agent message.
+  - An expired `-t` key goes also after the clock was set back. The timer ran once
+    and could come too early; the key then stayed, sealed and unusable, until the
+    next request. Each constrained add also left a timer behind for its whole
+    lifetime. There is now one timer for the keyring.
+  - An agent that could be locked can be unlocked. Unlocking needed one more locked
+    buffer, and failed when there was no room for it.
+  - Closing the terminal ends the agent in order. SIGHUP wipes the keys and removes
+    the socket, as Ctrl-C does. An agent started with `nohup` still survives it.
+- **`examples/password-login`: `register` refuses an empty password**, and a colon in
+  the user name, which on Windows names a stream of another file. A record that could
+  not be written completely is removed, and a termination signal wipes the password.
+
+### Added
+
+- **`NewBufferFromReaderExact(r, size)` reads a secret of a known length.** It fails
+  unless `r` holds exactly `size` bytes and then ends. A short or empty source gives an
+  error matching `io.ErrUnexpectedEOF`, a longer one an error that says so.
+  `NewBufferFromReader` shortens the buffer for the first and cuts the second, both
+  with a nil error, and still does. The new function waits for the end of the source,
+  so it does not suit a pipe that stays open, an endless source or a framed stream.
+- **`ErrLockBudget`: `errors.Is` tells "over the lock budget" from other failures.**
+  Every error whose message already named the budget matches it: from constructors,
+  `Probe().ProbeErr` and the first `Seal`, and on Windows from `Unseal` and uses of a
+  `WithClosedAtRest` buffer. The system's error still matches and the message is
+  unchanged. A refusal with another cause, such as a seccomp filter, does not match.
+- `HardenLevel.String`, for logs: `no-dump|no-new-privs`, or `none`.
+
+### Documentation
+
+- **[docs/cnsa.md](docs/cnsa.md)**: which algorithms of `secmem-crypto` are in the
+  NSA's CNSA 2.0 suite, which are not, and what secmem does not claim.
+- [docs/adoption.md](docs/adoption.md) has the measured number of locked buffers and
+  bytes for each constructor and parser. It says who frees a long-lived key, and when
+  to wipe in a server that drains its requests on SIGTERM.
+- `NewBufferFromReader`, `ReadFrom` and `CopyIn` say plainly that longer input is cut
+  without an error, and how to notice. `WipeAllSecrets` covers what is live when it
+  starts. `Seal` and `Unseal` are not counted. `Seal` says that a very large buffer
+  can pause the program.
+- `Capabilities` says that its bool fields are the form for programs, and how to
+  print all of them.
+- The `redact` package comment lists more of what the rules do not catch: a value
+  separated from its key by a space, a DSN without a scheme, a token as a URL's user
+  name, an unescaped `/`, `?` or `#` in a URL password.
+- The `httpauth` package comment says that destroying the token does not reach the
+  copies `net/http` keeps, that `http2debug=2` logs the header, that the filter reads
+  the URL and not the `Host` field, and that a proxy sees a credential sent over
+  `http://`.
+- Links from the README and `docs/` to the other modules and the examples are full
+  URLs, so that they work from the module cache.
+
+### Repository
+
+- **The release script checks more before it tags.** `release.sh` refuses a version
+  that does not continue its branch's history, a commit whose CI is not green, a
+  `replace` directive, an undated changelog entry, and a dependency floor older than
+  the newest tag. It builds and tests an export of the commit, and tags exactly that
+  commit.
+- **CI notices a proof that disappeared.** Jobs that select tests by name now list
+  the tests that must pass, and a test that never finishes is an error.
+- **CI and `release.sh` no longer take a test result from the cache.** The runners
+  restore the Go cache of an earlier run. The linter's tests read the sources of the
+  other modules, which that cache does not track, so a missing table entry could pass.
+  A cached pass also says nothing about the kernel of the machine.
+- **The secret scan covers all history.** It covered only the first 30 commits of a
+  pull request, and no merge commits.
+
+## [0.8.5] - 2026-12-28
+
+A maintenance release from the `release/v0.8` branch: the fixes below, on top
+of 0.8.4. Every program should take it.
+
+### Fixed
+
+- **`reflect.DeepEqual` on two values that hold equal secrets no longer kills
+  the process.** It read past the secret into a guard page, which is a fatal
+  error that `recover` does not catch. Comparing an old and a new configuration
+  was enough, and it happened only when the secret had not changed. Two sealed
+  buffers, and test libraries that dump values with reflection, crashed in the
+  same way. `DeepEqual` now compares identity: two buffers are different even
+  with equal contents. Use `ConstantTimeEqual` to compare secrets.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.6`.
+- **Printing a struct that holds a `SecureBuffer`, `SecureArena` or `ArenaSlot`
+  by value in an unexported field with `%s` or `%q` no longer crashes.** On a
+  platform without secure memory, with `WithInsecureFallback`, it printed the
+  secret.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.6`.
+- **`WipeAllSecrets`, and so the termination handler, could crash the process**
+  if it ran at the moment another goroutine made the first `Seal` of the
+  process, or the first after a wipe. Secrets it had not reached yet stayed
+  unwiped. The page protection is now changed under the region's lock. If the
+  wipe came first, `Seal` returns `ErrWiped`.
+  Affected: `0.8.0` to `0.8.4`, and `1.0.0-rc.1` to `rc.6`.
+- **`redact` left part of a credential in the text** when the value was a list,
+  such as two cookies in a printed `http.Header` or a JSON array: only the first
+  one was removed. The same happened to a value of several words whose closing
+  quote or bracket was cut off. An opening quote or bracket after a credential
+  key that is never closed now takes the rest of the text with it. The marker
+  `[REDACTED:truncated]` stays at the end of a cut message.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.6`.
+- **`redact`: open brackets after `Authorization:` cost time in the square of
+  the length** with `WithMaxLen(0)`.
+- **`httpauth` could send the credential to a host that was not listed**, if a
+  listed name has letters outside ASCII. Two Greek names that differ only in the
+  form of the letter sigma are two domains, and `Hosts` took them for one. Now
+  only the letters A to Z match in either case; list a name with other letters
+  as the URL spells it, or in its `xn--` form.
+  Affected: every release with `httpauth`, up to `0.8.4` and `1.0.0-rc.6`.
 
 ## [1.0.0-rc.6] - 2026-12-27
 
@@ -325,6 +556,10 @@ to try it.
   that mapping into a neighbour, and the allocation-count proofs ran under
   `-asan`, where they count the sanitizer's allocations. Both are fixed; no
   CI lane runs `-asan`.
+
+  *Correction, 2026-12-27:* `KERNELS.md` is now `docs/kernels.md`, and
+  `ENVIRONMENTS.md`, named below, is `docs/linux-environments.md`.
+
 - **`ENVIRONMENTS.md`: rootless containers are measured, not reasoned.** The
   suites were run in rootless podman at its default memlock limit, where
   everything passes on `memfd_secret`, and at 64 KiB, where six small buffers

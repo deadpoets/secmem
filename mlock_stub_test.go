@@ -35,6 +35,10 @@ func TestStub_FailsClosed(t *testing.T) {
 		skipIfLockRefused(t, err)
 		t.Errorf("NewBufferFromReader = %v, want ErrNoSecureMemory", err)
 	}
+	if _, err := NewBufferFromReaderExact(bytes.NewReader([]byte("x")), 1); !errors.Is(err, ErrNoSecureMemory) {
+		skipIfLockRefused(t, err)
+		t.Errorf("NewBufferFromReaderExact = %v, want ErrNoSecureMemory", err)
+	}
 	if _, err := NewArena(16, 2); !errors.Is(err, ErrNoSecureMemory) {
 		skipIfLockRefused(t, err)
 		t.Errorf("NewArena = %v, want ErrNoSecureMemory", err)

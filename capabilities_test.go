@@ -1,6 +1,7 @@
 package secmem
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -270,6 +271,53 @@ func TestCapabilities_String(t *testing.T) {
 	insecure := Capabilities{GOOS: "plan9", GOARCH: "mips", Insecure: true}
 	if s := insecure.String(); !strings.Contains(s, "INSECURE") {
 		t.Errorf("String() = %q must flag the insecure fallback", s)
+	}
+}
+
+// runtime-secret is chosen at build time. Among the missing protections it
+// reads as a fault of the machine the program runs on.
+func TestCapabilities_RuntimeSecretIsABuildChoice(t *testing.T) {
+	t.Parallel()
+	all := Capabilities{
+		GOOS: "linux", GOARCH: "amd64",
+		OffHeap: true, Mlocked: true, MemfdSecret: true, NoDump: true, NoFork: true,
+		FlushedWipe: true, RuntimeSecret: true, FrameScrub: true, AsyncPreemptSuppressed: true,
+		VectorRegisterClear: true, GPRegisterClear: true, GuardPages: true, DestroyQuarantine: true,
+	}
+	const before = "linux/amd64 [off-heap mlock memfd_secret no-dump no-fork wipe+flush "
+	const after = "frame-scrub preempt-suppress vector-clear gp-clear guard-pages destroy-quarantine]"
+	off := all
+	off.RuntimeSecret = false
+	fallback := off
+	fallback.MemfdSecret = false
+	for _, tc := range []struct {
+		name string
+		c    Capabilities
+		want string
+	}{
+		{"built with it", all, before + "runtime-secret " + after},
+		{"built without it", off, before + after + " not-built:[runtime-secret]"},
+		{"and something missing", fallback, strings.Replace(before, "memfd_secret ", "", 1) + after + " missing:[memfd_secret] not-built:[runtime-secret]"},
+	} {
+		if got := tc.c.String(); got != tc.want {
+			t.Errorf("%s:\n got %s\nwant %s", tc.name, got, tc.want)
+		}
+	}
+	if w := off.Warnings(); len(w) != 1 || !strings.HasPrefix(w[0], "runtime/secret erasure inactive") || !strings.Contains(w[0], "build choice") {
+		t.Errorf("Warnings() = %q, want the runtime/secret line alone, naming a build choice", w)
+	}
+}
+
+// The godoc tells readers how to print the fields: %+v alone gives String.
+func TestCapabilities_PrintingTheFields(t *testing.T) {
+	t.Parallel()
+	c := Capabilities{GOOS: "linux", GOARCH: "amd64", NoDump: true}
+	if got := fmt.Sprintf("%+v", c); got != c.String() {
+		t.Errorf("%%+v prints %q, not String()", got)
+	}
+	type fields Capabilities
+	if got := fmt.Sprintf("%+v", fields(c)); !strings.Contains(got, "NoDump:true") || !strings.Contains(got, "ProbeErr:<nil>") {
+		t.Errorf("a converted value does not print its fields: %s", got)
 	}
 }
 

@@ -15,7 +15,7 @@ Once `secmem` v1.0.0 is released, `v0.8` gets security fixes for another 90 days
 and then no more. The date will be stated here.
 
 The changelogs of [the core](CHANGELOG.md#security-fixes) and
-[secmem-crypto](secmem-crypto/CHANGELOG.md#security-fixes) list every security fix and the
+[secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md#security-fixes) list every security fix and the
 versions it affects.
 
 ## Audit status

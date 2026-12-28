@@ -109,7 +109,7 @@ func TestConcurrentAccess(t *testing.T) {
 					}
 					for i, b := range got {
 						if b != want[i] {
-							return fmt.Errorf("byte[%d] = %d, want %d", i, b, want[i]) //nolint:secmem-lint // diagnostic on failure only; the contents are a test fixture, not a secret
+							return fmt.Errorf("byte[%d] = %d, want %d", i, b, want[i]) //secmem:allow diagnostic on failure only; the contents are a test fixture, not a secret
 						}
 					}
 					return nil

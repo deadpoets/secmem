@@ -34,7 +34,7 @@ func typed(t *testing.T, input string) (string, error) {
 	defer func() { _ = buf.Destroy() }()
 	var got string
 	if err := buf.WithBytesErr(func(b []byte) error {
-		got = string(b) //nolint:secmem-lint // a test password, compared in the open
+		got = string(b) //secmem:allow a test password, compared in the open
 		return nil
 	}); err != nil {
 		t.Fatalf("WithBytesErr: %v", err)

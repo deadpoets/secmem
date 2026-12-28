@@ -100,8 +100,8 @@ func init() {
 		_ = buf.Destroy()
 		os.Stderr.WriteString("NewBuffer(WithoutMemfdSecret) succeeded under RLIMIT_MEMLOCK=0 — expected an error\n")
 		os.Exit(1)
-	} else if !strings.Contains(err.Error(), "secmem.EnsureMemlockLimit") {
-		os.Stderr.WriteString("the refusal under RLIMIT_MEMLOCK=0 does not name EnsureMemlockLimit: " + err.Error() + "\n")
+	} else if !strings.Contains(err.Error(), "secmem.EnsureMemlockLimit") || !errors.Is(err, ErrLockBudget) || !errors.Is(err, unix.EPERM) {
+		os.Stderr.WriteString("the refusal under RLIMIT_MEMLOCK=0 does not name EnsureMemlockLimit or match ErrLockBudget and EPERM: " + err.Error() + "\n")
 		os.Exit(1)
 	}
 

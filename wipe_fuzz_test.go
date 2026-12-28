@@ -161,7 +161,7 @@ func FuzzWipe_RegionReadsBackZero(f *testing.F) {
 			}
 			if err := s.WithBytes(func(b []byte) {
 				if j := firstNonZero(b); j >= 0 {
-					t.Fatalf("slot %d byte %d reads %#x after Release; the release wipe missed it", s.Index(), j, b[j]) //nolint:secmem-lint // diagnostic on failure only; reports the one non-zero byte of a wiped region
+					t.Fatalf("slot %d byte %d reads %#x after Release; the release wipe missed it", s.Index(), j, b[j]) //secmem:allow diagnostic on failure only; reports the one non-zero byte of a wiped region
 				}
 			}); err != nil {
 				skipIfLockRefused(t, err)
