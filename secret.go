@@ -50,10 +50,12 @@ const redacted = "[REDACTED]"
 // bytes of the document itself, and NewSecret wipes them there. The example
 // for NewSecret shows it.
 //
-// Do not compare two Secrets with ==, or use one as a map key: that compares which
-// buffer they share and never the contents. Use [Secret.ConstantTimeEqual]. To see whether a Secret was ever set, use
+// Two Secrets cannot be compared with ==, and a Secret cannot be a map key: that
+// would compare which buffer they share and never the contents. The same holds for
+// a struct with a Secret in it. Use [Secret.ConstantTimeEqual]. To see whether a Secret was ever set, use
 // s.Buffer().IsDestroyed(), which is true for the zero value.
 type Secret struct {
+	_   [0]func() // disallow ==; first, because at the end it would add padding
 	buf *SecureBuffer
 }
 

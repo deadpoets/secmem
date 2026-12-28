@@ -150,6 +150,12 @@ sigma.
   arena larger than `QuarantineLimits.Bytes`. Such a region is unmapped at once, but
   was reported as held. With the default limits this concerns regions over 4 GiB, or
   over 16 MiB on 32-bit platforms.
+- **Breaking: a `Secret` cannot be compared with `==` or used as a map key**, and
+  neither can a struct that holds one by value. Such code no longer compiles. It
+  compared which buffer two Secrets share and never the contents, so
+  `if got == revoked` was false for equal tokens. Compare contents with
+  `Secret.ConstantTimeEqual`. To see whether a Secret was ever set, use
+  `s.Buffer().IsDestroyed()`.
 - **`ReadFrom` counts what it took from the source whenever it returns an error.** If
   the buffer was destroyed, wiped, sealed or made read-only while the source was
   read, or could not be opened, it returned 0 although the source was used up.
@@ -267,8 +273,7 @@ sigma.
   another buffer: that wipes the other buffer. `InstallTerminationWipeNoExit` no
   longer suggests itself for draining connections. `ErrWiped`, `ErrLockBudget`,
   `CopyIn` and `SecureArena.LiveCount` describe cases they left out. `HardenProcess`
-  says that its set of mitigations is fixed for version 1. `Secret` says that `==`
-  compares which buffer two Secrets share, and never the contents.
+  says that its set of mitigations is fixed for version 1.
 - `Capabilities` says that its bool fields are the form for programs, and how to
   print all of them.
 - The `redact` package comment lists more of what the rules do not catch: a value
