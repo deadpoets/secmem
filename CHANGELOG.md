@@ -367,6 +367,10 @@ ask for `@v1.0.0-rc.7` to try it. To come from `v0.8`, read
   A cached pass also says nothing about the kernel of the machine.
 - **The secret scan covers all history.** It covered only the first 30 commits of a
   pull request, and no merge commits.
+- **The core's tests need far less memory**: 0.5 GB with the race detector, where they
+  took 2.6 GB. The scans of another process read it in small pieces, and the test that a
+  failed constructor wipes its input sets a small lock limit instead of asking for
+  512 MiB. That test now also runs on macOS, where it always skipped.
 
 ## [0.8.5] - 2026-12-28
 
