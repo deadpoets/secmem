@@ -279,7 +279,7 @@ func (s *SecureBuffer) sealAuthenticate() error {
 	err := sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
 		s.sealGen = gen
 		return ScrubErr(func() error {
-			sealComputeTag(&s.sealTag, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
+			sealComputeTag(&s.sealTag, prekey, s.janitorKey, &s.sealNonce, s.region().inner)
 			return nil
 		})
 	})
@@ -299,7 +299,7 @@ func (s *SecureBuffer) sealVerify() error {
 			return ErrWiped
 		}
 		return ScrubErr(func() error {
-			sealComputeTag(&want, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
+			sealComputeTag(&want, prekey, s.janitorKey, &s.sealNonce, s.region().inner)
 			return nil
 		})
 	})

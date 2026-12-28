@@ -462,7 +462,7 @@ func BenchmarkSecureWipe_4K(b *testing.B) {
 	b.SetBytes(4096)
 	b.ResetTimer()
 	for range b.N {
-		secureWipeSlice(buf.data)
+		secureWipeSlice(buf.data())
 	}
 }
 
@@ -477,7 +477,7 @@ func BenchmarkSecureWipe_64K(b *testing.B) {
 	b.SetBytes(65536)
 	b.ResetTimer()
 	for range b.N {
-		secureWipeSlice(buf.data)
+		secureWipeSlice(buf.data())
 	}
 }
 

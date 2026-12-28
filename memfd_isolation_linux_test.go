@@ -59,7 +59,7 @@ func TestMemfdIsolation_HoldsOnSecretMapping(t *testing.T) {
 	// must FAIL. A successful read means MAP_FIXED replaced the secretmem
 	// mapping with something ordinary — isolation lost.
 	leak := make([]byte, 64)
-	addr := int64(uintptr(unsafe.Pointer(&buf.region.inner[0])))
+	addr := int64(uintptr(unsafe.Pointer(&buf.region().inner[0])))
 	n, err := mem.ReadAt(leak, addr)
 	if err == nil && n > 0 {
 		t.Fatalf("read %d bytes of a memfd_secret mapping via /proc/self/mem — kernel isolation is NOT in force after MAP_FIXED", n)

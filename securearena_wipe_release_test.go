@@ -68,13 +68,13 @@ func TestArena_ReleaseAfterWipeAllSecretsIsClean(t *testing.T) {
 	start := written.Index() * a.stride
 	end := start + a.slotSize
 	a.mu.rLock()
-	copy(a.region.inner[start:end], bytes.Repeat([]byte{0xC3}, a.slotSize))
+	copy(a.region().inner[start:end], bytes.Repeat([]byte{0xC3}, a.slotSize))
 	a.mu.rUnlock()
 	if err := written.Release(); err != nil {
 		t.Fatalf("Release of a slot written after the wipe = %v, want nil", err)
 	}
 	a.mu.rLock()
-	leftover := bytes.Clone(a.region.inner[start:end])
+	leftover := bytes.Clone(a.region().inner[start:end])
 	a.mu.rUnlock()
 	if !bytes.Equal(leftover, make([]byte, len(leftover))) {
 		t.Errorf("Release after emergency wipe left the slot unwiped: %x", leftover)
