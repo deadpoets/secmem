@@ -146,8 +146,8 @@ func newECDSASigner(curve elliptic.Curve, scalarBuf *secmem.SecureBuffer, o opti
 	if scalarBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
-	if scalarBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: new ecdsa signer: %w", secmem.ErrDestroyed)
+	if err := bufferGone(scalarBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: new ecdsa signer: %w", err)
 	}
 	if n, want := scalarBuf.Len(), scalarSize(curve); n != want {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadScalarLength, n, want)

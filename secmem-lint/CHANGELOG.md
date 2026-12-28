@@ -24,6 +24,11 @@ longer counts.
   secret. The finding says that the `//nolint` on its line does not count.
   `//nolint:secmem-lint`, and a list that names `secmem-lint` or `all`, still work.
 
+- **E5's message names the way out for a public value.** A value such as a MAC that you
+  publish is no secret, and the analyzer cannot know that. The message now says to
+  suppress the finding with `//secmem:allow` and the reason. What is reported is the
+  same.
+
 ### Added
 
 - **`//secmem:allow reason` suppresses a finding**, at the end of the reported line or

@@ -137,8 +137,8 @@ func newRSASigner(derBuf *secmem.SecureBuffer, o options) (*RSASigner, error) {
 	if derBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
-	if derBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: new rsa signer: %w", secmem.ErrDestroyed)
+	if err := bufferGone(derBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: new rsa signer: %w", err)
 	}
 
 	var (

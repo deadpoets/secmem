@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/deadpoets/secmem/redact"
 )
@@ -170,7 +169,6 @@ func TestSanitize_URLParseErrorIsDocumented(t *testing.T) {
 // A rule that looked for the end of each one and failed would read the rest of
 // the text once per key.
 func TestSanitize_LinearOnOpenValues(t *testing.T) {
-	t.Parallel()
 	if raceEnabled {
 		return // many times slower, and the detector has nothing to add
 	}
@@ -182,11 +180,10 @@ func TestSanitize_LinearOnOpenValues(t *testing.T) {
 		"Authorization: Digest a=b, ", "Cookie: a; ", "http://a:b@", `http://a:"b@`,
 		"-----BEGIN PRIVATE KEY----- ",
 	} {
-		timeSmall := timeSanitize(s, strings.Repeat(unit, 2<<10/len(unit)))
-		timeLarge := timeSanitize(s, strings.Repeat(unit, 20<<10/len(unit)))
-		// Linear is 10, quadratic 100. Below 20 ms the clock is too coarse.
-		if timeLarge > 40*timeSmall && timeLarge > 20*time.Millisecond {
-			t.Errorf("%q repeated: 2 KB took %v, 20 KB %v", unit, timeSmall, timeLarge)
+		// Linear is 1, quadratic 10.
+		small := strings.Repeat(unit, 2<<10/len(unit))
+		if ratio, slow := slowerThan(4, s, small, 10, strings.Repeat(small, 10), 1); slow {
+			t.Errorf("%q repeated: 20 KB takes %.1f times as long as ten times 2 KB", unit, ratio)
 		}
 	}
 }

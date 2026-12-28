@@ -358,8 +358,8 @@ func (p *mlkemSet) publicKey(seedBuf *secmem.SecureBuffer) ([]byte, error) {
 	if seedBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
-	if seedBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: new ML-KEM key: %w", secmem.ErrDestroyed)
+	if err := bufferGone(seedBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: new ML-KEM key: %w", err)
 	}
 	if n := seedBuf.Len(); n != kem.SeedSize {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadSeedLength, n, kem.SeedSize)
@@ -379,8 +379,8 @@ func (p *mlkemSet) publicKey(seedBuf *secmem.SecureBuffer) ([]byte, error) {
 
 // decapsulate returns the shared key for ciphertext in a new buffer.
 func (p *mlkemSet) decapsulate(seedBuf *secmem.SecureBuffer, b bufferOptions, ciphertext []byte) (*secmem.SecureBuffer, error) {
-	if seedBuf == nil || seedBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: decapsulate: %w", secmem.ErrDestroyed)
+	if err := bufferGone(seedBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: decapsulate: %w", err)
 	}
 	if seedBuf.IsSealed() {
 		return nil, fmt.Errorf("secmemcrypto: decapsulate: %w", secmem.ErrSealed)

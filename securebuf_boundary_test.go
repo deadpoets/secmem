@@ -1,6 +1,8 @@
 package secmem
 
 import (
+	"errors"
+	"io"
 	"testing"
 	"unsafe"
 )
@@ -267,8 +269,12 @@ func TestCopyIn_ExactLastValidOffset(t *testing.T) {
 
 	src := []byte{0xFF, 0xFF}
 
-	// offset = size-1: writes 1 byte (only 1 byte available from position 7).
-	n, err := buf.CopyIn(src, size-1)
+	// offset = size-1: one byte fits, and the second is not dropped in silence.
+	if n, err := buf.CopyIn(src, size-1); n != 0 || !errors.Is(err, io.ErrShortBuffer) {
+		skipIfLockRefused(t, err)
+		t.Errorf("Write(2 bytes, offset=%d): got n=%d, err=%v; want 0, io.ErrShortBuffer", size-1, n, err)
+	}
+	n, err := buf.CopyIn(src[:1], size-1)
 	if err != nil || n != 1 {
 		skipIfLockRefused(t, err)
 		t.Errorf("Write(offset=%d): got n=%d, err=%v; want n=1, nil", size-1, n, err)

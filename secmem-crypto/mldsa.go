@@ -280,8 +280,8 @@ func newMLDSASigner(params mldsa.Parameters, seedBuf *secmem.SecureBuffer, b buf
 	if seedBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
-	if seedBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: new ML-DSA key: %w", secmem.ErrDestroyed)
+	if err := bufferGone(seedBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: new ML-DSA key: %w", err)
 	}
 	if n := seedBuf.Len(); n != mldsa.PrivateKeySize {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadSeedLength, n, mldsa.PrivateKeySize)
@@ -368,8 +368,8 @@ func (s *MLDSASigner) Sign(_ io.Reader, message []byte, opts crypto.SignerOpts) 
 	if s == nil || s.keyBuf == nil {
 		return nil, fmt.Errorf("secmemcrypto: sign: %w", secmem.ErrDestroyed)
 	}
-	if s.seedBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: sign: %w", secmem.ErrDestroyed)
+	if err := bufferGone(s.seedBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: sign: %w", err)
 	}
 	if s.seedBuf.IsSealed() {
 		return nil, fmt.Errorf("secmemcrypto: sign: %w", secmem.ErrSealed)

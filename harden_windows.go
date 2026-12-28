@@ -40,8 +40,12 @@ const (
 //nolint:gochecknoglobals // process-wide lazy handle to a System32 DLL.
 var procSetProcessMitigationPolicy = windows.NewLazySystemDLL("kernel32.dll").NewProc("SetProcessMitigationPolicy")
 
-// setMitigationPolicy applies one DWORD-bitfield mitigation policy.
-func setMitigationPolicy(policy uintptr, flags uint32) error {
+// setMitigationPolicy applies one DWORD-bitfield mitigation policy. A package
+// var solely so a test can make one policy fail; production always runs the
+// value here.
+//
+//nolint:gochecknoglobals // test seam.
+var setMitigationPolicy = func(policy uintptr, flags uint32) error {
 	r1, _, callErr := procSetProcessMitigationPolicy.Call(
 		policy,
 		//nolint:gosec // G103: passing a stack local's address to a syscall wrapper; not OS memory.
@@ -56,7 +60,7 @@ func setMitigationPolicy(policy uintptr, flags uint32) error {
 
 // hardenProcess applies Windows process hardening.
 //
-// Applied in order:
+// Applied in order, each whether or not the one before it succeeded:
 //  1. Strict handle checks — a stale/invalid HANDLE raises an exception
 //     instead of silently operating on whatever object now has that value
 //     (classic use-after-close secret-disclosure primitive). Permanent.
@@ -64,19 +68,24 @@ func setMitigationPolicy(policy uintptr, flags uint32) error {
 //     code at runtime; a JIT inside a cgo dependency would break, which is
 //     one reason HardenProcess is opt-in.
 func hardenProcess() (HardenLevel, error) {
-	var level HardenLevel
+	var (
+		level HardenLevel
+		errs  []error
+	)
 
 	if err := setMitigationPolicy(processStrictHandleCheckPolicy, strictHandleRaise|strictHandlePermanent); err != nil {
-		return level, fmt.Errorf("secmem: strict handle checks: %w", err)
+		errs = append(errs, fmt.Errorf("secmem: strict handle checks: %w", err))
+	} else {
+		level |= HardenStrictHandles
 	}
-	level |= HardenStrictHandles
 
 	if err := setMitigationPolicy(processDynamicCodePolicy, dynamicCodeProhibit); err != nil {
-		return level, fmt.Errorf("secmem: arbitrary code guard: %w", err)
+		errs = append(errs, fmt.Errorf("secmem: arbitrary code guard: %w", err))
+	} else {
+		level |= HardenNoDynamicCode
 	}
-	level |= HardenNoDynamicCode
 
-	return level, nil
+	return level, errors.Join(errs...)
 }
 
 // disableCoreDumps: Windows has no RLIMIT_CORE. The honest per-allocation

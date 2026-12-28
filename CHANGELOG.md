@@ -122,6 +122,27 @@ sigma.
   program is built and is not a fault of the host. The list comes last, and `missing:`
   is absent when nothing is missing. The `Warnings` line keeps its beginning and adds
   that this is a build choice. If you parse the text, use the bool fields instead.
+- **`SecureBuffer.CopyIn` refuses input that does not fit.** It stores nothing and
+  returns 0 and an error that matches `io.ErrShortBuffer` and gives both sizes. It
+  stored the part that fits and returned a nil error, so a key copied into a buffer
+  that is too small was cut without a word. If you relied on the cut, pass
+  `src[:n]`. `CopyOut`, `ReadFrom` and `NewBufferFromReader` work as before.
+- **`QuarantineLimits`: a zero field means the default for that field.** It turned the
+  quarantine off, so setting only one limit switched the protection off. To turn it
+  off, set `Regions` to a negative value. **If you call
+  `SetQuarantineLimits(QuarantineLimits{})` to turn it off, change that call**: it
+  still compiles, and now restores the defaults. Passing the returned limits back
+  restores the previous state, also when the quarantine was off.
+- **`IsDestroyed` is true after `WipeAllSecrets`**, for `SecureBuffer` and
+  `SecureArena`. Every use was already refused with an error that matches
+  `ErrDestroyed`, but the method said false. `Destroy` is still what releases the
+  memory, so do not skip it because `IsDestroyed` is true. With a `secmem-crypto`
+  before v0.14.0, some operations on a wiped key then return an error that matches
+  `ErrDestroyed` but not `ErrWiped`.
+- **`HardenProcess` tries every step.** It stopped at the first one that failed, so a
+  program that logs the error and runs on had less protection than it could have. It
+  now joins the errors of all steps that failed, and the level has those that
+  succeeded.
 - `ReadOnly`, `ReadWrite`, `Seal`, `Unseal` and `Truncate` on a nil `*SecureBuffer`,
   and `ReadOnly` and `ReadWrite` on a nil `*SecureArena`, return an error that
   matches `ErrDestroyed`, as the other methods already did.
@@ -213,8 +234,11 @@ sigma.
 - **`ErrLockBudget`: `errors.Is` tells "over the lock budget" from other failures.**
   Every error whose message already named the budget matches it: from constructors,
   `Probe().ProbeErr` and the first `Seal`, and on Windows from `Unseal` and uses of a
-  `WithClosedAtRest` buffer. The system's error still matches and the message is
-  unchanged. A refusal with another cause, such as a seccomp filter, does not match.
+  `WithClosedAtRest` buffer. The system's error still matches. A refusal with another
+  cause, such as a seccomp filter, does not match.
+- **The error for a refused lock gives the size that was asked for.** On Linux and
+  macOS, when the limit is already the hard limit, it says that `EnsureMemlockLimit`
+  cannot raise it without privilege, where it recommended that call.
 - `HardenLevel.String`, for logs: `no-dump|no-new-privs`, or `none`.
 
 ### Documentation
@@ -222,10 +246,12 @@ sigma.
 - **[docs/cnsa.md](docs/cnsa.md)**: which algorithms of `secmem-crypto` are in the
   NSA's CNSA 2.0 suite, which are not, and what secmem does not claim.
 - [docs/adoption.md](docs/adoption.md) has the measured number of locked buffers and
-  bytes for each constructor and parser. It says who frees a long-lived key, and when
+  bytes for each constructor and parser, and why a 64 KiB limit cannot hold an ML-DSA
+  key. It says who frees a long-lived key, and when
   to wipe in a server that drains its requests on SIGTERM.
-- `NewBufferFromReader`, `ReadFrom` and `CopyIn` say plainly that longer input is cut
-  without an error, and how to notice. `WipeAllSecrets` covers what is live when it
+- `NewBufferFromReader` and `ReadFrom` say plainly that longer input is cut
+  without an error, and how to notice. `CopyOut` says that a partial copy is allowed.
+  `Destroy` says what to do with its error. `WipeAllSecrets` covers what is live when it
   starts. `Seal` and `Unseal` are not counted. `Seal` says that a very large buffer
   can pause the program.
 - `Capabilities` says that its bool fields are the form for programs, and how to

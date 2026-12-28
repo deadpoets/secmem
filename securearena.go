@@ -262,8 +262,8 @@ type arenaState struct {
 	// still region.inner == nil under mu.
 	destroyed atomic.Bool
 
-	// released is set by Destroy once the slab has been wiped and released. It
-	// is what IsDestroyed reports: destroyed above turns true while Destroy is
+	// released is set by Destroy once the slab has been wiped and released.
+	// IsDestroyed reports it, or wiped below: destroyed above turns true while Destroy is
 	// still waiting for callbacks and the slab still holds live secrets.
 	// Atomic so IsDestroyed takes no lock and stays callable from inside a
 	// slot callback.
@@ -544,15 +544,19 @@ func (a *SecureArena) Destroy() error {
 	return nil
 }
 
-// IsDestroyed reports whether the arena has been destroyed: its slab wiped and
-// released. While a [SecureArena.Destroy] is still waiting for a borrowing
+// IsDestroyed reports whether the secrets are gone and the arena can no longer
+// be used: after [SecureArena.Destroy], after [WipeAllSecrets] wiped it, and for
+// a nil or zero-value arena. True does not mean that the memory was released:
+// after WipeAllSecrets, Destroy is still what does that.
+//
+// While a [SecureArena.Destroy] is still waiting for a borrowing
 // callback to return it reports false, although Acquire and new borrows are
 // already refused — the secrets are still in memory until Destroy returns.
 func (a *SecureArena) IsDestroyed() bool {
 	if a == nil || a.arenaState == nil {
 		return true
 	}
-	return a.released.Load()
+	return a.released.Load() || a.wiped.Load()
 }
 
 // ---------------------------------------------------------------------------

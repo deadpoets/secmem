@@ -3,6 +3,7 @@ package secmem
 import (
 	"bytes"
 	"errors"
+	"io"
 	"testing"
 )
 
@@ -35,6 +36,7 @@ func FuzzBufferLifecycle(f *testing.F) {
 	// byte is an opcode (see the const block); trailing bytes are arguments.
 	f.Add([]byte{opCopyIn, 4, 0xAA, opCopyOut, 4, opDestroy, opCopyOut, 4})            // read after destroy
 	f.Add([]byte{opSeal, opCopyIn, 2, 0xBB, opUnseal, opCopyIn, 2, 0xCC})              // mutate while sealed, then ok
+	f.Add([]byte{opCopyIn, 17, opTruncate, 4, opCopyIn, 5, opCopyIn, 4})               // more than fits, before and after a truncate
 	f.Add([]byte{opSeal, opDestroy})                                                   // destroy a sealed buffer
 	f.Add([]byte{opTruncate, 2, opByteAt, 3, opSetByteAt, 1, 0x11})                    // access past a truncated tail
 	f.Add([]byte{opReadOnly, opSetByteAt, 0, 0x22, opReadWrite, opSetByteAt, 0, 0x33}) // write while read-only, then ok
@@ -123,8 +125,18 @@ func step(t *testing.T, buf *SecureBuffer, m *model, opByte byte, next func() (b
 	switch int(opByte) % opCount {
 	case opCopyIn:
 		src := make([]byte, arg()%(m.capacity+2)) // sometimes oversized on purpose
-		_, err := buf.CopyIn(src, 0)
+		n, err := buf.CopyIn(src, 0)
 		checkMutate(t, "CopyIn", m, err)
+		if !m.destroyed && !m.sealed && !m.readOnly && m.length > 0 {
+			if len(src) > m.length {
+				mustBe(t, "CopyIn of too much", err, io.ErrShortBuffer)
+			} else {
+				mustBeNil(t, "CopyIn", err)
+			}
+			if err == nil && n != len(src) || err != nil && n != 0 {
+				t.Fatalf("CopyIn of %d bytes into %d = %d, %v", len(src), m.length, n, err)
+			}
+		}
 
 	case opCopyOut:
 		dst := make([]byte, arg()%(m.capacity+2))

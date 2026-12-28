@@ -373,6 +373,10 @@ secmem.Scrub(func() {
 })
 ```
 
+`CopyIn` returns an error and stores nothing if `k` is longer than the buffer. Before
+`v1.0.0-rc.7` it stores the part that fits and returns no error; compare the count with
+`len(k)` there.
+
 Why it matters: `Scrub` wipes the stack band its callback used and clears the
 vector and general-purpose registers, and under `GOEXPERIMENT=runtimesecret` the
 runtime also erases heap allocated inside the window once nothing refers to it.

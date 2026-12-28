@@ -10,23 +10,44 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// The two system calls of hardenProcess. Package vars solely so a test can make
+// one fail; production always runs the values here.
+//
+//nolint:gochecknoglobals // test seams.
+var (
+	// hardenPrctl is prctl(option, value) on the calling thread.
+	hardenPrctl = func(option int, value uintptr) error {
+		return unix.Prctl(option, value, 0, 0, 0)
+	}
+
+	// noNewPrivsAllThreads sets no_new_privs on every thread of the process.
+	noNewPrivsAllThreads = func() syscall.Errno {
+		_, _, errno := syscall.AllThreadsSyscall6(syscall.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0, 0)
+		return errno
+	}
+)
+
 // hardenProcess applies Linux process hardening via prctl(2).
 //
-// Applied in order:
+// Applied in order, each whether or not the one before it succeeded:
 //  1. PR_SET_DUMPABLE=0 — disables core dumps and unprivileged ptrace attach
 //  2. PR_SET_NO_NEW_PRIVS=1 on every thread — prevents privilege escalation
 //     via setuid/capabilities
 //  3. seccomp BPF — reserved; not yet implemented (needs a per-binary policy)
 func hardenProcess() (HardenLevel, error) {
-	var level HardenLevel
+	var (
+		level HardenLevel
+		errs  []error
+	)
 
 	// L1a: Disable core dumps and ptrace-based secret extraction. The
 	// dumpable flag belongs to the address space, so one call covers the
 	// process.
-	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
-		return level, fmt.Errorf("secmem: PR_SET_DUMPABLE: %w", err)
+	if err := hardenPrctl(unix.PR_SET_DUMPABLE, 0); err != nil {
+		errs = append(errs, fmt.Errorf("secmem: PR_SET_DUMPABLE: %w", err))
+	} else {
+		level |= HardenNoDump
 	}
-	level |= HardenNoDump
 
 	// L1b: Prevent privilege escalation — no new capabilities via execve.
 	//
@@ -36,7 +57,7 @@ func hardenProcess() (HardenLevel, error) {
 	// on, so a plain prctl here would leave os/exec able to start a setuid
 	// binary from any other thread. AllThreadsSyscall runs the call on every
 	// thread the runtime owns and fails as a whole if they disagree.
-	_, _, errno := syscall.AllThreadsSyscall6(syscall.SYS_PRCTL, unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0, 0)
+	errno := noNewPrivsAllThreads()
 	switch {
 	case errno == 0:
 		level |= HardenNoNewPriv
@@ -45,11 +66,11 @@ func hardenProcess() (HardenLevel, error) {
 		// code started, so it refuses to try. Set the attribute on this
 		// thread, which covers what it goes on to create, and do NOT report
 		// HardenNoNewPriv: the process as a whole does not have it.
-		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
-			return level, fmt.Errorf("secmem: PR_SET_NO_NEW_PRIVS: %w", err)
+		if err := hardenPrctl(unix.PR_SET_NO_NEW_PRIVS, 1); err != nil {
+			errs = append(errs, fmt.Errorf("secmem: PR_SET_NO_NEW_PRIVS: %w", err))
 		}
 	default:
-		return level, fmt.Errorf("secmem: PR_SET_NO_NEW_PRIVS: %w", errno)
+		errs = append(errs, fmt.Errorf("secmem: PR_SET_NO_NEW_PRIVS: %w", errno))
 	}
 
 	// L1c: seccomp BPF filter — not yet implemented. A useful filter needs a
@@ -57,5 +78,5 @@ func hardenProcess() (HardenLevel, error) {
 	// cannot know for its caller; adding one here without that policy would only
 	// risk killing the process on a legitimate syscall.
 
-	return level, nil
+	return level, errors.Join(errs...)
 }

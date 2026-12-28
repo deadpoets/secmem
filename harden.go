@@ -66,8 +66,9 @@ func (l HardenLevel) String() string {
 }
 
 // HardenProcess applies process-level hardening mitigations and returns the
-// bitmask of those that were applied. If one fails it returns the error at once,
-// together with the ones applied before it; later ones are then not attempted.
+// bitmask of those that were applied. It tries every one: if some fail, the
+// error joins their errors ([errors.Join]) and the level still has the others.
+// An error therefore means less protection than asked for, not none.
 //
 // It affects the whole process, so it is never called implicitly. Call it early
 // in main() before any secret is loaded. Applied per platform:

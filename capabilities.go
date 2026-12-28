@@ -171,7 +171,7 @@ type Capabilities struct {
 	// as a no-access reservation instead of being unmapped at once, so a
 	// slice wrongly retained past Destroy faults rather than aliasing the
 	// next allocation. Implemented on Linux and Windows; bounded by
-	// [SetQuarantineLimits], and false when those limits are zero: unlike
+	// [SetQuarantineLimits], and false when that turned it off: unlike
 	// the allocation facts above, it reflects the limits at the time of the
 	// call. Also false for a region too large for [QuarantineLimits].Bytes to
 	// hold, which is unmapped at once. Like GuardPages it is a memory-safety

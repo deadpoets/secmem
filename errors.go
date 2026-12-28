@@ -18,8 +18,9 @@ var ErrDestroyed = errors.New("secmem: secure memory has been destroyed")
 // wrongly kept from an earlier callback does not fault, but nothing new is
 // handed out: a borrow would give the caller zeros to use as a key, and a write
 // would be a new live secret that the emergency wipe already reported as
-// handled. Length and state queries (Len, IsDestroyed, Capabilities) and
-// teardown (Destroy, [ArenaSlot.Release]) still work.
+// handled. IsDestroyed reports true. Len and Capabilities still answer, and
+// teardown (Destroy, [ArenaSlot.Release]) still works; Destroy is what releases
+// the memory.
 //
 // It wraps [ErrDestroyed], so existing errors.Is(err, ErrDestroyed) checks keep
 // working; test for ErrWiped only when you need to tell "the process
@@ -64,7 +65,8 @@ var ErrNoSecureMemory = errors.New(
 // locked memory and was refused it because the process is over its lock budget:
 // RLIMIT_MEMLOCK on Linux and macOS, the quota that follows from the minimum
 // working set on Windows. Raise the budget with [EnsureMemlockLimit], or hold
-// fewer secrets at once.
+// fewer secrets at once. On Linux and macOS that call needs privilege to go over
+// the hard limit; when the soft limit is already there, the message says so.
 //
 // Every constructor can return such an error, and [Probe] in
 // [Capabilities.ProbeErr]. So can the first [SecureBuffer.Seal] of the process
@@ -74,8 +76,8 @@ var ErrNoSecureMemory = errors.New(
 // buffer then stays as it was and the call can be repeated.
 //
 // The error also matches the system's own (ENOMEM, EAGAIN or EPERM;
-// ERROR_WORKING_SET_QUOTA), and its message gives the budget. A refusal with
-// another cause, such as a seccomp filter, does not match. Unix does not say why
+// ERROR_WORKING_SET_QUOTA), and its message gives the size asked for and the
+// budget. A refusal with another cause, such as a seccomp filter, does not match. Unix does not say why
 // it refused: there the error matches when the limit is finite and the errno is
 // one that going over it gives, so a system short of memory can match too.
 // After mlockall(MCL_FUTURE) it is mmap that refuses; that error does not match.

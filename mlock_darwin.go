@@ -51,7 +51,7 @@ func allocSecretMem(size int) (region secRegion, data []byte, info allocInfo, er
 	}
 	if e := unix.Mlock(inner); e != nil {
 		_ = unix.Munmap(outer)
-		return secRegion{}, nil, allocInfo{}, lockRefused(e)
+		return secRegion{}, nil, allocInfo{}, lockRefused(e, rounded)
 	}
 	// Best-effort backstop, swallowed like the Linux THP/KSM opt-outs: a
 	// refusal leaves the wipe path exactly as it was. Applied here, while the

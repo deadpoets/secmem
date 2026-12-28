@@ -190,6 +190,6 @@ copies:
 			msg = cp.name + "() copies borrowed secret bytes into " + v.Name() + ", ordinary Go memory that this closure never wipes; " +
 				"use the borrowed slice itself, or add `defer secmem.SecureWipe(" + wipeArg(v) + ")`"
 		}
-		s.c.report(cp.call.Pos(), msg)
+		s.c.report(cp.call.Pos(), msg+publicHint)
 	}
 }

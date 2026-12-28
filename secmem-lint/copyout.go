@@ -22,6 +22,10 @@ import (
 // Test files are left to strict mode. Reading a known value back to compare
 // it is what a test does with CopyOut, and that value is not a secret.
 
+// publicHint ends every E5 message. The analyzer cannot know that a value, such
+// as a MAC that is about to be published, is not secret.
+const publicHint = "; if the value is public, suppress this with //secmem:allow and the reason"
+
 // wipeNameRE matches the names projects give their own wipe helpers.
 var wipeNameRE = regexp.MustCompile(`(?i)^(secure|mem|must)?_?(wipe|zero|clear|scrub|erase)`) //nolint:gochecknoglobals // immutable.
 
@@ -48,7 +52,7 @@ func (c *checker) checkCopyOut(insp *inspector.Inspector) {
 			msg = "CopyOut copies the secret into " + v.Name() + ", ordinary Go memory that this function never wipes; " +
 				"borrow the secret with WithBytes instead, or add `defer secmem.SecureWipe(" + wipeArg(v) + ")`"
 		}
-		c.report(call.Pos(), msg)
+		c.report(call.Pos(), msg+publicHint)
 		return true
 	})
 }

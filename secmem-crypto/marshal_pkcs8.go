@@ -265,8 +265,8 @@ func errMarshal(err error) error {
 
 // marshalPKCS8 writes the unencrypted file for the seed in seedBuf.
 func marshalPKCS8(seedBuf *secmem.SecureBuffer, b bufferOptions, k pkcs8Seed) (*secmem.SecureBuffer, error) {
-	if seedBuf == nil || seedBuf.IsDestroyed() {
-		return nil, errMarshal(secmem.ErrDestroyed)
+	if err := bufferGone(seedBuf); err != nil {
+		return nil, errMarshal(err)
 	}
 	info, err := k.template()
 	if err != nil {
@@ -313,8 +313,8 @@ func pbes2Export(p PKCS8PassphraseParams, salt, iv []byte) (pbes2File, error) {
 
 // marshalPBES2 is marshalPKCS8Encrypted with everything it chooses given.
 func marshalPBES2(seedBuf *secmem.SecureBuffer, b bufferOptions, k pkcs8Seed, passphrase []byte, f pbes2File) (*secmem.SecureBuffer, error) {
-	if seedBuf == nil || seedBuf.IsDestroyed() {
-		return nil, errMarshal(secmem.ErrDestroyed)
+	if err := bufferGone(seedBuf); err != nil {
+		return nil, errMarshal(err)
 	}
 	info, err := k.template()
 	if err != nil {

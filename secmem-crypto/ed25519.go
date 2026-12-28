@@ -56,8 +56,8 @@ func newEd25519Signer(seedBuf *secmem.SecureBuffer, o options) (*Ed25519Signer, 
 	if seedBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
-	if seedBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: new signer: %w", secmem.ErrDestroyed)
+	if err := bufferGone(seedBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: new signer: %w", err)
 	}
 	if n := seedBuf.Len(); n != ed25519.SeedSize {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadSeedLength, n, ed25519.SeedSize)
