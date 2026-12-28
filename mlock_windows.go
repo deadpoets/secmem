@@ -134,7 +134,7 @@ func allocSecretMem(size int) (region secRegion, data []byte, info allocInfo, er
 
 	if lockErr := windows.VirtualLock(innerAddr, uintptr(rounded)); lockErr != nil {
 		_ = windows.VirtualFree(base, 0, windows.MEM_RELEASE)
-		return secRegion{}, nil, allocInfo{}, lockRefused(lockErr)
+		return secRegion{}, nil, allocInfo{}, lockRefused(lockErr, rounded)
 	}
 
 	// Best-effort WER dump exclusion; the outcome is reported, not assumed.
@@ -212,7 +212,7 @@ func relockSecretMem(region secRegion) error {
 	//nolint:gosec // G103: recovering VirtualAlloc address for VirtualLock.
 	addr := uintptr(unsafe.Pointer(&region.inner[0]))
 	if err := windows.VirtualLock(addr, uintptr(len(region.inner))); err != nil {
-		return lockRefused(err)
+		return lockRefused(err, len(region.inner))
 	}
 	return nil
 }

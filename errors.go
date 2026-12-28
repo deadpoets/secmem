@@ -65,7 +65,8 @@ var ErrNoSecureMemory = errors.New(
 // locked memory and was refused it because the process is over its lock budget:
 // RLIMIT_MEMLOCK on Linux and macOS, the quota that follows from the minimum
 // working set on Windows. Raise the budget with [EnsureMemlockLimit], or hold
-// fewer secrets at once.
+// fewer secrets at once. On Linux and macOS that call needs privilege to go over
+// the hard limit; when the soft limit is already there, the message says so.
 //
 // Every constructor can return such an error, and [Probe] in
 // [Capabilities.ProbeErr]. So can the first [SecureBuffer.Seal] of the process
@@ -75,8 +76,8 @@ var ErrNoSecureMemory = errors.New(
 // buffer then stays as it was and the call can be repeated.
 //
 // The error also matches the system's own (ENOMEM, EAGAIN or EPERM;
-// ERROR_WORKING_SET_QUOTA), and its message gives the budget. A refusal with
-// another cause, such as a seccomp filter, does not match. Unix does not say why
+// ERROR_WORKING_SET_QUOTA), and its message gives the size asked for and the
+// budget. A refusal with another cause, such as a seccomp filter, does not match. Unix does not say why
 // it refused: there the error matches when the limit is finite and the errno is
 // one that going over it gives, so a system short of memory can match too.
 // After mlockall(MCL_FUTURE) it is mmap that refuses; that error does not match.
