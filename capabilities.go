@@ -62,7 +62,11 @@ type Capabilities struct {
 	NoDump bool
 
 	// NoFork reports MADV_DONTFORK took effect: forked children do not
-	// inherit the mapping.
+	// inherit the mapping. A child forked in the instant between the mapping
+	// and that call does. On the memfd_secret tier it then shares the pages, and
+	// reads what is written to them later, until it execs or exits. That takes
+	// C code that forks while a buffer is being allocated and does not exec;
+	// os/exec always does.
 	NoFork bool
 
 	// FlushedWipe reports the destroy-time wipe is architecture assembly

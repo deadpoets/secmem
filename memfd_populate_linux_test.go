@@ -73,6 +73,42 @@ func TestMemfdSecret_PopulatedAtAllocation(t *testing.T) {
 	}
 }
 
+// TestMemfdSecret_NotForkableWhilePopulated: a child forked before
+// MADV_DONTFORK is in force shares the secret pages for good, so it has to be
+// in force before the step that takes the time, which is faulting pages in.
+func TestMemfdSecret_NotForkableWhilePopulated(t *testing.T) {
+	realTouch := populateTouch
+	defer func() { populateTouch = realTouch }()
+	var flags []string
+	populateTouch = func(b []byte) (int, error) {
+		f, err := vmFlagsContaining(uintptr(unsafe.Pointer(&b[0])))
+		if err != nil {
+			t.Errorf("reading smaps: %v", err)
+		}
+		flags = append(flags, f)
+		return realTouch(b)
+	}
+	region, _, info, err := allocSecretMem(1)
+	if err != nil {
+		t.Skipf("allocSecretMem: %v (an mlock refusal is an environment condition)", err)
+	}
+	defer func() { _ = freeSecretMem(region) }()
+	if !info.memfdSecret {
+		t.Skip("memfd_secret not in force on this kernel")
+	}
+	if !info.noFork {
+		t.Skip("the kernel refuses MADV_DONTFORK on this mapping")
+	}
+	if len(flags) == 0 {
+		t.Fatal("no page was populated")
+	}
+	for _, f := range flags {
+		if !hasVMFlag(f, "dc") {
+			t.Errorf("a page was populated while a fork would still have shared it: %s", f)
+		}
+	}
+}
+
 func TestMemfdSecret_PopulateRefusalFallsThrough(t *testing.T) {
 	pageSize := os.Getpagesize()
 	const pages = 8
