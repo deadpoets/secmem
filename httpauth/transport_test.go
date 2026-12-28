@@ -189,7 +189,8 @@ func TestRoundTrip_ReplacesAnySpellingOfTheHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewRequest: %v", err)
 	}
-	req.Header["authorization"] = []string{"Bearer stale"}
+	lower := "authorization" // a variable, or staticcheck reports the spelling
+	req.Header[lower] = []string{"Bearer stale"}
 	req.Header["AUTHORIZATION"] = []string{"Bearer staler"}
 	req.Header["x-other"] = []string{"kept"}
 	resp, err := tr.RoundTrip(req)
@@ -204,7 +205,7 @@ func TestRoundTrip_ReplacesAnySpellingOfTheHeader(t *testing.T) {
 	if got := c.last().Get("X-Other"); got != "kept" {
 		t.Errorf("another header was changed: X-Other = %q", got)
 	}
-	if got := req.Header["authorization"]; len(got) != 1 || got[0] != "Bearer stale" {
+	if got := req.Header[lower]; len(got) != 1 || got[0] != "Bearer stale" {
 		t.Errorf("the caller's request was changed: %q", got)
 	}
 }
