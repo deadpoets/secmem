@@ -1,10 +1,13 @@
 package secmemcrypto
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/asn1"
 	"errors"
 	"testing"
@@ -190,6 +193,45 @@ func TestParseSEC1_Variants(t *testing.T) {
 				skipIfLockRefused(t, err)
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
+		})
+	}
+}
+
+// TestParsePKCS8_RSAv2PublicKey: the public key a v2 file may carry is checked
+// for RSA as for every other kind of key.
+func TestParsePKCS8_RSAv2PublicKey(t *testing.T) {
+	key := testKeyNamed(t, "rsa2048").priv.(*rsa.PrivateKey)
+	other := newSyntheticRSA(t, 1024, 1024).public()
+	own := x509.MarshalPKCS1PublicKey(&key.PublicKey)
+	file := func(pub []byte) []byte {
+		return pkcs8Around(oidRSA, x509.MarshalPKCS1PrivateKey(key), pub)
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+		want error // nil: must open
+	}{
+		{"v1", file(nil), nil},
+		{"its own", file(own), nil},
+		{"another key's", file(x509.MarshalPKCS1PublicKey(other)), errMalformed},
+		{"not a key", file([]byte{1, 2, 3}), errMalformed},
+		{"empty", file([]byte{}), errMalformed},
+		{"something after it", file(append(bytes.Clone(own), 0)), errMalformed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := ParsePrivateKey(tc.data, AllowHeapTransients())
+			skipIfLockRefused(t, err)
+			if err == nil {
+				defer s.Destroy()
+			}
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if tc.want == nil {
+				verifySigner(t, s, &key.PublicKey)
+				return
+			}
+			releasesBuffers(t, func() { _, _ = ParsePrivateKey(tc.data, AllowHeapTransients()) })
 		})
 	}
 }

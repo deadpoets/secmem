@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
 	"errors"
@@ -617,6 +618,31 @@ func rsaFromDER(blob *secmem.SecureBuffer, o options) (Signer, error) {
 	return s, nil
 }
 
+// rsaFromPKCS8 is rsaFromDER for a PrivateKeyInfo that readPKCS8 has accepted.
+// It also checks the v2 public key, if the file has one, against the signer's.
+func rsaFromPKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
+	s, err := newRSASigner(blob, o)
+	if err != nil {
+		_ = blob.Destroy()
+		return nil, err
+	}
+	err = blob.WithBytesErr(func(der []byte) error {
+		f, err := readPKCS8(der)
+		if err != nil {
+			return err
+		}
+		if f.pub != nil && !bytes.Equal(f.pub, x509.MarshalPKCS1PublicKey(s.pub)) {
+			return fmt.Errorf("%w: public key does not match private key", errMalformed)
+		}
+		return nil
+	})
+	if err != nil {
+		_ = s.Destroy()
+		return nil, err
+	}
+	return s, nil
+}
+
 // pkcs8Info is what readPKCS8 takes from a PrivateKeyInfo. Every slice aliases
 // the structure and lives only as long as its borrow.
 type pkcs8Info struct {
@@ -729,7 +755,7 @@ func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 		return nil, err
 	}
 	if isRSA {
-		return rsaFromDER(blob, o)
+		return rsaFromPKCS8(blob, o)
 	}
 	_ = blob.Destroy()
 	return s, nil
