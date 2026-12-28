@@ -52,6 +52,8 @@ func WithInsecureFallback() Option {
 // choice, reported by [Capabilities.UnauthenticatedSeal] and named by
 // [Capabilities.Warnings]. See docs/threat-model.md on Rowhammer and RAMBleed for
 // what it gives up.
+//
+// [NewArena] accepts it and it has no effect there: an arena has no Seal.
 func WithUnauthenticatedSeal() Option {
 	return func(c *config) { c.unauthenticatedSeal = true }
 }

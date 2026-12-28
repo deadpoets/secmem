@@ -16,10 +16,10 @@ func bufRegionIsZero(t *testing.T, buf *SecureBuffer) bool {
 	t.Helper()
 	buf.mu.rLock()
 	defer buf.mu.rUnlock()
-	if buf.data == nil {
+	if buf.data() == nil {
 		t.Fatal("bufRegionIsZero: buffer is destroyed, nothing mapped to read")
 	}
-	return firstNonZero(buf.data) < 0
+	return firstNonZero(buf.data()) < 0
 }
 
 // slotRegionIsZero is bufRegionIsZero for one arena slot's usable bytes.
@@ -28,11 +28,11 @@ func slotRegionIsZero(t *testing.T, s *ArenaSlot) bool {
 	a := s.arena
 	a.mu.rLock()
 	defer a.mu.rUnlock()
-	if a.region.inner == nil {
+	if a.region().inner == nil {
 		t.Fatal("slotRegionIsZero: arena is destroyed, nothing mapped to read")
 	}
 	start := int(s.idx) * a.stride
-	return firstNonZero(a.region.inner[start:start+a.slotSize]) < 0
+	return firstNonZero(a.region().inner[start:start+a.slotSize]) < 0
 }
 
 // requireWiped fails unless err is ErrWiped, and checks the ErrDestroyed

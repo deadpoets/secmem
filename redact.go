@@ -1,13 +1,16 @@
 // redact.go makes SecureBuffer, SecureArena, and ArenaSlot redact themselves
 // under every formatting and logging path.
 //
-// Each of these types reaches its state through a pointer, so reflection prints
-// an address rather than the contents; the methods make the output say what it
-// is.
+// Each of these types reaches its state through a pointer, and the state holds
+// the region as addresses, not as slices (see hiddenBytes), so reflection finds
+// no way to the contents; the methods make the output say what it is.
 // Implementing fmt.Formatter routes every fmt verb through the same fixed
 // redaction; Stringer, GoStringer and slog.LogValuer cover callers that look for
 // those. In an unexported struct field fmt cannot call any of them and prints
-// the pointer value.
+// by reflection: the pointer value, or, for a field held by value under a verb
+// that does not fit a pointer (%s, %q), the fields of the state. Those are
+// addresses, lengths, flags, and a sealed buffer's nonce and tag, none of them
+// secret.
 //
 // The redaction is the fixed "[REDACTED]" constant already used by [Secret] —
 // it reads no fields, so it never locks, never touches the guarded region, and

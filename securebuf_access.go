@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 )
 
 // WithBytes calls fn with the underlying byte slice. The slice is valid ONLY
@@ -76,7 +77,7 @@ func (s *SecureBuffer) WithBytes(fn func([]byte)) error {
 	defer clearRegisters() // registered first, so it runs last, after the unlock
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	if s.data == nil {
+	if s.data() == nil {
 		return ErrDestroyed
 	}
 	if s.wiped.Load() {
@@ -88,7 +89,11 @@ func (s *SecureBuffer) WithBytes(fn func([]byte)) error {
 	if s.closedAtRest {
 		return s.borrowClosed(fn, nil)
 	}
-	fn(s.data)
+	fn(s.data())
+	// The rest needs only the lock. Without this the collector could find an
+	// otherwise forgotten buffer unreachable while fn runs, and its cleanup
+	// would wait for this borrow on one of the runtime's few cleanup goroutines.
+	runtime.KeepAlive(s.bufferState)
 	return nil
 }
 
@@ -108,7 +113,7 @@ func (s *SecureBuffer) WithBytesErr(fn func([]byte) error) error {
 	defer clearRegisters() // see WithBytes
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	if s.data == nil {
+	if s.data() == nil {
 		return ErrDestroyed
 	}
 	if s.wiped.Load() {
@@ -120,7 +125,9 @@ func (s *SecureBuffer) WithBytesErr(fn func([]byte) error) error {
 	if s.closedAtRest {
 		return s.borrowClosed(nil, fn)
 	}
-	return fn(s.data)
+	err := fn(s.data())
+	runtime.KeepAlive(s.bufferState) // see WithBytes
+	return err
 }
 
 // ExposeString returns the buffer contents as a Go string, for third-party
@@ -181,7 +188,7 @@ func (s *SecureBuffer) CopyOut(dst []byte, srcOffset int) (int, error) {
 	defer clearRegisters() // see WithBytes
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	if s.data == nil {
+	if s.data() == nil {
 		return 0, ErrDestroyed
 	}
 	if s.wiped.Load() {
@@ -190,19 +197,22 @@ func (s *SecureBuffer) CopyOut(dst []byte, srcOffset int) (int, error) {
 	if s.sealed {
 		return 0, ErrSealed
 	}
-	if srcOffset < 0 || srcOffset >= len(s.data) {
-		return 0, fmt.Errorf("secmem.SecureBuffer.CopyOut: srcOffset %d out of range [0, %d)", srcOffset, len(s.data))
+	if srcOffset < 0 || srcOffset >= len(s.data()) {
+		return 0, fmt.Errorf("secmem.SecureBuffer.CopyOut: srcOffset %d out of range [0, %d)", srcOffset, len(s.data()))
 	}
 	if s.closedAtRest {
-		return s.copyClosed(dst, s.data[srcOffset:])
+		return s.copyClosed(dst, s.data()[srcOffset:])
 	}
-	return copy(dst, s.data[srcOffset:]), nil
+	return copy(dst, s.data()[srcOffset:]), nil
 }
 
 // CopyIn copies bytes from src into the buffer, starting at dstOffset.
 // Returns the number of bytes written, the smaller of len(src) and
-// Len()-dstOffset. If that is less than len(src) the rest is dropped WITHOUT an
-// error, so check the count.
+// Len()-dstOffset.
+//
+// LONGER INPUT IS CUT: if src does not fit, the rest is dropped WITHOUT an
+// error, as the built-in copy does, and the buffer holds the first part of the
+// secret. To notice, compare the count with len(src).
 //
 // It is a random-access copy, not an [io.Writer]; the streaming counterpart is
 // [SecureBuffer.ReadFrom]. Unlike [NewBuffer] it does not wipe src. The
@@ -218,7 +228,7 @@ func (s *SecureBuffer) CopyIn(src []byte, dstOffset int) (int, error) {
 	defer clearRegisters() // see WithBytes
 	s.mu.lock()
 	defer s.mu.unlock()
-	if s.data == nil {
+	if s.data() == nil {
 		return 0, ErrDestroyed
 	}
 	if s.wiped.Load() {
@@ -230,10 +240,10 @@ func (s *SecureBuffer) CopyIn(src []byte, dstOffset int) (int, error) {
 	if s.readOnly {
 		return 0, ErrReadOnly
 	}
-	if dstOffset < 0 || dstOffset >= len(s.data) {
-		return 0, fmt.Errorf("secmem.SecureBuffer.CopyIn: dstOffset %d out of range [0, %d)", dstOffset, len(s.data))
+	if dstOffset < 0 || dstOffset >= len(s.data()) {
+		return 0, fmt.Errorf("secmem.SecureBuffer.CopyIn: dstOffset %d out of range [0, %d)", dstOffset, len(s.data()))
 	}
-	return s.store(s.data[dstOffset:], src)
+	return s.store(s.data()[dstOffset:], src)
 }
 
 // ByteAt returns the byte at index i. An index outside [0, Len) is an error,
@@ -246,7 +256,7 @@ func (s *SecureBuffer) ByteAt(i int) (byte, error) {
 	defer clearRegisters() // one secret byte still moves through a register; see WithBytes
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	if s.data == nil {
+	if s.data() == nil {
 		return 0, ErrDestroyed
 	}
 	if s.wiped.Load() {
@@ -255,15 +265,15 @@ func (s *SecureBuffer) ByteAt(i int) (byte, error) {
 	if s.sealed {
 		return 0, ErrSealed
 	}
-	if i < 0 || i >= len(s.data) {
-		return 0, fmt.Errorf("secmem.SecureBuffer.ByteAt: index %d out of range [0, %d)", i, len(s.data))
+	if i < 0 || i >= len(s.data()) {
+		return 0, fmt.Errorf("secmem.SecureBuffer.ByteAt: index %d out of range [0, %d)", i, len(s.data()))
 	}
 	if s.closedAtRest {
 		var one [1]byte
-		_, err := s.copyClosed(one[:], s.data[i:i+1])
+		_, err := s.copyClosed(one[:], s.data()[i:i+1])
 		return one[0], err
 	}
-	return s.data[i], nil
+	return s.data()[i], nil
 }
 
 // SetByteAt sets the byte at index i to v. An index outside [0, Len) is an
@@ -277,7 +287,7 @@ func (s *SecureBuffer) SetByteAt(i int, v byte) error {
 	defer clearRegisters() // see ByteAt
 	s.mu.lock()
 	defer s.mu.unlock()
-	if s.data == nil {
+	if s.data() == nil {
 		return ErrDestroyed
 	}
 	if s.wiped.Load() {
@@ -289,11 +299,11 @@ func (s *SecureBuffer) SetByteAt(i int, v byte) error {
 	if s.readOnly {
 		return ErrReadOnly
 	}
-	if i < 0 || i >= len(s.data) {
-		return fmt.Errorf("secmem.SecureBuffer.SetByteAt: index %d out of range [0, %d)", i, len(s.data))
+	if i < 0 || i >= len(s.data()) {
+		return fmt.Errorf("secmem.SecureBuffer.SetByteAt: index %d out of range [0, %d)", i, len(s.data()))
 	}
 	one := [1]byte{v}
-	_, err := s.store(s.data[i:i+1], one[:])
+	_, err := s.store(s.data()[i:i+1], one[:])
 	return err
 }
 
@@ -308,7 +318,7 @@ func (s *SecureBuffer) ConstantTimeEqual(other []byte) (bool, error) {
 	defer clearRegisters() // see WithBytes
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	if s.data == nil {
+	if s.data() == nil {
 		return false, ErrDestroyed
 	}
 	if s.wiped.Load() {
@@ -317,13 +327,13 @@ func (s *SecureBuffer) ConstantTimeEqual(other []byte) (bool, error) {
 	if s.sealed {
 		return false, ErrSealed
 	}
-	if len(s.data) != len(other) {
+	if len(s.data()) != len(other) {
 		return false, nil
 	}
 	if s.closedAtRest {
 		return s.equalClosed(other)
 	}
-	return subtle.ConstantTimeCompare(s.data, other) == 1, nil
+	return subtle.ConstantTimeCompare(s.data(), other) == 1, nil
 }
 
 // WriteTo implements [io.WriterTo]. It copies the buffer contents into a
@@ -345,7 +355,7 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 	}
 	defer clearRegisters() // see WithBytes
 	s.mu.rLock()
-	if s.data == nil {
+	if s.data() == nil {
 		s.mu.rUnlock()
 		return 0, ErrDestroyed
 	}
@@ -362,11 +372,11 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 		return 0, err
 	}
 	// Copy under rLock so the snapshot is consistent; release before blocking I/O.
-	tmp := make([]byte, len(s.data))
+	tmp := make([]byte, len(s.data()))
 	// Deferred so the heap copy is wiped on every outcome — including a
 	// panicking io.Writer, which would otherwise unwind past an inline wipe.
 	defer secureWipeSlice(tmp)
-	copy(tmp, s.data)
+	copy(tmp, s.data())
 	cerr := s.close()
 	s.mu.rUnlock()
 	if cerr != nil {
@@ -382,6 +392,11 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 // the buffer from its start. It returns the number of bytes stored. If r ended
 // with fewer than Len bytes the rest of the buffer keeps its old contents and
 // the error is nil, so check the count.
+//
+// LONGER INPUT IS CUT: if r holds more than Len bytes, the first Len are stored,
+// the error is nil and the rest stays unread. The count is then Len, exactly as
+// for a source that fits. To notice, make the buffer one byte longer than the
+// longest secret you accept: a count equal to Len means the input was too long.
 //
 // Only a plain [io.EOF] is the end of r. Any other error is returned, and then
 // nothing is stored: the buffer still holds exactly what it held before the
@@ -402,7 +417,7 @@ func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 	defer clearRegisters() // see WithBytes
 	// Determine buffer size under rLock (brief, non-blocking).
 	s.mu.rLock()
-	if s.data == nil {
+	if s.data() == nil {
 		s.mu.rUnlock()
 		return 0, ErrDestroyed
 	}
@@ -421,7 +436,7 @@ func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 		s.mu.rUnlock()
 		return 0, ErrReadOnly
 	}
-	size := len(s.data)
+	size := len(s.data())
 	s.mu.rUnlock()
 
 	// Read into a temporary heap buffer without holding any lock. Deferred wipe
@@ -435,7 +450,7 @@ func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 
 	// Copy into secure memory under the exclusive lock.
 	s.mu.lock()
-	if s.data == nil {
+	if s.data() == nil {
 		s.mu.unlock()
 		return 0, ErrDestroyed
 	}
@@ -458,7 +473,7 @@ func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 		s.mu.unlock()
 		return 0, err
 	}
-	n = copy(s.data, tmp[:n])
+	n = copy(s.data(), tmp[:n])
 	cerr := s.close()
 	s.mu.unlock()
 	return int64(n), cerr
@@ -504,8 +519,27 @@ func readSource(r io.Reader, dst []byte) (n int, err error) {
 // NewBufferFromReader allocates a SecureBuffer of up to size bytes and fills
 // it from r. The buffer's [SecureBuffer.Len] is the number of bytes read: a
 // source shorter than size gives a shorter buffer, never a zero-padded one,
-// so where a secret must have an exact length, check Len. A source longer
-// than size is read only up to size; the rest stays in r.
+// so where a secret must have an exact length, check Len.
+//
+// LONGER INPUT IS CUT: a source longer than size is read only up to size, the
+// rest stays in r, and the error is nil. For a passphrase, a token or a file
+// that means a different secret, accepted without a word. To notice, pass one
+// byte more than the longest secret you accept, and refuse a buffer whose Len
+// is that size:
+//
+//	buf, err := secmem.NewBufferFromReader(r, maxLen+1)
+//	if err != nil {
+//	    return err
+//	}
+//	if buf.Len() > maxLen {
+//	    _ = buf.Destroy()
+//	    return errors.New("secret is too long")
+//	}
+//
+// It is not an error because finding out takes one more read: that would block
+// on a pipe or terminal that stays open, take a byte from the next reader of a
+// framed stream, and refuse every source without an end, such as
+// [crypto/rand.Reader].
 //
 // A source that yields nothing at all is refused with [io.EOF] and no buffer:
 // an empty key file is far more often a mistake than a secret, and unlike

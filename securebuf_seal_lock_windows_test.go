@@ -42,7 +42,7 @@ func TestSeal_UnsealRestoresVirtualLock(t *testing.T) {
 		t.Skipf("NewBuffer: %v", err)
 	}
 	defer buf.Destroy()
-	addr := uintptr(unsafe.Pointer(&buf.region.inner[0]))
+	addr := uintptr(unsafe.Pointer(&buf.region().inner[0]))
 	if _, locked := pageLocked(t, addr); !locked {
 		t.Fatal("a fresh buffer is not locked; the probe or the allocator is wrong")
 	}

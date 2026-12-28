@@ -111,6 +111,11 @@ var errJanitorKeyCollision = errors.New("secmem: janitor key space exhausted (re
 // production.
 var janitorWipeTestHook func() //nolint:gochecknoglobals // test seam, nil in production.
 
+// janitorRegisterTestHook, when non-nil, runs after a region is registered and
+// before its owner does anything more with it, with no lock held. It lets a test
+// put a wipe pass exactly there. Nil in production.
+var janitorRegisterTestHook func(key uint64) //nolint:gochecknoglobals // test seam, nil in production.
+
 // register records one live secret mapping and returns its janitor key.
 // canary may be the zero layout when the allocation has no armed slack;
 // sealCipher may be nil when the owner has no seal-cipher state (arenas).
@@ -121,6 +126,9 @@ var janitorWipeTestHook func() //nolint:gochecknoglobals // test seam, nil in pr
 // still owns the region and must release it.
 func (j *janitor) register(region secRegion, canary canaryLayout, mu *bufferRWLock, sealCipher, wiped *atomic.Bool) (uint64, error) {
 	key := nextJanitorKey.Add(1)
+	if hook := janitorRegisterTestHook; hook != nil {
+		defer hook(key) // deferred first, so it runs after the unlock
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if key == 0 {
@@ -625,9 +633,11 @@ func (j *janitor) wipeAllInPlace() error {
 	return errs
 }
 
-// WipeAllSecrets wipes the contents of every live [SecureBuffer] and
-// [SecureArena] in this process, and the prekey [SecureBuffer.Seal] encrypts
-// with. It does not reach copies of a secret anywhere else: on stacks, on the Go
+// WipeAllSecrets wipes the contents of every [SecureBuffer] and [SecureArena]
+// that is live in this process when the call starts, and the prekey
+// [SecureBuffer.Seal] encrypts with. One constructed while the call runs is not
+// covered and can still hold a secret when it returns: stop the code that makes
+// new ones first. It does not reach copies of a secret anywhere else: on stacks, on the Go
 // heap, or in a [SecureBuffer.WriteTo] or [SecureBuffer.ReadFrom] in progress.
 // It is an emergency / pre-termination wipe you can call from your OWN shutdown
 // or panic-recovery handler:

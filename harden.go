@@ -1,6 +1,10 @@
 package secmem
 
-import "sync"
+import (
+	"fmt"
+	"strings"
+	"sync"
+)
 
 // HardenLevel is a bitmask describing which hardening mitigations were applied.
 // Each mitigation has a fixed bit; the values are part of the API.
@@ -33,6 +37,34 @@ const (
 	HardenNoDynamicCode HardenLevel = 1 << 3
 )
 
+// String names the mitigations in the level, joined with "|", such as
+// "no-dump|no-new-privs", or returns "none". A bit without a name is printed in
+// hexadecimal. It is for logs; to test for a mitigation use the constants.
+func (l HardenLevel) String() string {
+	if l == HardenNone {
+		return "none"
+	}
+	var names []string
+	for _, m := range []struct {
+		bit  HardenLevel
+		name string
+	}{
+		{HardenNoDump, "no-dump"},
+		{HardenNoNewPriv, "no-new-privs"},
+		{HardenStrictHandles, "strict-handles"},
+		{HardenNoDynamicCode, "no-dynamic-code"},
+	} {
+		if l&m.bit != 0 {
+			names = append(names, m.name)
+			l &^= m.bit
+		}
+	}
+	if l != 0 {
+		names = append(names, fmt.Sprintf("%#x", uint(l))) //nolint:gosec // G115: printed as a bit pattern
+	}
+	return strings.Join(names, "|")
+}
+
 // HardenProcess applies process-level hardening mitigations and returns the
 // bitmask of those that were applied. If one fails it returns the error at once,
 // together with the ones applied before it; later ones are then not attempted.
@@ -54,7 +86,9 @@ const (
 //     lifetime — that is their value. ACG is incompatible with anything that
 //     generates code at runtime (pure Go never does; a JIT inside a cgo
 //     dependency would).
-//   - Elsewhere: no-op returning (HardenNone, nil).
+//   - Elsewhere, macOS included: nothing is applied, and it returns
+//     [HardenNone] with an error wrapping [errors.ErrUnsupported]. A program
+//     that runs there on purpose has to let that error pass.
 func HardenProcess() (HardenLevel, error) {
 	return hardenProcess()
 }

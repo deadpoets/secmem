@@ -254,6 +254,21 @@ func allocMemfdSecret(pageSize, rounded, total int) (region secRegion, noFork bo
 	}
 	inner := outer[pageSize : pageSize+rounded]
 
+	// Deny fork inheritance. This mapping is MAP_SHARED, so a child would not
+	// get a copy-on-write snapshot but a live view of the secret pages —
+	// making the strongest allocation tier the one with the weakest fork
+	// posture without it. MADV_DONTFORK only sets VM_DONTCOPY on the VMA, so
+	// it applies to a secretmem mapping like any other; the outcome is
+	// reported rather than assumed, as on the anon path. It covers the guards
+	// as well, since they are part of the same shared mapping.
+	//
+	// First thing after the mmap, before the slow populate step: a child forked
+	// earlier keeps the mapping and sees what is written to it later, whatever
+	// noFork says. What remains is a fork between the mmap and this call. mmap
+	// has no flag that would close that. An exec ends the sharing, so it takes
+	// C code that forks at that instant and does not exec; os/exec always does.
+	noFork = unix.Madvise(outer, unix.MADV_DONTFORK) == nil
+
 	if err := unix.Mprotect(inner, unix.PROT_READ|unix.PROT_WRITE); err != nil {
 		unmapOnError(outer)
 		return secRegion{}, false, fmt.Errorf("mprotect memfd_secret inner RW: %w", err)
@@ -270,15 +285,6 @@ func allocMemfdSecret(pageSize, rounded, total int) (region secRegion, noFork bo
 	// expected to be khugepaged candidates, but the call costs nothing and
 	// removes the assumption. (KSM is anon-only — not applicable here.)
 	_ = unix.Madvise(inner, unix.MADV_NOHUGEPAGE)
-
-	// Deny fork inheritance. This mapping is MAP_SHARED, so a child would not
-	// get a copy-on-write snapshot but a live view of the secret pages —
-	// making the strongest allocation tier the one with the weakest fork
-	// posture without it. MADV_DONTFORK only sets VM_DONTCOPY on the VMA, so
-	// it applies to a secretmem mapping like any other; the outcome is
-	// reported rather than assumed, as on the anon path. It covers the guards
-	// as well, since they are part of the same shared mapping.
-	noFork = unix.Madvise(outer, unix.MADV_DONTFORK) == nil
 
 	return secRegion{outer: outer, inner: inner}, noFork, nil
 }

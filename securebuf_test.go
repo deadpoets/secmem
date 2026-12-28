@@ -300,7 +300,7 @@ func TestSecureWipe_FullRegionIncludingTail(t *testing.T) {
 		t.Skipf("MappedLen()=%d not larger than size=%d; tail test skipped", mapped, size)
 	}
 
-	atRelease := watchRelease(t, buf.region.inner)
+	atRelease := watchRelease(t, buf.region().inner)
 	if err := buf.Destroy(); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("Destroy: %v", err)
@@ -503,7 +503,7 @@ func BenchmarkSecureWipe_4K(b *testing.B) {
 	b.SetBytes(4096)
 	b.ResetTimer()
 	for range b.N {
-		secureWipeSlice(buf.data)
+		secureWipeSlice(buf.data())
 	}
 }
 
@@ -519,7 +519,7 @@ func BenchmarkSecureWipe_64K(b *testing.B) {
 	b.SetBytes(65536)
 	b.ResetTimer()
 	for range b.N {
-		secureWipeSlice(buf.data)
+		secureWipeSlice(buf.data())
 	}
 }
 
