@@ -1,6 +1,7 @@
 package redact_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -43,6 +44,12 @@ func TestSanitize_WholeValue(t *testing.T) {
 		{"Authorization", `{"Authorization":"Bearer tok horse`, []string{"tok", "horse"}},
 		{"Authorization list", `map[Authorization:[Bearer tok`, []string{"tok"}},
 		{"Cookie", `{"Cookie":"a=FIRST; b=c SECOND`, []string{"FIRST", "SECOND"}},
+
+		// net/http quotes a cookie value with a space or a comma in it.
+		{"cookie after a quoted one", `Cookie: a="FIRST y"; sid=SECOND; z=1`, []string{"FIRST", "y", "SECOND", "z=1"}},
+		{"quoted cookie after another", `Cookie: a=1; b="FIRST, y"; sid=SECOND`, []string{"FIRST", "y", "SECOND"}},
+		{"text after the quoted cookie", `Cookie: a="x"FIRST; sid=SECOND`, []string{"FIRST", "SECOND"}},
+		{"quoted cookie, JSON-escaped", `"msg":"got Cookie: a=\"FIRST y\"; sid=SECOND"`, []string{"FIRST", "y", "SECOND"}},
 
 		// Userinfo with an unescaped @ in the password.
 		{"at sign in a URL password", "postgres://u:FIRST@SECOND@db/prod", []string{"FIRST", "SECOND"}},
@@ -178,12 +185,114 @@ func TestSanitize_LinearOnOpenValues(t *testing.T) {
 		`password=["a\" `, `password="a\" `, `password=\"a `, `password=\"a" `, "password='a ",
 		"password \x1b[0m", "\x1b[", "tokens=1,", `Authorization: Digest a="b `,
 		"Authorization: Digest a=b, ", "Cookie: a; ", "http://a:b@", `http://a:"b@`,
+		`http://a:"b`, `a:"b"c`, `Cookie: a="b `, `Cookie: a="b";`, `Cookie: a=\"b c`,
+		`&key=a\`, `\u0026key=\u00`, `?key=a\u002`, `"password":null`, `"tokens" : true,`,
 		"-----BEGIN PRIVATE KEY----- ",
 	} {
 		// Linear is 1, quadratic 10.
 		small := strings.Repeat(unit, 2<<10/len(unit))
 		if ratio, slow := slowerThan(4, s, small, 10, strings.Repeat(small, 10), 1); slow {
 			t.Errorf("%q repeated: 20 KB takes %.1f times as long as ten times 2 KB", unit, ratio)
+		}
+	}
+}
+
+// TestSanitize_CompactJSONKeepsTheOtherFields: in JSON without spaces, a field
+// that holds no credential must not take the fields after it along.
+func TestSanitize_CompactJSONKeepsTheOtherFields(t *testing.T) {
+	t.Parallel()
+	s := redact.NewDefaultSanitizer()
+	for _, c := range []struct{ in, want string }{
+		// A port is not a password because a later field has an "@".
+		{`{"addr":"redis://cache:6379","retries":3,"owner":"ops@example.com"}`, `{"addr":"redis://cache:6379","retries":3,"owner":"ops@example.com"}`},
+		{`{"a":["redis://cache:6379"],"owner":"ops@example.com"}`, `{"a":["redis://cache:6379"],"owner":"ops@example.com"}`},
+		{`{\"addr\":\"redis://cache:6379\",\"owner\":\"ops@example.com\"}`, `{\"addr\":\"redis://cache:6379\",\"owner\":\"ops@example.com\"}`},
+		// null, true and false.
+		{`{"requires_auth":true,"status":500,"err":"disk full"}`, `{"requires_[REDACTED:auth_field],"status":500,"err":"disk full"}`},
+		{`{"tokens":null,"model":"m"}`, `{"[REDACTED:token_field],"model":"m"}`},
+		{`{"password":false,"n":1}`, `{"[REDACTED:password_field],"n":1}`},
+		{`{\"secret\":null,\"n\":1}`, `{\"[REDACTED:secret_field],\"n\":1}`},
+		{`[{"api_key":null},{"n":1}]`, `[{"[REDACTED:api_key_field]},{"n":1}]`},
+		// Only as a whole value.
+		{`"password":true-SECRET n=1`, `"[REDACTED:password_field] n=1`},
+		{`"password":nullSECRET n=1`, `"[REDACTED:password_field] n=1`},
+		{`password=true,SECRET n=1`, `[REDACTED:password_field] n=1`},
+	} {
+		if got := s.Sanitize(c.in); got != c.want {
+			t.Errorf("Sanitize(%q)\n got:  %q\n want: %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestSanitize_QuoteInAURLPassword: a quote in a password does not end it.
+// The last two are the gap that the package documents; if they start to fail,
+// correct the list of what is not covered.
+func TestSanitize_QuoteInAURLPassword(t *testing.T) {
+	t.Parallel()
+	s := redact.NewDefaultSanitizer()
+	for _, c := range []struct{ in, want string }{
+		{`redis://u:pa"@h`, `redis://u:[REDACTED:url_password]@h`},
+		{`{"u":"redis://u:pa\"@h"}`, `{"u":"redis://u:[REDACTED:url_password]@h"}`},
+		{`redis://u:"SEC"RET"@h`, `redis://u:[REDACTED:url_password]@h`},
+		{`redis://u:SEC@"RET@h`, `redis://u:[REDACTED:url_password]@h`},
+		{`redis://u:pa",SECRET@h`, `redis://u:pa",SECRET@h`},
+		{`redis://u:pa":SECRET@h`, `redis://u:pa":SECRET@h`},
+	} {
+		if got := s.Sanitize(c.in); got != c.want {
+			t.Errorf("Sanitize(%q)\n got:  %q\n want: %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestSanitize_EscapedAmpersandInAURL: encoding/json writes "&" as \u0026, and
+// HTML as &amp;.
+func TestSanitize_EscapedAmpersandInAURL(t *testing.T) {
+	t.Parallel()
+	s := redact.NewDefaultSanitizer()
+	const tag = "[REDACTED:url_query_credential]"
+	logged, err := json.Marshal(map[string]string{"url": "https://h/cb?state=x&code=SECRET&key=SECRET2&n=1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ in, want string }{
+		{string(logged), `{"url":"https://h/cb?state=x\u0026code=` + tag + `\u0026key=` + tag + `\u0026n=1"}`},
+		{`https://h/cb?state=x&amp;code=SECRET&amp;n=1`, `https://h/cb?state=x&amp;code=` + tag + `&amp;n=1`},
+		{`{\"url\":\"https://h/cb?code=SECRET\",\"n\":1}`, `{\"url\":\"https://h/cb?code=` + tag + `\",\"n\":1}`},
+		// Any other backslash is part of the value.
+		{`h?key=ab\cdSECRET x`, `h?key=` + tag + ` x`},
+		{`h?key=ab\u002bSECRET x`, `h?key=` + tag + ` x`},
+		{`h?key=ab\u1234SECRET x`, `h?key=` + tag + ` x`},
+		{`h?key=ab\u0416SECRET x`, `h?key=` + tag + ` x`},
+		{`h?key=ab\u00e9SECRET x`, `h?key=` + tag + ` x`},
+		{`h?key=ab\uSECRET x`, `h?key=` + tag + ` x`},
+		{`h?key=ab\\SECRET x`, `h?key=` + tag + ` x`},
+	} {
+		if got := s.Sanitize(c.in); got != c.want {
+			t.Errorf("Sanitize(%q)\n got:  %q\n want: %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestRuleNames pins the names of the built-in rules. The package promises to
+// keep them, so this list only grows.
+func TestRuleNames(t *testing.T) {
+	t.Parallel()
+	have := map[string]bool{}
+	for _, r := range append(redact.DefaultRules(), redact.CommonProviderRules()...) {
+		have[r.Name] = true
+	}
+	for _, name := range []string{
+		"pem_private_key", "authorization_header", "cookie_header", "url_password",
+		"password_field", "secret_field", "token_field", "api_key_field", "auth_field",
+		"url_query_credential", "jwt", "bearer_token",
+		"crlf_injection", "ansi_escape", "shell_variable", "shell_command",
+		"base64_secret", "hex_secret",
+		"github_pat", "github_oauth", "github_user", "github_server", "github_refresh",
+		"github_fine_grained_pat", "gitlab_pat", "openai_key", "aws_access_key_id",
+		"aws_secret_access_key", "slack_token",
+	} {
+		if !have[name] {
+			t.Errorf("no built-in rule is named %q", name)
 		}
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/deadpoets/secmem/redact"
 )
 
 // textMode marshals itself as text through a value receiver and has no
@@ -188,5 +190,58 @@ func TestHandler_ByteShapesAreText(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// onlyLogValue has no other method, so fmt would print its field.
+type onlyLogValue struct{ v string }
+
+func (onlyLogValue) LogValue() slog.Value { return slog.StringValue("hidden") }
+
+// TestHandler_NestedAttrsAndValues: slog's own types inside another value, as in
+// a logged slice of arguments, get the key check and the LogValue of what they
+// hold. Their String would show both.
+func TestHandler_NestedAttrsAndValues(t *testing.T) {
+	t.Parallel()
+	const secret = "plainval"
+	// "password=" is also what the Sanitizer looks for, hence its tag; "ssn" is not.
+	pw, ssn := slog.String("password", secret+" words"), slog.String("ssn", secret+" words")
+	lv := slog.Any("x", onlyLogValue{secret})
+	val := slog.AnyValue(onlyLogValue{secret})
+	group := slog.GroupValue(pw, lv)
+	var nilAttr *slog.Attr
+	var nilValue *slog.Value
+	for _, c := range []struct {
+		name  string
+		value any
+		want  []string
+	}{
+		{"attrs in a slice", []any{pw, lv, slog.Int("n", 7)}, []string{"[REDACTED:password_field]", "x=hidden", "n=7"}},
+		{"attrs in a struct field", struct{ A []slog.Attr }{[]slog.Attr{ssn, lv}}, []string{"ssn=[REDACTED:key]", "x=hidden"}},
+		{"an attr on its own", lv, []string{"x=hidden"}},
+		{"values in a map", map[string]slog.Value{"a": val, "g": group}, []string{"a:hidden", "[REDACTED:password_field]", "x=hidden"}},
+		{"pointers to attrs", []*slog.Attr{&pw, &lv, nilAttr}, []string{"[REDACTED:password_field]", "x=hidden", "<nil>"}},
+		{"pointers to values", []*slog.Value{&val, &group, nilValue}, []string{"hidden", "[REDACTED:password_field]", "<nil>"}},
+		{"a pointer to an attr on its own", &lv, []string{"x=hidden"}},
+		{"a pointer to an attr in a struct field", struct{ A *slog.Attr }{&ssn}, []string{"ssn=[REDACTED:key]"}},
+		{"a pointer to a value in a struct field", struct{ V *slog.Value }{&val}, []string{"V:hidden"}},
+		{"a count", []any{slog.Int("tokens", 5)}, []string{"tokens=5"}},
+		{"a key split over a group", []any{slog.Group("api", slog.String("key", secret))}, []string{"key=[REDACTED:key]"}},
+	} {
+		text, js, tbuf, jbuf := sinks(redact.WithSensitiveKeys("ssn"))
+		text.Info("m", "v", c.value)
+		js.Info("m", "v", c.value)
+		for sink, out := range map[string]string{"text": tbuf.String(), "json": jbuf.String()} {
+			if strings.Contains(out, secret) {
+				t.Errorf("%s: %s: the secret is in the log: %s", c.name, sink, out)
+			}
+			// The JSON handler writes "<nil>" with escapes.
+			out = strings.NewReplacer(`\u003c`, "<", `\u003e`, ">").Replace(out)
+			for _, w := range c.want {
+				if !strings.Contains(out, w) {
+					t.Errorf("%s: %s: want %q in %s", c.name, sink, w, out)
+				}
+			}
+		}
 	}
 }

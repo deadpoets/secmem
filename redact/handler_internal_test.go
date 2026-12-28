@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -24,7 +25,8 @@ func (b bigMarshaler) MarshalText() ([]byte, error) { return []byte(b.s), nil }
 func TestRender_CapBoundsASingleLargeValue(t *testing.T) {
 	t.Parallel()
 	h := NewHandler(nil, nil)
-	big := bytes.Repeat([]byte("x"), 4*renderCap)
+	// Words: of a single run of letters, the cut would leave nothing.
+	big := bytes.Repeat([]byte("x "), 2*renderCap)
 	type named string
 	type unexportedStr struct{ s string }
 	cases := map[string]any{
@@ -68,7 +70,7 @@ func TestRender_CapBoundsManyMembers(t *testing.T) {
 		"map with many keys":      m,
 		"map of small structs":    nested,
 		"slice of small structs":  make([]wide, n),
-		"one long map key":        map[string]int{string(bytes.Repeat([]byte("k"), 4*renderCap)): 1},
+		"one long map key":        map[string]int{string(bytes.Repeat([]byte("k "), 2*renderCap)): 1},
 		"slice of maps":           []map[string]int{m, m},
 		"struct holding the maps": struct{ M, N map[string]int }{m, m},
 	}
@@ -130,3 +132,37 @@ func (valueReceiverFormatter) Format(fmt.State, rune) {}
 type pointerReceiverStringer struct{}
 
 func (*pointerReceiverStringer) String() string { return "" }
+
+// TestRender_CutIsMarked: a rendering past the cap is cut as a message past
+// WithMaxLen is, with the marker and without the first part of a token.
+func TestRender_CutIsMarked(t *testing.T) {
+	t.Parallel()
+	token := strings.Repeat("Ab9", 16)
+	h := NewHandler(nil, NewSanitizer(DefaultRules(), WithMaxLen(0)))
+	words := func(n int) string { return strings.Repeat("x ", n/2) }
+	for name, v := range map[string]any{
+		"slice":    []string{words(renderCap-20) + token, "next"},
+		"bytes":    []byte(words(renderCap-20) + token),
+		"struct":   struct{ A, B string }{words(renderCap-20) + token, "next"},
+		"stringer": bigStringer{s: words(renderCap-20) + token},
+	} {
+		out := h.sanitizer.Sanitize(h.render(v, nil))
+		if !strings.HasSuffix(out, "x "+truncatedTag) {
+			t.Errorf("%s: ends in %q, want the text up to the token and the marker", name, out[len(out)-60:])
+		}
+	}
+
+	// What fits is left alone, to the last byte.
+	full := words(renderCap)
+	if out := h.render([]byte(full), nil); out != full {
+		t.Errorf("a value of the maximum size was changed: %d bytes, ends in %q", len(out), out[len(out)-60:])
+	}
+	if out, want := h.render([]byte(full+"y"), nil), full+truncatedTag; out != want {
+		t.Errorf("one byte more: ends in %q", out[len(out)-60:])
+	}
+	// The cut is inside a character.
+	split := "y" + strings.Repeat("é", renderCap/2)
+	if out, want := h.render([]byte(split), nil), split[:renderCap-1]+truncatedTag; out != want {
+		t.Errorf("cut in a character: ends in %q", out[len(out)-60:])
+	}
+}

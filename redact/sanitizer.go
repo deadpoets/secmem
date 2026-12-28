@@ -43,7 +43,10 @@
 //     (`map[Authorization:[Bearer x]]`, `map[Set-Cookie:[a=1 b=2]]`) and JSON an
 //     array. An opening quote or bracket that is never closed, and a private
 //     key header without its footer, take the rest of the text with them,
-//     because that is what a cut-off value looks like.
+//     because that is what a cut-off value looks like. Ordinary messages can
+//     lose text too: a parser's `unexpected token: [ at line 3, column 5` loses
+//     everything from the bracket on, and `--- PASS: TestFoo`,
+//     `auth: login failed` and `tokens: 12k used` lose the word after the colon.
 //
 //   - NOT covered, in text:
 //     a credential whose key and value are separated across two log
@@ -56,8 +59,10 @@
 //     a DSN with no scheme (`user:pw@tcp(db:3306)/x`), a printed
 //     [net/url.Userinfo], a token in the user-name place of a URL
 //     (`https://TOKEN@host`), and a URL password with an unescaped "/", "?" or
-//     "#" in it, which ends the part of the URL a password can be in, or with
-//     punctuation in it where the length limit cuts it;
+//     "#" in it, which ends the part of the URL a password can be in, with a
+//     double quote followed directly by ",", ":", "}" or "]", which is taken for
+//     the end of a JSON string, or with punctuation in it where the length limit
+//     cuts it;
 //     a secret embedded in prose with no key and no recognizable format; a
 //     low-entropy or short secret (fewer than 40 base64/hex characters) with
 //     no key; a long keyless token the entropy rules do not recognise,
@@ -79,13 +84,15 @@
 //
 // # What v1 freezes
 //
-// The Go API: names, signatures, and what the options do. NOT which strings
-// are redacted. A minor release may add rules, sensitive keys and token
-// formats, and may change a rule to catch more or to spare harmless text, so
-// the same input can give a different output after an upgrade. Do not parse
-// the output or compare it with a stored copy. A program that needs a fixed set
-// passes its own [Rule] list to [NewSanitizer], and its own keys to
-// [NewHandler] with [WithoutDefaultSensitiveKeys].
+// The Go API: names, signatures, and what the options do. Also the [Rule.Name]
+// of every built-in rule: a program can pick rules from [DefaultRules] and
+// [CommonProviderRules] by name. NOT which strings are redacted. A minor
+// release may add rules, sensitive keys and token formats, and may change a rule
+// to catch more or to spare harmless text, so the same input can give a
+// different output after an upgrade. Do not parse the output or compare it with
+// a stored copy. A program that needs a fixed set passes its own [Rule] list to
+// [NewSanitizer], and its own keys to [NewHandler] with
+// [WithoutDefaultSensitiveKeys].
 //
 // The package is stdlib-only and safe for concurrent use: a [Sanitizer] is
 // immutable after construction. [NewSanitizer] copies the rule and allowlist
@@ -124,7 +131,9 @@ const (
 
 // Rule is one sanitization rule: a regex whose matches are replaced by a tag.
 type Rule struct {
-	// Name is a stable identifier, surfaced in the default tag (e.g. "github_pat").
+	// Name identifies the rule and is part of the default tag (e.g.
+	// "github_pat"). The names of the built-in rules are kept throughout v1;
+	// a minor release may add rules with new names.
 	Name string
 	// Category classifies why the rule exists.
 	Category Category
@@ -184,7 +193,9 @@ const truncatedTag = "[REDACTED:truncated]"
 // (letters, digits and "-._~+/"), the start of that run is dropped too: the rules
 // recognise a token by its length or its end, and would let half of one pass. The result is cut again the same way if replacement tags grew it
 // past n, so the output is never longer than n plus the marker. Zero or a
-// negative n disables truncation. The constructor default is 4096.
+// negative n disables truncation. The constructor default is 4096. Whatever n
+// is, [Handler] cuts the text it makes of a [log/slog.KindAny] value at 64 KiB,
+// in the same way.
 func WithMaxLen(n int) SanitizerOption {
 	return func(c *sanitizerConfig) { c.maxLen = n }
 }
@@ -269,8 +280,7 @@ func tokenByte(c byte) bool {
 		strings.IndexByte("-._~+/", c) >= 0
 }
 
-// truncate cuts m to maxLen bytes at a rune boundary, drops the token the cut
-// falls inside, if any, and appends the marker.
+// truncate cuts m to maxLen bytes with [cutText].
 // A string that is already a truncation result — it ends with the marker and
 // the text before it fits — is left alone, which is what keeps Sanitize
 // idempotent when the rune-boundary backup left the cut short of maxLen.
@@ -281,7 +291,13 @@ func (s *Sanitizer) truncate(m string) string {
 	if strings.HasSuffix(m, truncatedTag) && len(m)-len(truncatedTag) <= s.maxLen {
 		return m
 	}
-	cut := s.maxLen
+	return cutText(m, s.maxLen)
+}
+
+// cutText cuts m, which is longer than n bytes, to n bytes at a rune boundary,
+// drops the token the cut falls inside, if any, and appends the marker.
+func cutText(m string, n int) string {
+	cut := n
 	for cut > 0 && !utf8.RuneStart(m[cut]) {
 		cut--
 	}
@@ -482,6 +498,12 @@ const credValue = `(?:` + quotedValue + `|` + bracketedValue + `\S*|\S+)` //noli
 // number.
 const pluralValue = `(?:` + quotedValue + `|` + bracketedValue + `\S*|(?:[^\s0-9]|[0-9][0-9.,/+-]*[a-z_])\S*)`
 
+// jsonLiteral is a quoted key with null, true or false for a value. Unlike
+// credValue it stops at the punctuation after the literal: compact JSON has no
+// space there, and the fields that follow would go too. A value that only starts
+// like a literal is taken whole.
+const jsonLiteral = `\\?"` + credGap + `:` + credGap + `(?:null|true|false)(?:[^\s,}\]]\S*)?`
+
 // credRe builds the matcher for one key=value credential field. names is a
 // regex fragment for the key name(s), plurals one for their plural forms, or "";
 // both are applied case-insensitively.
@@ -492,9 +514,9 @@ const pluralValue = `(?:` + quotedValue + `|` + bracketedValue + `\S*|(?:[^\s0-9
 // that would otherwise fire inside ordinary words (pass, pwd, key, bearer)
 // carry their own wordStart guard.
 func credRe(names, plurals string) *regexp.Regexp {
-	expr := names + credSep + credValue
+	expr := names + `(?:` + jsonLiteral + `|` + credSep + credValue + `)`
 	if plurals != "" {
-		expr += `|` + plurals + credSep + pluralValue
+		expr += `|` + plurals + `(?:` + jsonLiteral + `|` + credSep + pluralValue + `)`
 	}
 	return regexp.MustCompile(`(?i)(?:` + expr + `)`)
 }
@@ -529,10 +551,19 @@ const (
 	authorizationNames = wordStart + `(?:proxy[_-])?authorization`
 	cookieNames        = wordStart + `(?:set[_-])?cookies?`
 
+	// cookiePair is one name=value. net/http quotes a value that has a space or a
+	// comma in it. What follows the closing quote is taken along.
+	cookiePair = `(?:[^\s;="]+=\\?"[^";]*"[^\s;]*|[^\s;]+)`
+
 	// authParam is one name=value of an Authorization scheme that has several,
 	// such as Digest.
 	authParam = `[a-z0-9_*-]+[ \t]*=[ \t]*(?:"(?:[^"\\]|(?s:\\.))*(?:"|\\?$)|[^\s,"]*)`
 )
+
+// queryValue is the value of a URL query parameter. A backslash belongs to it
+// unless it starts \u0026 or an escaped quote; the nested part spells out "not
+// u0026", for which RE2 has no shorter form.
+const queryValue = `(?:[^\s&#"'\\]|\\(?:[^\s&#"'u]|u(?:[^\s&#"'0]|0(?:[^\s&#"'0]|0(?:[^\s&#"'2]|2[^\s&#"'6])))))+`
 
 // ── Generic default rules (provider-agnostic) ────────────────────────────────
 
@@ -556,18 +587,20 @@ var (
 		`|[a-z0-9_-]+\s+` + authParam + `(?:\s*,\s*` + authParam + `)*\S*` +
 		`|(?:[a-z0-9_-]+\s+)?\S+)`)
 	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + credSep +
-		`(?:` + quotedValue + `|` + bracketedValue + `\S*|[^\s;]+(?:;\s*[^\s;]+)*)`)
+		`(?:` + quotedValue + `|` + bracketedValue + `\S*|` + cookiePair + `(?:;\s*` + cookiePair + `)*)`)
 	// userinfo password: scheme://user:PASSWORD@host. Group 1 (scheme, user
 	// and the colon) is re-emitted by the tag so the URL stays readable. The
 	// password goes to the last "@" of the authority, since one in the password
-	// may be unescaped, but not across a quote: that "@" is another JSON field's.
-	urlPasswordRe = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/?#@:]*:)(?:[^\s/?#"]+|[^\s/?#@]+)@`)
+	// may be unescaped, but not across a quote that ends a JSON string: that "@"
+	// is another field's.
+	urlPasswordRe = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/?#@:]*:)(?:[^\s/?#"]|"[^\s/?#@,:}\]])+"?@`)
 	// Query parameters that carry a credential; "code" is an OAuth
 	// authorization code, "key" a bare API key, "sig"/"signature" a signed
-	// URL's proof. Group 1 (separator and name) is re-emitted.
-	urlQueryRe = regexp.MustCompile(`(?i)([?&](?:code|token|access_token|id_token|refresh_token|` +
+	// URL's proof. Group 1 (separator and name) is re-emitted. encoding/json
+	// writes "&" as \u0026 and HTML as &amp;, so these separate too.
+	urlQueryRe = regexp.MustCompile(`(?i)((?:[?&]|\\u0026|&amp;)(?:code|token|access_token|id_token|refresh_token|` +
 		`client_secret|secret|password|passwd|pwd|api_key|apikey|key|sig|signature|` +
-		`x-amz-signature|x-amz-security-token|auth|authorization)=)[^\s&#"']+`)
+		`x-amz-signature|x-amz-security-token|auth|authorization)=)` + queryValue)
 
 	// Tier 1: key=value credential fields (high confidence). Built by credRe
 	// so the quoting rules stay identical across all of them.
