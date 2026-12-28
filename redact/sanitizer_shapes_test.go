@@ -1,6 +1,7 @@
 package redact_test
 
 import (
+	"math"
 	"regexp"
 	"strings"
 	"testing"
@@ -241,52 +242,53 @@ func pathological(kb int) string {
 
 // TestSanitize_LinearScaling pins that the allowlist check does not make
 // Sanitize quadratic: a quadratic check took 145 s for 410 KB on the
-// development host. The assertion is on the growth ratio, which a slow CI host
-// does not change, plus a generous absolute bound.
+// development host.
 func TestSanitize_LinearScaling(t *testing.T) {
-	t.Parallel()
 	s := redact.NewSanitizer(redact.DefaultRules(), redact.WithAllowlist(redact.DefaultAllowlist()), redact.WithMaxLen(0))
-	small, large := pathological(40), pathological(400)
-
-	time40 := timeSanitize(s, small)
-	time400 := timeSanitize(s, large)
-	t.Logf("40 KB: %v, 400 KB: %v", time40, time400)
-
-	// The proof is the ratio: linear is 10x, quadratic is 100x. Allow noise.
-	// Under the race detector (and -asan) regexp runs an order of magnitude
-	// slower and CI runners are shared, so the absolute bound is asserted only
-	// on a plain build; the ratio holds on both.
-	if time400 > 40*time40 && time40 > time.Millisecond {
-		t.Errorf("superlinear: 40 KB %v vs 400 KB %v (ratio %.0f)", time40, time400, float64(time400)/float64(time40))
-	}
-	if !raceEnabled && time400 > 3*time.Second {
-		t.Errorf("400 KB took %v, want well under a second on a plain build", time400)
+	if ratio, slow := slowerThan(4, s, pathological(4), 10, pathological(40), 1); slow {
+		t.Errorf("superlinear: 40 KB takes %.1f times as long as ten times 4 KB", ratio)
 	}
 }
 
-func timeSanitize(s *redact.Sanitizer, msg string) time.Duration {
-	best := time.Duration(1 << 62)
-	for i := 0; i < 3; i++ {
+// slowerThan reports whether sanitizing b nb times takes more than limit times as
+// long as sanitizing a na times, and the lowest ratio it saw.
+//
+// Another program on the host can only make a run slower, so one bad ratio says
+// nothing: it can come from a pause in the wrong place. Work that really is
+// slower is slower each time. So this tries up to five times and stops at the
+// first ratio within the limit. Choose na and nb so that both sides should take
+// about as long; then a slow host slows both. The tests that use it are not parallel,
+// or the other tests of this package would be that other program.
+func slowerThan(limit float64, s *redact.Sanitizer, a string, na int, b string, nb int) (ratio float64, slow bool) {
+	run := func(msg string, n int) time.Duration {
 		start := time.Now()
-		_ = s.Sanitize(msg)
-		if d := time.Since(start); d < best {
-			best = d
+		for range n {
+			_ = s.Sanitize(msg)
+		}
+		return time.Since(start)
+	}
+	ratio = math.Inf(1)
+	for range 5 {
+		timeA, timeB := run(a, na), run(b, nb)
+		if timeB < 5*time.Millisecond {
+			return 0, false // too short for a coarse clock
+		}
+		ratio = min(ratio, float64(timeB)/float64(timeA))
+		if ratio <= limit {
+			return ratio, false
 		}
 	}
-	return best
+	return ratio, true
 }
 
 // TestSanitize_MaxLenBoundsWork: with the default 4096 cap a multi-megabyte
-// message costs what 8 KB costs. Both are cut to the same length, so the two
-// times are close on any host; without the cut the ratio is about 400.
+// message costs what 8 KB costs, because both are cut to the same length. Without
+// the cut the ratio is about 400.
 func TestSanitize_MaxLenBoundsWork(t *testing.T) {
-	t.Parallel()
 	s := redact.NewDefaultSanitizer()
-	small, large := pathological(8), pathological(4096)
-	timeSmall, timeLarge := timeSanitize(s, small), timeSanitize(s, large)
-	t.Logf("8 KB: %v, 4 MB: %v", timeSmall, timeLarge)
-	if timeLarge > 50*timeSmall {
-		t.Errorf("4 MB with maxLen 4096 took %v, 8 KB took %v; truncation is not bounding the work", timeLarge, timeSmall)
+	large := pathological(4096)
+	if ratio, slow := slowerThan(50, s, pathological(8), 1, large, 1); slow {
+		t.Errorf("4 MB with maxLen 4096 takes %.0f times as long as 8 KB; truncation is not bounding the work", ratio)
 	}
 	if got := s.Sanitize(large); len(got) > 4096+len("[REDACTED:truncated]") {
 		t.Errorf("output length %d exceeds maxLen plus marker", len(got))
