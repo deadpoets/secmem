@@ -117,6 +117,11 @@ var errJanitorKeyCollision = errors.New("secmem: janitor key space exhausted (re
 // matters.
 var janitorWipeTestHook func() //nolint:gochecknoglobals // test seam, nil in production.
 
+// janitorRegisterTestHook, when non-nil, runs after a region is registered and
+// before its owner does anything more with it, with no lock held. It lets a test
+// put a wipe pass exactly there. Nil in production.
+var janitorRegisterTestHook func(key uint64) //nolint:gochecknoglobals // test seam, nil in production.
+
 // register records one live secret mapping and returns its janitor key.
 // canary may be the zero layout when the allocation has no armed slack;
 // sealCipher may be nil when the owner has no seal-cipher state (arenas).
@@ -127,6 +132,9 @@ var janitorWipeTestHook func() //nolint:gochecknoglobals // test seam, nil in pr
 // still owns the region and must release it.
 func (j *janitor) register(region secRegion, canary canaryLayout, mu *bufferRWLock, sealCipher, wiped *atomic.Bool) (uint64, error) {
 	key := nextJanitorKey.Add(1)
+	if hook := janitorRegisterTestHook; hook != nil {
+		defer hook(key) // deferred first, so it runs after the unlock
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if key == 0 {

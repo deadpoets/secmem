@@ -138,8 +138,8 @@ func TestCanary_DetectsOverflowOnDestroy(t *testing.T) {
 
 	// The overflow: one byte immediately past the buffer's usable bytes.
 	// cap(data) is the slack boundary; the write lands in canary territory.
-	base := uintptr(unsafe.Pointer(&buf.region.inner[0]))
-	corruptCanary(base + uintptr(cap(buf.data)))
+	base := uintptr(unsafe.Pointer(&buf.region().inner[0]))
+	corruptCanary(base + uintptr(cap(buf.data())))
 
 	err = buf.Destroy()
 	if !errors.Is(err, ErrCanaryViolation) {
@@ -266,10 +266,10 @@ func TestArena_DestroyDetectsTailViolation(t *testing.T) {
 
 	// Corrupt the first byte of the tail zone (after the last strip).
 	tailOff := a.count * a.stride
-	if tailOff >= len(a.region.inner) {
+	if tailOff >= len(a.region().inner) {
 		t.Skip("no tail slack on this configuration")
 	}
-	base := uintptr(unsafe.Pointer(&a.region.inner[0]))
+	base := uintptr(unsafe.Pointer(&a.region().inner[0]))
 	corruptCanary(base + uintptr(tailOff))
 
 	if err := a.Destroy(); !errors.Is(err, ErrCanaryViolation) {

@@ -164,16 +164,7 @@ func (k *sealKeyring) initWith(alloc func(int) (secRegion, []byte, allocInfo, er
 	}
 	// Registered before it is filled, like every buffer (see fillInitial), so
 	// there is no instant at which a live prekey is unreachable by the wipe.
-	lock.lock()
-	if _, err := rand.Read(region.inner[:sealPrekeyLen]); err != nil {
-		lock.unlock()
-		_ = emergencyJanitor.release(key, false)
-		return fmt.Errorf("secmem: seal prekey: %w", err)
-	}
-	lock.unlock()
-	// Read-only for its whole life: a stray write faults instead of silently
-	// re-keying every sealed buffer. The janitor's wipe lifts it.
-	if err := mprotectSecretMem(region, 1 /*PROT_READ*/); err != nil {
+	if err := fillPrekey(region, lock, wiped); err != nil {
 		_ = emergencyJanitor.release(key, false)
 		return fmt.Errorf("secmem: seal prekey: %w", err)
 	}
@@ -181,6 +172,34 @@ func (k *sealKeyring) initWith(alloc func(int) (secRegion, []byte, allocInfo, er
 	k.gen++
 	return nil
 }
+
+// fillPrekey writes a fresh prekey into a region the janitor already knows, and
+// makes it read-only for the rest of its life: a stray write then faults
+// instead of silently re-keying every sealed buffer. The janitor's wipe lifts
+// that again.
+//
+// Both steps are under the region's exclusive lock. A wipe makes the region
+// writable and then writes to it; a protection change without the lock could
+// land between the two, and the wipe would fault and end the process with the
+// other secrets unwiped. If a wipe took the region first this returns ErrWiped,
+// as fillInitial does. The caller releases the region on any error, after the
+// lock is free.
+func fillPrekey(region secRegion, lock *bufferRWLock, wiped *atomic.Bool) error {
+	lock.lock()
+	defer lock.unlock()
+	if wiped.Load() {
+		return ErrWiped
+	}
+	if _, err := rand.Read(region.inner[:sealPrekeyLen]); err != nil {
+		return err
+	}
+	return protectNewRegion(region, 1 /*PROT_READ*/)
+}
+
+// protectNewRegion is the protection change made while a registered region is
+// still being set up. A package var solely so a test can start a wipe at that
+// point; production always runs mprotectSecretMem.
+var protectNewRegion = mprotectSecretMem //nolint:gochecknoglobals // test seam.
 
 // sealPRFState is HMAC-SHA-512 with the key pads prepared once: (R ^ ipad)
 // with room for a message after it, (R ^ opad) with room for the inner
@@ -260,7 +279,7 @@ func (s *SecureBuffer) sealAuthenticate() error {
 	err := sealKeys.withPrekey(func(prekey []byte, gen uint64) error {
 		s.sealGen = gen
 		return ScrubErr(func() error {
-			sealComputeTag(&s.sealTag, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
+			sealComputeTag(&s.sealTag, prekey, s.janitorKey, &s.sealNonce, s.region().inner)
 			return nil
 		})
 	})
@@ -280,7 +299,7 @@ func (s *SecureBuffer) sealVerify() error {
 			return ErrWiped
 		}
 		return ScrubErr(func() error {
-			sealComputeTag(&want, prekey, s.janitorKey, &s.sealNonce, s.region.inner)
+			sealComputeTag(&want, prekey, s.janitorKey, &s.sealNonce, s.region().inner)
 			return nil
 		})
 	})

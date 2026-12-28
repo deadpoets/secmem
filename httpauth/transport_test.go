@@ -436,6 +436,38 @@ func portOf(t *testing.T, host string) string {
 	return host[i+1:]
 }
 
+// Outside ASCII, case does matter: the two spellings of sigma are two domains
+// in DNS, and the credential of one must not reach the other.
+func TestHosts_OnlyASCIILettersFold(t *testing.T) {
+	t.Parallel()
+	tok := newToken(t, []byte("tok"))
+	for _, tc := range []struct {
+		entry, url string
+		sent       bool
+	}{
+		{"βόλος.example", "https://βόλος.example/", true},
+		{"βόλος.EXAMPLE", "https://βόλος.example/", true},
+		{"βόλος.example", "https://βόλοσ.example/", false},
+		{"bücher.example", "https://BÜCHER.example/", false},
+	} {
+		var got []string
+		base := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			got = r.Header.Values("Authorization")
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+		})
+		if err := do(t, httpauth.NewBearer(tok, base, tc.entry), tc.url); err != nil {
+			t.Fatalf("%s: %v", tc.url, err)
+		}
+		if (len(got) == 1) != tc.sent {
+			t.Errorf("entry %s, request to %s: credential sent = %v, want %v", tc.entry, tc.url, len(got) == 1, tc.sent)
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 func TestHosts_PortIsPartOfTheMatch(t *testing.T) {
 	t.Parallel()
 	tok := newToken(t, []byte("tok"))

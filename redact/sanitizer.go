@@ -35,8 +35,11 @@
 //
 //   - Covered: the shapes above, in plain, quoted, JSON-escaped, `=>` and
 //     `%3D`-separated forms, under a single-quoted or bracketed key
-//     (`user[password]=`), and an Authorization value inside a printed or
-//     JSON-encoded header map (`map[Authorization:[Bearer x]]`). NOT
+//     (`user[password]=`), and with a value that is a bracketed list, as fmt
+//     prints a slice and a header map (`map[Authorization:[Bearer x]]`,
+//     `map[Set-Cookie:[a=1 b=2]]`) and JSON an array. An opening quote or
+//     bracket that is never closed takes the rest of the text with it, because
+//     that is what a cut-off value looks like. NOT
 //     covered: a credential whose key and value are separated across two
 //     log attributes (`"k", "password=", "v", "x"`);
 //     a secret embedded in prose with no key and no recognizable format; a
@@ -204,12 +207,17 @@ func (s *Sanitizer) truncate(m string) string {
 }
 
 // onePass applies the rules once, strips control characters, and truncates.
+// The rules do not see the truncation marker: a value that runs to the end of
+// the text would take it along, and the reader would not know of the cut.
 func (s *Sanitizer) onePass(message string) string {
-	result := message
+	result, truncated := strings.CutSuffix(message, truncatedTag)
 	for _, rule := range s.rules {
 		result = s.applyRule(result, rule)
 	}
 	result = stripNonPrintable(result)
+	if truncated {
+		result += truncatedTag
+	}
 	return s.truncate(result)
 }
 
@@ -358,15 +366,25 @@ func stripNonPrintable(s string) string {
 // "%3D"/"%3A", with whitespace on either side.
 const credSep = `(?:\\?"|'|\]|%5[dD])?\s*(?:=>|[=:]|%3[dDaA])\s*` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 
-// credValue is the value part. The alternation is ordered so a quoted literal
-// is consumed whole — a JSON-escaped one (\"...\") first, then a plain
-// double- or single-quoted one — before falling back to a run of
-// non-whitespace. \S+ stops at the first space, which is what used to leave
-// ` 2"` behind from password="hunter 2".
+// quotedValue is a quoted literal, consumed whole: a JSON-escaped one (\"...\")
+// first, then a plain double- or single-quoted one. The JSON-escaped form stops
+// at the first \" so that one value in an escaped JSON document does not swallow
+// every field after it.
 //
-// The escaped-quoted alternative stops at the first \" so that one value in
-// an escaped JSON document does not swallow every field after it.
-const credValue = `(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\S+)` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+// A quote that is not closed runs to the end of the text: the value was cut off.
+// It is also what keeps the rules linear. If the alternative failed there
+// instead, each key with an open quote would cost a scan to the end.
+const quotedValue = `\\"(?:[^"\\]|\\[^"])*(?:\\"|\\?$)|"(?:[^"\\]|(?s:\\.))*(?:"|\\?$)|'[^']*(?:'|$)`
+
+// bracketedValue is a list, as fmt prints a slice ([a b]) and JSON an array
+// (["a", "b"]), to the first "]", or to the end of the text without one.
+const bracketedValue = `\[[^\]]*(?:\]|$)`
+
+// credValue is the value part. The alternation is ordered so a quoted literal or
+// a list is consumed whole before falling back to a run of non-whitespace,
+// which stops at the first space and would leave ` 2"` behind from
+// password="hunter 2".
+const credValue = `(?:` + quotedValue + `|` + bracketedValue + `\S*|\S+)` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 
 // credRe builds the matcher for one key=value credential field. field is a
 // regex fragment for the key name(s); it is applied case-insensitively.
@@ -408,12 +426,11 @@ var (
 	// A bracketed value is consumed to its closing bracket: that is how fmt
 	// prints an http.Header (map[Authorization:[Bearer x]]) and how JSON
 	// encodes one (["Bearer x"]), and stopping at the first space there
-	// redacted the scheme and left the credential. The scheme may likewise
-	// follow an opening bracket or quote whose closer was cut off.
+	// redacted the scheme and left the credential.
 	authorizationRe = regexp.MustCompile(`(?i)(?:\b|_)(?:proxy[_-])?authorization` + credSep +
-		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\[[^\]]*\]|(?:[\["']*[a-z0-9_-]+\s+)?\S+)`)
+		`(?:` + quotedValue + `|` + bracketedValue + `|(?:[a-z0-9_-]+\s+)?\S+)`)
 	cookieRe = regexp.MustCompile(`(?i)(?:\b|_)(?:set[_-])?cookies?` + credSep +
-		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;]+(?:;\s*[^\s;]+)*)`)
+		`(?:` + quotedValue + `|` + bracketedValue + `\S*|[^\s;]+(?:;\s*[^\s;]+)*)`)
 	// userinfo password: scheme://user:PASSWORD@host. Group 1 (scheme, user
 	// and the colon) is re-emitted by the tag so the URL stays readable.
 	urlPasswordRe = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/?#@:]*:)[^\s/?#@]+@`)

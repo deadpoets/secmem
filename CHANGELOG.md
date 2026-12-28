@@ -13,6 +13,48 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
+## [0.8.5] - 2026-12-28
+
+A maintenance release from the `release/v0.8` branch: the fixes below, on top
+of 0.8.4. Every program should take it.
+
+### Fixed
+
+- **`reflect.DeepEqual` on two values that hold equal secrets no longer kills
+  the process.** It read past the secret into a guard page, which is a fatal
+  error that `recover` does not catch. Comparing an old and a new configuration
+  was enough, and it happened only when the secret had not changed. Two sealed
+  buffers, and test libraries that dump values with reflection, crashed in the
+  same way. `DeepEqual` now compares identity: two buffers are different even
+  with equal contents. Use `ConstantTimeEqual` to compare secrets.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.6`.
+- **Printing a struct that holds a `SecureBuffer`, `SecureArena` or `ArenaSlot`
+  by value in an unexported field with `%s` or `%q` no longer crashes.** On a
+  platform without secure memory, with `WithInsecureFallback`, it printed the
+  secret.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.6`.
+- **`WipeAllSecrets`, and so the termination handler, could crash the process**
+  if it ran at the moment another goroutine made the first `Seal` of the
+  process, or the first after a wipe. Secrets it had not reached yet stayed
+  unwiped. The page protection is now changed under the region's lock. If the
+  wipe came first, `Seal` returns `ErrWiped`.
+  Affected: `0.8.0` to `0.8.4`, and `1.0.0-rc.1` to `rc.6`.
+- **`redact` left part of a credential in the text** when the value was a list,
+  such as two cookies in a printed `http.Header` or a JSON array: only the first
+  one was removed. The same happened to a value of several words whose closing
+  quote or bracket was cut off. An opening quote or bracket after a credential
+  key that is never closed now takes the rest of the text with it. The marker
+  `[REDACTED:truncated]` stays at the end of a cut message.
+  Affected: every release before this one, and `1.0.0-rc.1` to `rc.6`.
+- **`redact`: open brackets after `Authorization:` cost time in the square of
+  the length** with `WithMaxLen(0)`.
+- **`httpauth` could send the credential to a host that was not listed**, if a
+  listed name has letters outside ASCII. Two Greek names that differ only in the
+  form of the letter sigma are two domains, and `Hosts` took them for one. Now
+  only the letters A to Z match in either case; list a name with other letters
+  as the URL spells it, or in its `xn--` form.
+  Affected: every release with `httpauth`, up to `0.8.4` and `1.0.0-rc.6`.
+
 ## [0.8.4] - 2026-12-27
 
 A maintenance release from the `release/v0.8` branch: the one fix below, on
