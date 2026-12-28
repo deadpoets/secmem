@@ -545,7 +545,7 @@ func (s *SecureBuffer) MappedLen() int {
 // or a wrapped OS error if the protection could not be changed.
 func (s *SecureBuffer) ReadOnly() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.ReadOnly: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.ReadOnly: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.ReadOnly: %w", ErrDestroyed)
@@ -579,7 +579,7 @@ func (s *SecureBuffer) ReadOnly() error {
 // [SecureBuffer.ReadOnly].
 func (s *SecureBuffer) ReadWrite() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.ReadWrite: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.ReadWrite: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.ReadWrite: %w", ErrDestroyed)
@@ -666,7 +666,7 @@ func (s *SecureBuffer) ReadWrite() error {
 // the Seal; Unseal then returns [ErrWiped].
 func (s *SecureBuffer) Seal() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.Seal: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.Seal: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Seal: %w", ErrDestroyed)
@@ -780,7 +780,7 @@ func (s *SecureBuffer) reapplyReadOnly() {
 // [WipeAllSecrets] has wiped the buffer, or the prekey it needs.
 func (s *SecureBuffer) Unseal() error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.Unseal: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.Unseal: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Unseal: %w", ErrDestroyed)
@@ -879,7 +879,7 @@ func (s *SecureBuffer) IsSealed() bool {
 // [ErrReadOnly] while read-only, and [ErrDestroyed] or [ErrWiped] afterwards.
 func (s *SecureBuffer) Truncate(n int) error {
 	if s == nil {
-		return errors.New("secmem.SecureBuffer.Truncate: nil receiver")
+		return fmt.Errorf("secmem.SecureBuffer.Truncate: nil receiver: %w", ErrDestroyed)
 	}
 	if s.bufferState == nil {
 		return fmt.Errorf("secmem.SecureBuffer.Truncate: %w", ErrDestroyed)

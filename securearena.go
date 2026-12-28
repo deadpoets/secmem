@@ -648,7 +648,7 @@ func (a *SecureArena) SlotSize() int {
 // [ErrDestroyed] after Destroy.
 func (a *SecureArena) ReadOnly() error {
 	if a == nil {
-		return errors.New("secmem.SecureArena.ReadOnly: nil receiver")
+		return fmt.Errorf("secmem.SecureArena.ReadOnly: nil receiver: %w", ErrDestroyed)
 	}
 	if a.arenaState == nil {
 		return fmt.Errorf("secmem.SecureArena.ReadOnly: %w", ErrDestroyed)
@@ -678,7 +678,7 @@ func (a *SecureArena) ReadOnly() error {
 // [ErrDestroyed] after Destroy.
 func (a *SecureArena) ReadWrite() error {
 	if a == nil {
-		return errors.New("secmem.SecureArena.ReadWrite: nil receiver")
+		return fmt.Errorf("secmem.SecureArena.ReadWrite: nil receiver: %w", ErrDestroyed)
 	}
 	if a.arenaState == nil {
 		return fmt.Errorf("secmem.SecureArena.ReadWrite: %w", ErrDestroyed)
