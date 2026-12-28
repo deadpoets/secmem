@@ -6,9 +6,14 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"errors"
+	"log/slog"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // These tests pin wipeRSAFIPSKey to the current toolchain, the way
@@ -260,4 +265,64 @@ func TestRSASigner_WipeFailureIsAnError(t *testing.T) {
 		s.Destroy()
 		t.Fatal("NewRSASigner reported success although the wipe failed")
 	}
+}
+
+// TestGenerateRSASigner_WipeFailureReleasesBuffer: when only the wipe of the
+// heap key fails, the locked copy already made is destroyed and not left to the
+// garbage collector. The core warns about a buffer it has to clean up, and that
+// is what is looked for. Must not call t.Parallel(): it swaps a package var and
+// the default logger.
+func TestGenerateRSASigner_WipeFailureReleasesBuffer(t *testing.T) {
+	collect := func() { // cleanups run on their own goroutine after a collection
+		for range 5 {
+			runtime.GC()
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	collect() // buffers that earlier tests left behind
+
+	logged := &lockedLog{}
+	oldLog := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
+	defer slog.SetDefault(oldLog)
+
+	orig := wipeRSAPrivateKey
+	wipeRSAPrivateKey = func(key *rsa.PrivateKey) error {
+		_ = orig(key)
+		return errWipeSimulated
+	}
+	defer func() { wipeRSAPrivateKey = orig }()
+
+	s, err := GenerateRSASigner(2048, AllowHeapTransients())
+	if err == nil {
+		s.Destroy()
+		t.Fatal("GenerateRSASigner reported success although the wipe failed")
+	}
+	if !errors.Is(err, errWipeSimulated) {
+		t.Fatalf("got %v, want the wipe failure", err)
+	}
+	skipIfLockRefused(t, err) // refused as well: there was no buffer to release
+	collect()
+	if out := logged.String(); strings.Contains(out, "finalized without explicit Destroy") {
+		t.Errorf("the key's buffer was left to the garbage collector:\n%s", out)
+	}
+}
+
+// lockedLog is a log destination the cleanup goroutine may write to while the
+// test reads it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
