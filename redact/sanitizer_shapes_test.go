@@ -98,8 +98,8 @@ func TestSanitize_BracketedHeaderDoesNotSwallowSiblings(t *testing.T) {
 	}
 }
 
-// TestSanitize_PEMWithoutFooter: a block cut off before its footer still has
-// its header tagged, and the body lines fall to the entropy rule.
+// TestSanitize_PEMWithoutFooter: a block cut off before its footer is replaced
+// to the end of the text.
 func TestSanitize_PEMWithoutFooter(t *testing.T) {
 	t.Parallel()
 	in := "-----BEGIN EC PRIVATE KEY-----\n" + pemBody + "\n" + pemBody

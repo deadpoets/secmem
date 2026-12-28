@@ -41,8 +41,9 @@
 //     (`user[password]=`), with terminal colour codes around the key, and with
 //     a value that is a bracketed list, as fmt prints a slice and a header map
 //     (`map[Authorization:[Bearer x]]`, `map[Set-Cookie:[a=1 b=2]]`) and JSON an
-//     array. An opening quote or bracket that is never closed takes the rest of
-//     the text with it, because that is what a cut-off value looks like.
+//     array. An opening quote or bracket that is never closed, and a private
+//     key header without its footer, take the rest of the text with them,
+//     because that is what a cut-off value looks like.
 //
 //   - NOT covered, in text:
 //     a credential whose key and value are separated across two log
@@ -538,11 +539,11 @@ const (
 var (
 	// Tier 0: a PEM private-key block, header through footer, as one match.
 	// This must run before the CRLF rule, which would break up the block and
-	// leave only its header line to match. A block whose footer is missing
-	// (cut off by truncation) still has its header tagged, and the body lines
-	// are left to the entropy rules.
+	// leave only its header line to match. A block without a footer was
+	// cut off, and takes the rest of the text. That also keeps the rule linear:
+	// a header is never searched past for a footer that is not there.
 	// PGP's armour adds the word BLOCK.
-	pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)?`)
+	pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)`)
 
 	// Tier 1: header and URL forms. The Authorization value is "<scheme>
 	// <credential>", so both words are consumed, or "<scheme> name=value, ..."

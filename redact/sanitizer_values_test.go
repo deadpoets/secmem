@@ -67,6 +67,7 @@ func TestSanitize_WholeValue(t *testing.T) {
 		{"plural, value starts with digits", "tokens=5f3a tokens=1234-abcd", []string{"5f3a", "1234", "abcd"}},
 		{"suffixes", "password_confirmation=P1 passwordConfirm=P2 DB_PASSWORD_PROD=P3 password2=P4 API_KEY_OLD=P5", []string{"P1", "P2", "P3", "P4", "P5"}},
 		{"encryption", "encryption_key=P1", []string{"P1"}},
+		{"PEM cut off before its footer", "-----BEGIN PRIVATE KEY-----\nshortbody\nlastline", []string{"shortbody", "lastline"}},
 		{"PGP armour", "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nshortbody\n-----END PGP PRIVATE KEY BLOCK-----", []string{"shortbody"}},
 	} {
 		got := s.Sanitize(c.in)
@@ -178,6 +179,7 @@ func TestSanitize_LinearOnOpenValues(t *testing.T) {
 		`password=["a\" `, `password="a\" `, `password=\"a `, `password=\"a" `, "password='a ",
 		"password \x1b[0m", "\x1b[", "tokens=1,", `Authorization: Digest a="b `,
 		"Authorization: Digest a=b, ", "Cookie: a; ", "http://a:b@", `http://a:"b@`,
+		"-----BEGIN PRIVATE KEY----- ",
 	} {
 		timeSmall := timeSanitize(s, strings.Repeat(unit, 2<<10/len(unit)))
 		timeLarge := timeSanitize(s, strings.Repeat(unit, 20<<10/len(unit)))
