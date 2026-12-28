@@ -3,9 +3,9 @@ name: CI
 # Three published Go modules live in this repo: the core (repo root),
 # secmem-crypto/, and the secmem-lint analyzer. Go's ./... pattern does not
 # cross module boundaries, so the library jobs run their steps once per
-# library module — job names stay stable for branch protection. secmem-lint
-# has its own job, which also dogfoods the analyzer over the two library
-# modules.
+# library module — job names stay stable, because branch protection and the
+# ruleset on main both name them. secmem-lint has its own job, which also
+# dogfoods the analyzer over the two library modules.
 #
 # secmem-crypto's go.mod requires the released secmem tag (no replace directive,
 # so the module is consumable outside this checkout). In-repo, every Go job runs
@@ -408,7 +408,12 @@ jobs:
   # job checks it on every PR, with GOWORK=off and no go.work written, so the
   # module is built and tested exactly as a consumer would build it.
   # secmem-lint has no in-repo dependency, and is included so that stays true
-  # by test rather than by memory.
+  # by test rather than by memory. A replace directive would make this job test
+  # something nobody downloads, since a consumer's build ignores it.
+  #
+  # The one required check that is not in the ruleset, so it does not bind the
+  # maintainer's merges: when the published core is what is broken, only a core
+  # release can turn it green. release.sh makes the same exception.
   released-deps:
     runs-on: ubuntu-latest
     env:
@@ -418,6 +423,12 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ env.GO_VERSION }}
+      - name: no replace directive in a published module
+        run: |
+          for m in . secmem-crypto secmem-lint; do
+            mod=$(cd "$m" && go mod edit -json)
+            jq -e '.Replace == null' <<<"$mod" >/dev/null || { echo "::error::$m/go.mod has a replace directive"; exit 1; }
+          done
       - name: secmem-crypto against the released core tag
         working-directory: secmem-crypto
         run: |
@@ -688,6 +699,10 @@ jobs:
         working-directory: secmem-crypto
       - run: govulncheck ./...
         working-directory: secmem-lint
+      - run: govulncheck ./...
+        working-directory: examples
+        env:
+          GOWORK: "off" # not in the workspace
 
   # gitleaks over every commit reachable from HEAD. For a pull request HEAD is
   # the merge commit, so that is main's history plus all of the branch, however
