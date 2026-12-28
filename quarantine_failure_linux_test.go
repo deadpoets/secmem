@@ -21,7 +21,7 @@ import (
 // and a page planted at its base, standing in for the other thread — and the
 // planted page has to survive Destroy.
 func TestQuarantine_FailedReplaceLeavesTheRangeAlone(t *testing.T) {
-	if !platformHasSecureMemory || !quarantineInForce() {
+	if !platformHasSecureMemory || !quarantineAdmits(0) {
 		t.Skip("the quarantine is not in force here")
 	}
 	buf, err := NewBuffer([]byte("quarantine replace failure"))

@@ -159,8 +159,9 @@ type Capabilities struct {
 	// next allocation. Implemented on Linux and Windows; bounded by
 	// [SetQuarantineLimits], and false when those limits are zero: unlike
 	// the allocation facts above, it reflects the limits at the time of the
-	// call. Like GuardPages it is a memory-safety bug-catcher, not a secrecy
-	// mechanism.
+	// call. Also false for a region too large for [QuarantineLimits].Bytes to
+	// hold, which is unmapped at once. Like GuardPages it is a memory-safety
+	// bug-catcher, not a secrecy mechanism.
 	DestroyQuarantine bool
 
 	// ProbeErr is set only in a report from [Probe], and only when the
@@ -192,6 +193,11 @@ type allocInfo struct {
 	// Capabilities reads.
 	unauthenticatedSeal bool
 
+	// reserved is the size of the whole reservation, guard pages included. Set
+	// by whoever calls the allocator; the quarantine's byte limit is compared
+	// with it.
+	reserved uint64
+
 	// closedAtRest is not the allocator's to report: newSecureBuffer sets it
 	// when the buffer was built with WithClosedAtRest.
 	closedAtRest bool
@@ -221,7 +227,7 @@ func capsFromAlloc(info allocInfo) Capabilities {
 
 		UnauthenticatedSeal: info.unauthenticatedSeal,
 		ClosedAtRest:        info.closedAtRest,
-		DestroyQuarantine:   info.guardPages && quarantineInForce(),
+		DestroyQuarantine:   info.guardPages && quarantineAdmits(info.reserved),
 	}
 }
 
@@ -259,6 +265,7 @@ func probeWith(alloc func(int) (secRegion, []byte, allocInfo, error)) Capabiliti
 		c.ProbeErr = err
 		return c
 	}
+	info.reserved = uint64(len(region.outer))
 	secureWipeSlice(region.inner)
 	_ = freeSecretMem(region)
 	return capsFromAlloc(info)
@@ -414,9 +421,9 @@ func (c Capabilities) String() string {
 // per-call and fall through to mmap+mlock; this reflects what happened).
 //
 // The allocation facts are fixed at construction and remain valid after
-// Destroy. DestroyQuarantine and AsyncPreemptSuppressed are process-wide and
-// reflect the moment of the call: the first follows [SetQuarantineLimits],
-// the second turns false if suppression has failed.
+// Destroy. DestroyQuarantine and AsyncPreemptSuppressed reflect the moment of
+// the call: the first follows [SetQuarantineLimits], the second is process-wide
+// and turns false if suppression has failed.
 //
 // A nil receiver reports every per-allocation field false; the process-wide
 // fields are reported as for any other buffer.
@@ -431,8 +438,8 @@ func (s *SecureBuffer) Capabilities() Capabilities {
 // shares the slab's single allocation, so one report covers them all.
 //
 // The allocation facts are fixed at construction and remain valid after
-// Destroy. DestroyQuarantine and AsyncPreemptSuppressed are process-wide and
-// reflect the moment of the call, as for [SecureBuffer.Capabilities].
+// Destroy. DestroyQuarantine and AsyncPreemptSuppressed reflect the moment of
+// the call, as for [SecureBuffer.Capabilities].
 //
 // A nil receiver reports every per-allocation field false; the process-wide
 // fields are reported as for any other arena.

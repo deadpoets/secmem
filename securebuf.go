@@ -315,6 +315,7 @@ func (s *SecureBuffer) fillInitial(raw []byte) error {
 // copy after registering, see fillInitial — so the wipe is belt and braces.
 func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg config) (*SecureBuffer, error) {
 	backing.unauthenticatedSeal = cfg.unauthenticatedSeal
+	backing.reserved = uint64(len(region.outer))
 	st := &bufferState{
 		dataRef:    hideBytes(data),
 		regionRef:  hideRegion(region),

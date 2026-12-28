@@ -82,14 +82,16 @@ type quarantine struct {
 //nolint:gochecknoglobals // process-wide, like the janitor it sits behind.
 var destroyQuarantine = &quarantine{limits: DefaultQuarantineLimits()}
 
-// quarantineInForce reports whether a destroyed region would be held now.
-func quarantineInForce() bool {
+// quarantineAdmits reports whether a destroyed region that reserves size bytes,
+// guard pages included, would be held under the limits of this moment.
+func quarantineAdmits(size uint64) bool {
 	if !quarantineSupported {
 		return false
 	}
 	destroyQuarantine.mu.Lock()
 	defer destroyQuarantine.mu.Unlock()
-	return destroyQuarantine.limits.Regions > 0 && destroyQuarantine.limits.Bytes > 0
+	l := destroyQuarantine.limits
+	return l.Regions > 0 && l.Bytes > 0 && size <= l.Bytes
 }
 
 // retireSecretMem ends the life of a region whose contents have been wiped:
@@ -99,16 +101,8 @@ func quarantineInForce() bool {
 // The caller holds the region's exclusive lock. The quarantine lock is a leaf:
 // nothing is acquired while it is held, so there is no ordering to get wrong.
 func retireSecretMem(region secRegion) error {
-	if !quarantineSupported || len(region.outer) == 0 {
-		return freeSecretMem(region)
-	}
-	q := destroyQuarantine
 	size := uint64(len(region.outer))
-
-	q.mu.Lock()
-	admit := q.limits.Regions > 0 && size <= q.limits.Bytes
-	q.mu.Unlock()
-	if !admit {
+	if size == 0 || !quarantineAdmits(size) {
 		return freeSecretMem(region)
 	}
 	if err := quarantineSecretMem(region); err != nil {
@@ -126,6 +120,7 @@ func retireSecretMem(region secRegion) error {
 		return freeSecretMem(region)
 	}
 
+	q := destroyQuarantine
 	q.mu.Lock()
 	q.held = append(q.held, region.outer)
 	q.bytes += size

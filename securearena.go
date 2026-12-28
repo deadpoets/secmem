@@ -415,6 +415,7 @@ func NewArena(slotSize, count int, opts ...Option) (*SecureArena, error) {
 	// Arm the canary strips (one after each slot) and the page-rounding tail.
 	// The SAME descriptor is handed to the janitor below, so the ranges armed
 	// here and the ranges verified before the wipe cannot drift apart.
+	info.reserved = uint64(len(region.outer))
 	canary := arenaCanary(stride, slotSize, count, len(region.inner))
 	if err := canary.arm(region.inner); err != nil {
 		_ = freeSecretMem(region) // nothing secret written yet
