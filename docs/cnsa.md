@@ -27,7 +27,8 @@ advice.
 ## What is on the list
 
 The suite is ML-DSA-87, ML-KEM-1024, SHA-384, SHA-512, AES-256, LMS and XMSS
-([NSA advisory](#sources), table I). As a hash of its own, SHA-3 is allowed only inside hardware.
+([NSA advisory](#sources), table I). As a hash of its
+own, SHA-3 is allowed only inside hardware.
 
 | For | In CNSA 2.0 | In `secmem-crypto` |
 |---|---|---|
@@ -91,7 +92,21 @@ It does not see everything. It says nothing about:
 - a function that is passed as a value and not called;
 - calls to Go's own packages, such as `crypto/ed25519`, and TLS and SSH settings.
 
-It does not report `PKCS8PBKDF2SHA512`. No findings does not mean that a system meets
+Nothing refuses a key at run time either: secmem has no switch that allows only CNSA 2.0.
+A key file can hold any kind of key, so check what the parser returned:
+
+```go
+signer, err := secmemcrypto.ParsePrivateKey(data)
+if err != nil {
+    return err
+}
+key, ok := signer.(*secmemcrypto.MLDSASigner)
+if !ok || key.Parameters() != mldsa.MLDSA87() {
+    return errors.Join(errors.New("not an ML-DSA-87 key"), signer.Destroy())
+}
+```
+
+The linter does not report `PKCS8PBKDF2SHA512`. No findings does not mean that a system meets
 the NSA's requirements.
 
 ## Ed25519 and X25519 stay

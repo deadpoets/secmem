@@ -5,7 +5,7 @@ These mistakes compile, look fine, and defeat the protection.
 not catch every shape, and its README lists the ones it does.
 
 Each entry is the mistake, why it defeats the protection, and the correct
-form. The code is for `v1.0.0-rc.6`; `v0.8` [differs in some
+form. The code is for `v1.0.0-rc.7`; `v0.8` [differs in some
 places](upgrading-to-v1.md).
 
 ## 1. Letting the secret slice escape the borrow

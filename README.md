@@ -79,11 +79,11 @@ go get github.com/deadpoets/secmem
 `v1.0.0` release candidate has to be asked for by version:
 
 ```sh
-go get github.com/deadpoets/secmem@v1.0.0-rc.6
+go get github.com/deadpoets/secmem@v1.0.0-rc.7
 ```
 
 **These documents describe the `main` branch.** Their examples compile against
-`v1.0.0-rc.6` unless they say otherwise. What you may have installed differs:
+`v1.0.0-rc.7` unless they say otherwise. What you may have installed differs:
 
 - **On `v0.8`, always name the hosts in the `httpauth` constructors.** With none, the
   credential goes to every host the client contacts, including one a redirect points to.

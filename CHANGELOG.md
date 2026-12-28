@@ -75,11 +75,23 @@ These could end the process or refuse to work, and exposed nothing:
 
 ## [Unreleased]
 
-Fixes from an audit of the whole library, and from the first outside users. The
-first group can change what a program that upgrades sees. Four of the fixes are also
-in 0.8.5: the ones for `reflect.DeepEqual` and `%s`, for `WipeAllSecrets` during the
-first `Seal`, for `redact` on lists and cut values, and for `httpauth` and the Greek
-sigma.
+## [1.0.0-rc.7] - 2026-12-28
+
+The seventh release candidate for 1.0: fixes from an audit of the whole library, and
+from the first outside users. Everything under "Changed" can alter what a program sees
+when it upgrades from rc.6. Check these first:
+
+- `==` on two `Secret` values, and a `Secret` as a map key, no longer compile.
+- `HardenProcess` returns an error on macOS and on other systems where it does nothing.
+- `CopyIn` refuses input that does not fit, where it stored a part.
+- `SetQuarantineLimits(QuarantineLimits{})` no longer turns the quarantine off.
+- `httpauth.WithHosts` refuses several hosts in one string.
+
+Four of the fixes are also in 0.8.5: the ones for `reflect.DeepEqual` and `%s`, for
+`WipeAllSecrets` during the first `Seal`, for `redact` on lists and cut values, and for
+`httpauth` and the Greek sigma. A pre-release is never selected by `go get` on its own;
+ask for `@v1.0.0-rc.7` to try it. To come from `v0.8`, read
+[docs/upgrading-to-v1.md](docs/upgrading-to-v1.md).
 
 ### Changed
 
@@ -296,6 +308,9 @@ sigma.
 
 ### Documentation
 
+- **[docs/upgrading-to-v1.md](docs/upgrading-to-v1.md)**: how to move a program from
+  `v0.8` to `v1`, with the changes the compiler does not show first.
+- The README says what version 1 promises, and what it does not.
 - **[docs/cnsa.md](docs/cnsa.md)**: which algorithms of `secmem-crypto` are in the
   NSA's CNSA 2.0 suite, which are not, and what secmem does not claim.
 - [docs/adoption.md](docs/adoption.md) has the measured number of locked buffers and
@@ -328,6 +343,12 @@ sigma.
 - `redact`: the package documentation names what some ordinary messages lose, such as
   the position in `unexpected token: [ at line 3`. `WithoutDefaultSensitiveKeys` says
   that adding the default keys back is not the same as keeping them.
+- [docs/pitfalls.md](docs/pitfalls.md): passing a borrowed slice to `NewBuffer` or
+  `NewSecret` wipes the buffer it came from; a deferred `SecureWipe(x)` before an
+  `append` to `x` wipes nothing; `==` on two `Secret` values.
+- [docs/adoption.md](docs/adoption.md): how to refuse a key that would not be in
+  `memfd_secret` memory.
+- [SECURITY.md](SECURITY.md) says that not every fix is backported to `v0.8`.
 
 ### Repository
 
@@ -335,7 +356,9 @@ sigma.
   that does not continue its branch's history, a commit whose CI is not green, a
   `replace` directive, an undated changelog entry, and a dependency floor older than
   the newest tag. It builds and tests an export of the commit, and tags exactly that
-  commit.
+  commit. It also refuses a final core release whose README or SECURITY.md speaks of a
+  release candidate, asks `gorelease` about the version number after a stable v1
+  release, and warns when the changelog's date is not today. `release-test.sh` tests it.
 - **CI notices a proof that disappeared.** Jobs that select tests by name now list
   the tests that must pass, and a test that never finishes is an error.
 - **CI and `release.sh` no longer take a test result from the cache.** The runners
@@ -2286,7 +2309,8 @@ First tagged release of the core `secmem` module.
   itself a `go vet` copylocks violation) a dereferenced value.
 
 [0.8.0]: https://github.com/deadpoets/secmem/compare/v0.7.0...v0.8.0
-[Unreleased]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.6...HEAD
+[Unreleased]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.7...HEAD
+[1.0.0-rc.7]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.6...v1.0.0-rc.7
 [1.0.0-rc.6]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.5...v1.0.0-rc.6
 [1.0.0-rc.5]: https://github.com/deadpoets/secmem/compare/v1.0.0-rc.4...v1.0.0-rc.5
 [0.8.4]: https://github.com/deadpoets/secmem/compare/v0.8.3...v0.8.4
