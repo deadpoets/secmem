@@ -213,6 +213,9 @@ func TestSanitize_CompactJSONKeepsTheOtherFields(t *testing.T) {
 		{`{"password":false,"n":1}`, `{"[REDACTED:password_field],"n":1}`},
 		{`{\"secret\":null,\"n\":1}`, `{\"[REDACTED:secret_field],\"n\":1}`},
 		{`[{"api_key":null},{"n":1}]`, `[{"[REDACTED:api_key_field]},{"n":1}]`},
+		{`{"Authorization":null,"status":500}`, `{"[REDACTED:authorization_header],"status":500}`},
+		{`{"cookie":null,"status":500}`, `{"[REDACTED:cookie_header],"status":500}`},
+		{`{"set_cookie":false,"status":500}`, `{"[REDACTED:cookie_header],"status":500}`},
 		// Only as a whole value.
 		{`"password":true-SECRET n=1`, `"[REDACTED:password_field] n=1`},
 		{`"password":nullSECRET n=1`, `"[REDACTED:password_field] n=1`},
@@ -235,6 +238,8 @@ func TestSanitize_QuoteInAURLPassword(t *testing.T) {
 		{`{"u":"redis://u:pa\"@h"}`, `{"u":"redis://u:[REDACTED:url_password]@h"}`},
 		{`redis://u:"SEC"RET"@h`, `redis://u:[REDACTED:url_password]@h`},
 		{`redis://u:SEC@"RET@h`, `redis://u:[REDACTED:url_password]@h`},
+		{`redis://u:"@SECRET@h/0`, `redis://u:[REDACTED:url_password]@h/0`},
+		{`redis://u:"@h/0`, `redis://u:[REDACTED:url_password]@h/0`},
 		{`redis://u:pa",SECRET@h`, `redis://u:pa",SECRET@h`},
 		{`redis://u:pa":SECRET@h`, `redis://u:pa":SECRET@h`},
 	} {

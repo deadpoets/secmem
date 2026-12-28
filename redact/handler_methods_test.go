@@ -198,6 +198,31 @@ type onlyLogValue struct{ v string }
 
 func (onlyLogValue) LogValue() slog.Value { return slog.StringValue("hidden") }
 
+type panicLogValue struct{}
+
+func (panicLogValue) LogValue() slog.Value { panic("plainval") }
+
+// TestHandler_NestedLogValuePanics: [slog.Value.Resolve] answers a panic with a
+// stack trace. A value in an Attr or a Value must give the tag, as it does alone.
+func TestHandler_NestedLogValuePanics(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"attr", []any{slog.Any("x", panicLogValue{})}, "x=[REDACTED:panic]"},
+		{"value", []any{slog.AnyValue(panicLogValue{})}, "[REDACTED:panic]"},
+		{"nil pointer in an attr", []any{slog.Any("x", (*panicLogValue)(nil))}, "x=<nil>"},
+	} {
+		text, _, tbuf, _ := sinks()
+		text.Info("m", "v", c.value)
+		if out := tbuf.String(); !strings.Contains(out, c.want) || strings.Contains(out, "called from") || strings.Contains(out, "plainval") {
+			t.Errorf("%s: want %q in %s", c.name, c.want, out)
+		}
+	}
+}
+
 // TestHandler_NestedAttrsAndValues: slog's own types inside another value, as in
 // a logged slice of arguments, get the key check and the LogValue of what they
 // hold. Their String would show both.

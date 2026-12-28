@@ -53,7 +53,8 @@
 //     attributes (`"k", "password=", "v", "x"`), or by a space only, as in a
 //     command line (`--password hunter2`, a printed [os/exec.Cmd]);
 //     the second and later words of an unquoted value (`password: correct
-//     horse`, a struct printed with %+v);
+//     horse`, a struct printed with %+v), and in a Cookie line the cookies after
+//     an unquoted value with a space;
 //     a list inside a list, or a list element that contains "]", past the
 //     first "]";
 //     a DSN with no scheme (`user:pw@tcp(db:3306)/x`), a printed
@@ -582,18 +583,18 @@ var (
 	// bracketed value is consumed to its closing bracket: that is how fmt prints
 	// an http.Header (map[Authorization:[Bearer x]]) and how JSON encodes one
 	// (["Bearer x"]).
-	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + credSep +
+	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + `(?:` + jsonLiteral + `|` + credSep +
 		`(?:` + quotedValue + `|` + bracketedValue +
 		`|[a-z0-9_-]+\s+` + authParam + `(?:\s*,\s*` + authParam + `)*\S*` +
-		`|(?:[a-z0-9_-]+\s+)?\S+)`)
-	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + credSep +
-		`(?:` + quotedValue + `|` + bracketedValue + `\S*|` + cookiePair + `(?:;\s*` + cookiePair + `)*)`)
+		`|(?:[a-z0-9_-]+\s+)?\S+))`)
+	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + `(?:` + jsonLiteral + `|` + credSep +
+		`(?:` + quotedValue + `|` + bracketedValue + `\S*|` + cookiePair + `(?:;\s*` + cookiePair + `)*))`)
 	// userinfo password: scheme://user:PASSWORD@host. Group 1 (scheme, user
 	// and the colon) is re-emitted by the tag so the URL stays readable. The
 	// password goes to the last "@" of the authority, since one in the password
 	// may be unescaped, but not across a quote that ends a JSON string: that "@"
 	// is another field's.
-	urlPasswordRe = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/?#@:]*:)(?:[^\s/?#"]|"[^\s/?#@,:}\]])+"?@`)
+	urlPasswordRe = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/?#@:]*:)(?:(?:[^\s/?#"]|"[^\s/?#,:}\]])+"?|")@`)
 	// Query parameters that carry a credential; "code" is an OAuth
 	// authorization code, "key" a bare API key, "sig"/"signature" a signed
 	// URL's proof. Group 1 (separator and name) is re-emitted. encoding/json

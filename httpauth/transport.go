@@ -238,7 +238,9 @@ type Option func(*config)
 // "https://api.example.com:8443": list "api.example.com:8443" for that. An IPv6
 // address needs brackets, as in a URL: "[::1]:8443". Its zone can be written with
 // "%" or, as in a URL, with "%25": "[fe80::1%eth0]" and "[fe80::1%25eth0]" are
-// the same entry. "[fe80::1%251]" is therefore zone 1, not zone 251. Names are
+// the same entry. "[fe80::1%251]" is therefore zone 1, not zone 251. The Host
+// field of a parsed URL has the zone without the "25": for an address with a zone
+// pass (&url.URL{Scheme: u.Scheme, Host: u.Host}).String() instead. Names are
 // compared as written, except that the case of the letters A to Z does not
 // matter; there are no wildcards, and an entry does not cover subdomains.
 //
@@ -447,10 +449,14 @@ func parseHostEntry(entry string) (hostEntry, error) {
 	port, hasPort := "", false
 	if after, ok := strings.CutPrefix(rest, "["); ok {
 		name, tail, closed := strings.Cut(after, "]")
-		// A URL writes the "%" before a zone as "%25", and url.URL.Hostname
-		// undoes that.
-		if ip, zone, ok := strings.Cut(name, "%25"); ok && zone != "" {
-			name = ip + "%" + zone
+		// Read a zone in its URL form as net/url does, so that it equals the
+		// Hostname of that URL: "%25" before it, and other escapes in it.
+		if _, zone, ok := strings.Cut(name, "%25"); closed && ok && zone != "" {
+			u, err := url.Parse("https://[" + name + "]")
+			if err != nil {
+				return hostEntry{}, fmt.Errorf("%w: host entry %q: the zone is not written as in a URL", ErrInvalidConfig, entry)
+			}
+			name = u.Hostname()
 		}
 		if addr, err := netip.ParseAddr(name); !closed || err != nil || !addr.Is6() {
 			return hostEntry{}, fmt.Errorf("%w: host entry %q: no IPv6 address in the brackets", ErrInvalidConfig, entry)
@@ -775,8 +781,8 @@ func (t *Transport) admit(req *http.Request) (bool, error) {
 	case !schemeAdmitted:
 		return false, ErrInsecureScheme
 	}
-	// The "%" of a zone as a URL writes it, which is how an entry is read.
-	target := scheme + "://" + strings.Replace(u.Host, "%", "%25", 1)
+	// String escapes a zone, and an entry is read in that form.
+	target := (&url.URL{Scheme: scheme, Host: u.Host}).String()
 	return false, fmt.Errorf("%w: it is for %s and WithHosts has only %s; add WithHosts(%q) to send the credential there",
 		ErrHostMismatch, target, strings.Join(named, ", "), target)
 }

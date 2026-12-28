@@ -93,17 +93,19 @@ func TestCloseIdleConnections_WhichBase(t *testing.T) {
 func TestHosts_SuggestedEntryAdmitsAZone(t *testing.T) {
 	t.Parallel()
 	tok := newToken(t, []byte("tok"))
-	const target = "https://[fe80::1%25251]:8443/" // zone 251
-	err := do(t, mustNew(t)(httpauth.NewBearer(tok, httpauth.WithHosts("[fe80::1%25251]"), httpauth.WithBase(&seenBase{}))), target)
-	if !errors.Is(err, httpauth.ErrHostMismatch) {
-		t.Fatalf("err = %v, want ErrHostMismatch", err)
-	}
-	m := regexp.MustCompile(`add WithHosts\("([^"]*)"\)`).FindStringSubmatch(err.Error())
-	if m == nil {
-		t.Fatalf("no entry suggested: %v", err)
-	}
-	base := &seenBase{}
-	if err := do(t, mustNew(t)(httpauth.NewBearer(tok, httpauth.WithHosts(m[1]), httpauth.WithBase(base))), target); err != nil || base.auth != "Bearer tok" {
-		t.Errorf("the suggested entry %q does not admit the request: err = %v, header %q", m[1], err, base.auth)
+	for _, host := range []string{"[fe80::1%25251]", "[fe80::1%25Ethernet%202]"} { // zones "251" and "Ethernet 2"
+		target := "https://" + host + ":8443/"
+		err := do(t, mustNew(t)(httpauth.NewBearer(tok, httpauth.WithHosts(host), httpauth.WithBase(&seenBase{}))), target)
+		if !errors.Is(err, httpauth.ErrHostMismatch) {
+			t.Fatalf("err = %v, want ErrHostMismatch", err)
+		}
+		m := regexp.MustCompile(`add WithHosts\("([^"]*)"\)`).FindStringSubmatch(err.Error())
+		if m == nil {
+			t.Fatalf("no entry suggested: %v", err)
+		}
+		base := &seenBase{}
+		if err := do(t, mustNew(t)(httpauth.NewBearer(tok, httpauth.WithHosts(m[1]), httpauth.WithBase(base))), target); err != nil || base.auth != "Bearer tok" {
+			t.Errorf("the suggested entry %q does not admit the request: err = %v, header %q", m[1], err, base.auth)
+		}
 	}
 }

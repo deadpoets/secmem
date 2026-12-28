@@ -171,6 +171,7 @@ func TestWithHosts_InvalidEntriesRefused(t *testing.T) {
 		"api|example.com",
 		"~api.example.com",
 		"[fe80::1%25]x",
+		"[fe80::1%25eth%zz]",
 	} {
 		for name, mk := range constructors(tok) {
 			tr, err := mk(httpauth.WithHosts("ok.example.com", e))

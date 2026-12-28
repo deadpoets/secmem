@@ -692,13 +692,13 @@ func (h *Handler) renderByMethod(b *strings.Builder, rv reflect.Value, x any, pa
 	w := capWriter{b}
 	switch x := x.(type) {
 	case slog.Value:
-		h.renderLogValue(b, x.Resolve(), path, depth+1)
+		h.renderLogValue(b, x, path, depth+1)
 	case *slog.Value:
 		if x == nil {
 			b.WriteString("<nil>")
 			break
 		}
-		h.renderLogValue(b, x.Resolve(), path, depth+1)
+		h.renderLogValue(b, *x, path, depth+1)
 	case slog.Attr:
 		h.renderAttr(b, x, path, depth)
 	case *slog.Attr:
@@ -712,7 +712,7 @@ func (h *Handler) renderByMethod(b *strings.Builder, rv reflect.Value, x any, pa
 		// type's chosen log form stands in for it at any depth.
 		var v slog.Value
 		if callGuarded(b, rv, func() { v = x.LogValue() }) {
-			h.renderLogValue(b, v.Resolve(), path, depth+1)
+			h.renderLogValue(b, v, path, depth+1)
 		}
 	case fmt.Formatter, error, fmt.Stringer:
 		// Through fmt rather than a direct call, because fmt recovers a
@@ -760,6 +760,10 @@ func (h *Handler) renderLogValue(b *strings.Builder, v slog.Value, path []string
 		return
 	}
 	switch v.Kind() {
+	case slog.KindLogValuer:
+		// Not v.Resolve: it turns a panic into an error that holds a stack trace.
+		x := v.LogValuer()
+		h.renderByMethod(b, reflect.ValueOf(x), x, path, depth)
 	case slog.KindAny:
 		h.renderValue(b, reflect.ValueOf(v.Any()), path, depth)
 	case slog.KindGroup:
@@ -790,7 +794,7 @@ func (h *Handler) renderAttr(b *strings.Builder, a slog.Attr, path []string, dep
 		b.WriteString(keyTag)
 		return
 	}
-	h.renderLogValue(b, a.Value.Resolve(), full, depth+1)
+	h.renderLogValue(b, a.Value, full, depth+1)
 }
 
 // renderField renders a named member (struct field or map entry), redacting
