@@ -26,7 +26,7 @@ func quarantineHeld() [][]byte {
 // the quarantine is process-wide.
 func withQuarantineLimits(t *testing.T, l QuarantineLimits) {
 	t.Helper()
-	prev := SetQuarantineLimits(QuarantineLimits{})
+	prev := SetQuarantineLimits(QuarantineLimits{Regions: -1})
 	SetQuarantineLimits(l)
 	t.Cleanup(func() { SetQuarantineLimits(prev) })
 }
@@ -87,8 +87,8 @@ func TestQuarantine_RetainedSliceFaults(t *testing.T) {
 }
 
 // TestQuarantine_FIFOAndLimits pins the bound: the oldest reservation is the
-// one released, a region larger than the byte limit is not held, and a zero
-// limit turns the quarantine off.
+// one released, a region larger than the byte limit is not held, and a negative
+// region limit turns the quarantine off.
 func TestQuarantine_FIFOAndLimits(t *testing.T) {
 	if !platformHasSecureMemory {
 		t.Skip("no secure memory on this platform")
@@ -142,10 +142,53 @@ func TestQuarantine_FIFOAndLimits(t *testing.T) {
 		t.Errorf("held = %#x after the byte limit was exceeded, want one region, not the older one at %#x", held, small)
 	}
 
-	withQuarantineLimits(t, QuarantineLimits{})
+	withQuarantineLimits(t, QuarantineLimits{Regions: -1, Bytes: 1 << 30})
 	destroyed(64)
 	if held := quarantineHeld(); len(held) != 0 {
-		t.Errorf("the quarantine held %d regions with zero limits", len(held))
+		t.Errorf("the quarantine held %d regions while it was off", len(held))
+	}
+}
+
+// TestQuarantine_ZeroFieldIsTheDefault: a caller who sets one limit must not turn
+// the protection off with the field it left out. Off has a spelling of its own,
+// and the returned limits restore whatever was in force, off included.
+func TestQuarantine_ZeroFieldIsTheDefault(t *testing.T) {
+	def := DefaultQuarantineLimits()
+	withQuarantineLimits(t, QuarantineLimits{})
+	inForce := func() QuarantineLimits {
+		destroyQuarantine.mu.Lock()
+		defer destroyQuarantine.mu.Unlock()
+		return destroyQuarantine.limits
+	}
+
+	for _, tc := range []struct {
+		name      string
+		set, want QuarantineLimits
+		on        bool
+	}{
+		{"nothing set", QuarantineLimits{}, def, true},
+		{"only Bytes", QuarantineLimits{Bytes: 1 << 20}, QuarantineLimits{Regions: def.Regions, Bytes: 1 << 20}, true},
+		{"only Regions", QuarantineLimits{Regions: 7}, QuarantineLimits{Regions: 7, Bytes: def.Bytes}, true},
+		{"both", QuarantineLimits{Regions: 7, Bytes: 1 << 20}, QuarantineLimits{Regions: 7, Bytes: 1 << 20}, true},
+		{"off", QuarantineLimits{Regions: -1}, QuarantineLimits{Regions: -1, Bytes: def.Bytes}, false},
+		{"off with Bytes", QuarantineLimits{Regions: -5, Bytes: 1 << 20}, QuarantineLimits{Regions: -5, Bytes: 1 << 20}, false},
+	} {
+		SetQuarantineLimits(tc.set)
+		if got := inForce(); got != tc.want {
+			t.Errorf("%s: limits in force = %+v, want %+v", tc.name, got, tc.want)
+		}
+		if on := quarantineAdmits(4096); on != tc.on {
+			t.Errorf("%s: the quarantine is on = %v, want %v", tc.name, on, tc.on)
+		}
+
+		previous := SetQuarantineLimits(QuarantineLimits{Regions: 3, Bytes: 12345})
+		SetQuarantineLimits(previous)
+		if got := inForce(); got != tc.want {
+			t.Errorf("%s: after restoring the returned limits %+v, in force = %+v, want %+v", tc.name, previous, got, tc.want)
+		}
+		if on := quarantineAdmits(4096); on != tc.on {
+			t.Errorf("%s: after restoring, the quarantine is on = %v, want %v", tc.name, on, tc.on)
+		}
 	}
 }
 

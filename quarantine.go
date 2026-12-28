@@ -25,15 +25,18 @@ import (
 // region while it is among the most recently destroyed ones, and lapses when
 // it is evicted and finally unmapped; see [QuarantineLimits].
 
-// QuarantineLimits bounds the destroy-time quarantine.
+// QuarantineLimits bounds the destroy-time quarantine. A zero field means the
+// default for that field (see [DefaultQuarantineLimits]), so it is enough to set
+// the limit that should differ.
 type QuarantineLimits struct {
-	// Regions is the most destroyed regions held at once. Zero (or a negative
-	// value) disables the quarantine: Destroy unmaps immediately.
+	// Regions is the most destroyed regions held at once. Zero means the
+	// default. A negative value turns the quarantine off, whatever Bytes is:
+	// Destroy unmaps immediately.
 	Regions int
 
 	// Bytes is the most address space the held regions may reserve together,
 	// guard pages included. A single region larger than this is not held at
-	// all. Zero disables the quarantine.
+	// all. Zero means the default.
 	Bytes uint64
 }
 
@@ -48,9 +51,11 @@ func DefaultQuarantineLimits() QuarantineLimits {
 }
 
 // SetQuarantineLimits replaces the quarantine's limits and returns the
-// previous ones. Regions held beyond the new limits are unmapped, oldest
-// first, before it returns. It is process-wide, like the quarantine, and safe
-// to call at any time; call it once at start-up if the defaults do not suit.
+// previous ones, with the defaults filled in. Passing those back restores the
+// previous state, also when the quarantine was off. Regions held beyond the new
+// limits are unmapped, oldest first, before it returns. It is process-wide, like
+// the quarantine, and safe to call at any time; call it once at start-up if the
+// defaults do not suit.
 //
 // While a destroyed region is held, a slice retained from one of its
 // callbacks faults instead of reading or writing whatever was allocated at
@@ -58,8 +63,12 @@ func DefaultQuarantineLimits() QuarantineLimits {
 // platforms where the quarantine is not implemented (see
 // [Capabilities.DestroyQuarantine]).
 func SetQuarantineLimits(l QuarantineLimits) (previous QuarantineLimits) {
-	if l.Regions < 0 {
-		l.Regions = 0
+	def := DefaultQuarantineLimits()
+	if l.Regions == 0 {
+		l.Regions = def.Regions
+	}
+	if l.Bytes == 0 {
+		l.Bytes = def.Bytes
 	}
 	destroyQuarantine.mu.Lock()
 	previous = destroyQuarantine.limits
@@ -74,8 +83,8 @@ func SetQuarantineLimits(l QuarantineLimits) (previous QuarantineLimits) {
 // kept: it is the unmap target, and nothing else is ever done to the region.
 type quarantine struct {
 	mu     sync.Mutex
-	limits QuarantineLimits
-	held   [][]byte // oldest first
+	limits QuarantineLimits // no zero field; off while Regions is negative
+	held   [][]byte         // oldest first
 	bytes  uint64
 }
 
@@ -91,7 +100,7 @@ func quarantineAdmits(size uint64) bool {
 	destroyQuarantine.mu.Lock()
 	defer destroyQuarantine.mu.Unlock()
 	l := destroyQuarantine.limits
-	return l.Regions > 0 && l.Bytes > 0 && size <= l.Bytes
+	return l.Regions > 0 && size <= l.Bytes
 }
 
 // retireSecretMem ends the life of a region whose contents have been wiped:
