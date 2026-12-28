@@ -96,7 +96,7 @@ func allocErrorUnmapChild(t *testing.T) {
 	}
 	defer func() { unmapOnErrorTestHook = nil }()
 
-	const size = 1 << 20 // far past the 16-page budget
+	size := 64 * pageSize // far past the 16-page budget, whatever the page size
 	region, _, _, err := allocSecretMem(size)
 	if err == nil {
 		_ = freeSecretMem(region)

@@ -1,0 +1,4 @@
+# Added to linux.txt by kernel-gauntlet.sh where /sys gives no cache line size for
+# any CPU 0 cache, as on some arm64 virtual machines. The flush stride then stays
+# unchecked on that machine.
+github.com/deadpoets/secmem TestWipe_CacheLineNotSmallerThanFlushStride

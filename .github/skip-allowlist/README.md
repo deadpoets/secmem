@@ -19,3 +19,7 @@ An entry that stops skipping is reported as a note by the audit; remove it.
 | `darwin.txt` | `test` (macos-latest) |
 | `windows.txt` | `test` (windows-latest), `test-noescape` (windows-latest) |
 | `windows-residue.txt` | `test-residue-windows` — the key residue scan on windows/amd64 |
+
+`kernel-gauntlet.sh` uses the Linux lists and adds a `gauntlet-*.txt` one for a
+stage CI does not run, or for a machine that lacks something the runners have. It
+prints which it added.

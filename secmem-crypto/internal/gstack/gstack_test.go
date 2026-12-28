@@ -46,6 +46,9 @@ func TestRead(t *testing.T) {
 	}()
 	<-done
 
+	if asanBuild {
+		return // -asan puts a local whose address is taken on the heap
+	}
 	var local byte
 	lo, hi, _ := bounds()
 	//nolint:gosec // G103: an address, compared and never dereferenced.

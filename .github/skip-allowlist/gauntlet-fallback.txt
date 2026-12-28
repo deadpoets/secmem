@@ -1,0 +1,10 @@
+# Added to every core list by kernel-gauntlet.sh on a machine where Probe reports
+# no memfd_secret, and nowhere else. The row then says "fallback". Each of these
+# tests the memfd_secret tier itself.
+github.com/deadpoets/secmem TestAllocFailure_UnmapsOnlyOwnedAddressSpace
+github.com/deadpoets/secmem TestExternalExtraction_SecureBufferUnreadable
+github.com/deadpoets/secmem TestMadviseBeforeFree_MemfdSecretZapsOnlyPageTables
+github.com/deadpoets/secmem TestMadvise_MemfdSecretTierFlagsInForce
+github.com/deadpoets/secmem TestMemfdIsolation_HoldsOnSecretMapping
+github.com/deadpoets/secmem TestMemfdSecret_PopulateRefusalFallsThrough
+github.com/deadpoets/secmem TestMemfdSecret_PopulatedAtAllocation
