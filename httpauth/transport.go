@@ -102,7 +102,9 @@
 //
 // [net/http.Client.CloseIdleConnections], once the requests are done, drops the
 // copies that idle connections hold, so that the collector can reclaim them. It
-// does not wipe them: freed memory keeps its contents until it is reused.
+// does not wipe them: freed memory keeps its contents until it is reused. The
+// Client calls [Transport.CloseIdleConnections], which passes the call on to the
+// base transport and does nothing if the base has no such method.
 //
 // The package is stdlib + secmem only.
 package httpauth
@@ -119,6 +121,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/deadpoets/secmem"
 )
@@ -202,6 +205,13 @@ type Transport struct {
 	scratchHook func([]byte)
 }
 
+// http.Client looks for CloseIdleConnections when it runs, so the compiler would
+// not report a wrong signature.
+var (
+	_ http.RoundTripper                   = (*Transport)(nil)
+	_ interface{ CloseIdleConnections() } = (*Transport)(nil)
+)
+
 // hostEntry is one parsed WithHosts entry. scheme is "", "http" or "https".
 type hostEntry struct {
 	scheme string
@@ -226,9 +236,11 @@ type Option func(*config)
 // for https, 80 for http) is meant. "api.example.com" and
 // "api.example.com:443" admit the same https requests, and neither admits
 // "https://api.example.com:8443": list "api.example.com:8443" for that. An IPv6
-// address needs brackets, as in a URL: "[::1]:8443". Names are compared
-// as written, except that the case of the letters A to Z does not matter; there
-// are no wildcards, and an entry does not cover subdomains.
+// address needs brackets, as in a URL: "[::1]:8443". Its zone can be written with
+// "%" or, as in a URL, with "%25": "[fe80::1%eth0]" and "[fe80::1%25eth0]" are
+// the same entry. "[fe80::1%251]" is therefore zone 1, not zone 251. Names are
+// compared as written, except that the case of the letters A to Z does not
+// matter; there are no wildcards, and an entry does not cover subdomains.
 //
 // A name with letters outside ASCII admits only a URL that spells those letters
 // exactly as the entry does, upper and lower case included: Unicode case rules
@@ -253,13 +265,22 @@ type Option func(*config)
 // A cleartext request to a listed host fails with [ErrInsecureScheme] if no
 // entry for that host admits cleartext.
 //
-// An entry that is empty, carries a scheme other than http or https, contains
-// a path, query, fragment, userinfo, wildcard or whitespace, has a port that is
-// not a number from 1 to 65535, or is an IPv6 address without brackets makes
-// the constructor fail with [ErrInvalidConfig]. WithHosts may be given more than
-// once; the entries accumulate. WithHosts with no entries adds nothing, and
-// on its own leaves the constructor failing with [ErrNoHosts]. The entries
-// are copied: changing the caller's slice afterwards has no effect.
+// Each argument is one host. The constructor fails with [ErrInvalidConfig] for
+// an entry that
+//   - is empty, or has no host name;
+//   - is a list, such as "a.example,b.example" from an environment variable:
+//     split it first;
+//   - carries a scheme other than http or https;
+//   - contains a path, query, fragment, userinfo, wildcard or whitespace;
+//   - has a name with an ASCII character other than letters, digits, "-", "."
+//     and "_", such as a quote, a "$" or a percent escape;
+//   - has a port that is not a number from 1 to 65535;
+//   - is an IPv6 address without brackets, or has anything else in brackets.
+//
+// WithHosts may be given more than once; the entries accumulate. WithHosts with
+// no entries adds nothing, and on its own leaves the constructor failing with
+// [ErrNoHosts]. The entries are copied: changing the caller's slice afterwards
+// has no effect.
 func WithHosts(entries ...string) Option {
 	entries = slices.Clone(entries)
 	return func(c *config) { c.hosts = append(c.hosts, entries...) }
@@ -388,14 +409,19 @@ func build(t *Transport, token *secmem.SecureBuffer, opts []Option) (*Transport,
 // parseHostEntry separates an optional "scheme://" prefix from a WithHosts
 // entry and validates what is left. The scheme is lower-cased and must be
 // http or https; one trailing "/" is dropped so "https://api.example.com/"
-// reads as intended. What remains must be a non-empty host[:port] with no
-// path, query, fragment, userinfo or whitespace.
+// reads as intended. What remains must be a single host[:port]; [WithHosts]
+// lists what is refused.
 func parseHostEntry(entry string) (hostEntry, error) {
 	var e hostEntry
 	// First, and without quoting the entry as the errors below do: what stands
 	// before an "@" may be a password.
 	if strings.Contains(entry, "@") {
 		return hostEntry{}, fmt.Errorf("%w: a host entry contains \"@\": want host or host:port, without a user name or password", ErrInvalidConfig)
+	}
+	// Before the other checks, which would blame a list on its second scheme or
+	// port.
+	if strings.ContainsAny(entry, ",;") {
+		return hostEntry{}, fmt.Errorf("%w: host entry %q: give WithHosts one host per argument, not a list in one string", ErrInvalidConfig, entry)
 	}
 	rest := entry
 	if i := strings.Index(rest, "://"); i >= 0 {
@@ -421,6 +447,11 @@ func parseHostEntry(entry string) (hostEntry, error) {
 	port, hasPort := "", false
 	if after, ok := strings.CutPrefix(rest, "["); ok {
 		name, tail, closed := strings.Cut(after, "]")
+		// A URL writes the "%" before a zone as "%25", and url.URL.Hostname
+		// undoes that.
+		if ip, zone, ok := strings.Cut(name, "%25"); ok && zone != "" {
+			name = ip + "%" + zone
+		}
 		if addr, err := netip.ParseAddr(name); !closed || err != nil || !addr.Is6() {
 			return hostEntry{}, fmt.Errorf("%w: host entry %q: no IPv6 address in the brackets", ErrInvalidConfig, entry)
 		}
@@ -435,9 +466,12 @@ func parseHostEntry(entry string) (hostEntry, error) {
 			return hostEntry{}, fmt.Errorf("%w: host entry %q: write an IPv6 address in brackets, as in [::1] or [::1]:8443", ErrInvalidConfig, entry)
 		}
 		e.name, port, hasPort = strings.Cut(rest, ":")
-	}
-	if e.name == "" || strings.ContainsAny(e.name, "[]") {
-		return hostEntry{}, fmt.Errorf("%w: host entry %q: no host name", ErrInvalidConfig, entry)
+		if e.name == "" {
+			return hostEntry{}, fmt.Errorf("%w: host entry %q: no host name", ErrInvalidConfig, entry)
+		}
+		if i := strings.IndexFunc(e.name, notInHostName); i >= 0 {
+			return hostEntry{}, fmt.Errorf("%w: host entry %q: a host name cannot contain %q", ErrInvalidConfig, entry, e.name[i])
+		}
 	}
 	if hasPort {
 		if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
@@ -447,6 +481,18 @@ func parseHostEntry(entry string) (hostEntry, error) {
 	e.port = port
 	e.raw = entry
 	return e, nil
+}
+
+// notInHostName reports whether c is an ASCII character that no host name has.
+// Everything outside ASCII is left to the comparison with the URL.
+func notInHostName(c rune) bool {
+	switch {
+	case c >= utf8.RuneSelf,
+		'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9',
+		c == '-', c == '.', c == '_':
+		return false
+	}
+	return true
 }
 
 // effectivePort is the port a request with the given scheme goes to when its
@@ -659,6 +705,22 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, rerr
 }
 
+// CloseIdleConnections closes the base transport's connections that no request
+// is using. [net/http.Client.CloseIdleConnections] calls it. Without [WithBase]
+// the base is [net/http.DefaultTransport], as it is for a Client without a
+// Transport, so the idle connections of everything that shares it are closed. If
+// the base has no CloseIdleConnections method, its connections stay open, with
+// the copies of the credential they hold; close them through the base itself.
+// On a nil *Transport it does nothing.
+func (t *Transport) CloseIdleConnections() {
+	if t == nil {
+		return
+	}
+	if c, ok := t.baseRT().(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
+}
+
 // closeBody closes req's body on a path where the request is never handed to
 // the base transport. A RoundTripper must close the body on every path,
 // errors included: http.Client does not, and a pipe or file body would stay
@@ -713,7 +775,8 @@ func (t *Transport) admit(req *http.Request) (bool, error) {
 	case !schemeAdmitted:
 		return false, ErrInsecureScheme
 	}
-	target := scheme + "://" + u.Host
+	// The "%" of a zone as a URL writes it, which is how an entry is read.
+	target := scheme + "://" + strings.Replace(u.Host, "%", "%25", 1)
 	return false, fmt.Errorf("%w: it is for %s and WithHosts has only %s; add WithHosts(%q) to send the credential there",
 		ErrHostMismatch, target, strings.Join(named, ", "), target)
 }
