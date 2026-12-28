@@ -63,6 +63,8 @@ var funcSinks = map[string]string{ //nolint:gochecknoglobals // immutable lookup
 	"crypto/ecdsa.ParseRawPrivateKey":                       reasonKeyCopy,
 	"crypto/mlkem.NewDecapsulationKey768":                   reasonKeyCopy,
 	"crypto/mlkem.NewDecapsulationKey1024":                  reasonKeyCopy,
+	"crypto/tls.X509KeyPair":                                reasonKeyCopy,
+	"encoding/pem.Decode":                                   reasonDecode,
 	"golang.org/x/crypto/ssh.ParseRawPrivateKey":            reasonKeyCopy,
 	"golang.org/x/crypto/ssh.ParsePrivateKey":               reasonKeyCopy,
 	"golang.org/x/crypto/ssh.ParsePrivateKeyWithPassphrase": reasonKeyCopy,

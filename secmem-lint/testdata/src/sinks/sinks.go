@@ -14,11 +14,13 @@ import (
 	"crypto/hmac"
 	"crypto/mlkem"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/gob"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -86,6 +88,8 @@ func cryptoKeys(buf *secmem.SecureBuffer) {
 		ecdsa.ParseRawPrivateKey(elliptic.P256(), b) // want `secmem-lint: borrowed secret bytes passed to crypto/ecdsa.ParseRawPrivateKey`
 		mlkem.NewDecapsulationKey768(b)              // want `secmem-lint: borrowed secret bytes passed to crypto/mlkem.NewDecapsulationKey768`
 		mlkem.NewDecapsulationKey1024(b)             // want `secmem-lint: borrowed secret bytes passed to crypto/mlkem.NewDecapsulationKey1024`
+		tls.X509KeyPair(nil, b)                      // want `secmem-lint: borrowed secret bytes passed to crypto/tls.X509KeyPair`
+		pem.Decode(b)                                // want `secmem-lint: borrowed secret bytes passed to encoding/pem.Decode`
 		_ = sha256.Sum256(b)                         // ok: hashing is not in the table
 	})
 }
