@@ -9,7 +9,7 @@ feature.
 says how to turn it on. Rows older than v1.0.0-rc.3 tested an earlier way of
 building the `memfd_secret` mapping.
 
-The newest rows are for v1.0.0-rc.6, on amd64. The newest arm64 rows are for
+The newest rows are for v1.0.0-rc.7, on amd64. The newest arm64 rows are for
 v0.2.0. CI also runs the suite on GitHub's Ubuntu runners, amd64 and arm64, for
 every change.
 
@@ -34,6 +34,22 @@ security proofs beyond unit tests:
 **secretmem** = whether `memfd_secret(2)` worked on that machine, so that the
 isolated tier itself was exercised and not only the fallback to `mmap` and
 `mlock`, whose guards and canaries every row verifies.
+
+## v1.0.0-rc.7 — verified kernels
+
+Run with `.github/scripts/kernel-gauntlet.sh` and go1.27.5 at `7d143cb`, before the
+release was tagged. `secmem-crypto` was tested against the core of the same commit.
+
+| Date | Kernel | Arch | Environment | secretmem | Result |
+|---|---|---|---|---|---|
+| 2026-12-28 | 7.0.0-44-generic | amd64 | Local Hyper-V VM (Secure Boot, lockdown `integrity`), Ubuntu 26.04.1, Intel Core Ultra 7 265KF, limited to 4 CPUs | live | PASS · 3/3 |
+| 2026-12-28 | 6.18.26.1-microsoft-standard-WSL2 | amd64 | WSL2, Ubuntu 26.04.1, Intel Core Ultra 7 265KF, limited to 4 CPUs | live | PASS · 3/3 |
+
+Every stage passed on both machines, the key residue scan and the root stage
+included. The WSL2 row was made in two runs at the same commit. In the first, the
+`secmem-crypto` stages skipped three tests each, because an ordinary user there may
+lock 64 MiB. They were run again with that limit lifted, as CI does, together with
+the root stage.
 
 ## v1.0.0-rc.6 — verified kernels
 
