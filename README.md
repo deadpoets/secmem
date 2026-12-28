@@ -112,6 +112,11 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.6
 - **Fixed in `v0.8.5` and `v1.0.0-rc.7`:** `reflect.DeepEqual` on equal secrets ended
   the process, `redact` left part of a list in the log, and `httpauth` could send the
   credential to a host whose name differs in a Greek sigma.
+- **New in `v1.0.0-rc.7`, and can change what a program does:** `CopyIn` refuses input
+  that does not fit, where it cut it; a zero field in `QuarantineLimits` means the
+  default, where it turned the quarantine off; `IsDestroyed` is true after
+  `WipeAllSecrets`; and `HardenProcess` tries every step and joins the errors, where it
+  stopped at the first.
 - **Fixed only in `v1.0.0-rc.7`, not in `v0.8`:** among others, `Scrub` on 386 erases
   the stack and the registers.
 

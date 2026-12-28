@@ -250,7 +250,8 @@ Then set it:
   different condition: a platform with no lockable memory at all.)
 - On Linux, raising the soft limit up to the hard limit needs no privilege.
   Raising the hard limit needs `CAP_SYS_RESOURCE`, or the deployment sets it:
-  `LimitMEMLOCK=` in a systemd unit, `--ulimit memlock=` for a container. A
+  `LimitMEMLOCK=` in a systemd unit, `--ulimit memlock=` for a container. When the
+  two limits are the same, the error says so (from `v1.0.0-rc.7` on). A
   root process or any `CAP_IPC_LOCK` holder bypasses the limit entirely, at
   which point the budget is physical memory and any count taken from an
   untrusted source must be bounded by you, as the threat model's
@@ -269,6 +270,11 @@ the value it returns. Measured in December 2026 on Windows with 4 KiB pages, by
 counting in the allocator, one call at a time. With larger pages, every buffer that
 fits in one page costs one of those. On Linux with `memfd_secret`, add two pages for
 each buffer where the kernel charges at mmap, as above.
+
+An ML-DSA key is much larger than the others. It locks 96 KiB: 92 for the expanded key
+and 4 for the seed. With guard pages charged it takes 112 KiB. So a limit of 64 KiB, which
+some containers have, cannot hold one, whether or not guard pages are charged. Measure or
+raise the limit before you move such a program from Ed25519 to ML-DSA.
 
 | Call | Peak during the call | Stays locked |
 |---|---|---|
@@ -303,7 +309,9 @@ Before the first secret exists:
    `core_pattern` pipes dumps to a program (systemd-coredump, apport) the
    kernel ignores the `RLIMIT_CORE=0` that `DisableCoreDumps` sets, and only
    `HardenProcess` stops the dump. Check the level `HardenProcess` returns
-   rather than assuming it: a cgo binary does not get `HardenNoNewPriv`. On
+   rather than assuming it: a cgo binary does not get `HardenNoNewPriv`. An error
+   does not mean that nothing was applied: every step is tried, and the level has
+   the ones that worked (before `v1.0.0-rc.7` it stops at the first failure). On
    macOS nothing is applied, and it returns an error wrapping
    `errors.ErrUnsupported` (up to `v1.0.0-rc.6`, and in every `v0.8`, a nil error).
 2. `EnsureMemlockLimit` with the budget from section 4.
