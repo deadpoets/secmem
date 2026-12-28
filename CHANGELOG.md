@@ -33,7 +33,7 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem`
 |---|---|---|---|
 | every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | 386 only: `Scrub` erased nothing, as `Capabilities` said. In 1.0.0-rc.6 `Seal` relies on it, and could leave keystream and half of its root key in memory. On 0.8 `Seal` does not use that keystream | |
 | before 0.8.5; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `redact` removed only the first value of a list, such as two cookies in a printed `http.Header`, and only part of a quoted value that was cut off | |
-| every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | `redact` left other credentials in the text: a URL password with an unescaped `@`, the parameters of `Authorization: Digest`, a key in terminal colours, a PGP private key, a PEM private key without its footer, a URL parameter after an `&` written as `\u0026` or `&amp;`, the cookies after one with a space in its value. `redact.Handler` also wrote the printable bytes of a raw key, showed what a nested type had hidden in `LogValue`, and showed what a `slog.Attr` inside another value held, whatever its key | |
+| every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | `redact` left other credentials in the text: a URL password with an unescaped `@`, the parameters of `Authorization: Digest`, a key in terminal colours, a PGP private key, a PEM private key without its footer, a URL parameter after an `&` written as `\u0026` or `&amp;`, the cookies after a quoted one with a space in its value. `redact.Handler` also wrote the printable bytes of a raw key, showed what a nested type had hidden in `LogValue`, and showed what a `slog.Attr` inside another value held, whatever its key | |
 | 0.5.0 to 0.8.4; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `httpauth` could send the credential to a host that was not listed, if a listed name has a Greek sigma: the two forms of that letter make two domains | |
 | before 0.8.4; 1.0.0-rc.1 to rc.5 | 0.8.4, 1.0.0-rc.6 | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. On a release candidate, compare the length with what you expect | [GHSA-9m7h-5h3v-x3fm](https://github.com/deadpoets/secmem/security/advisories/GHSA-9m7h-5h3v-x3fm) |
 | before 0.8.3; 1.0.0-rc.1 to rc.4 | 0.8.3, 1.0.0-rc.5 | Legacy builds: a garbage collection inside `Scrub` could leave the key in freed stack memory | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
@@ -151,11 +151,13 @@ sigma.
   was reported as held. With the default limits this concerns regions over 4 GiB, or
   over 16 MiB on 32-bit platforms.
 - **Breaking: a `Secret` cannot be compared with `==` or used as a map key**, and
-  neither can a struct that holds one by value. Such code no longer compiles. It
-  compared which buffer two Secrets share and never the contents, so
-  `if got == revoked` was false for equal tokens. Compare contents with
-  `Secret.ConstantTimeEqual`. To see whether a Secret was ever set, use
-  `s.Buffer().IsDestroyed()`.
+  neither can a struct that holds one by value. Such code no longer compiles. Through
+  an interface it still does, and panics when it runs: a key in a `map[any]T` or a
+  `sync.Map`, `==` on two `any` values, `slog.Value.Equal`. The comparison looked at
+  which buffer two Secrets share and never at the contents, so `if got == revoked` was
+  false for equal tokens. Compare contents with `Secret.ConstantTimeEqual`. To see
+  whether a Secret can be used, there is `s.Buffer().IsDestroyed()`: true for one that
+  was never set, and also after `Destroy` and `WipeAllSecrets`.
 - **`ReadFrom` counts what it took from the source whenever it returns an error.** If
   the buffer was destroyed, wiped, sealed or made read-only while the source was
   read, or could not be opened, it returned 0 although the source was used up.
@@ -168,7 +170,9 @@ sigma.
 - `httpauth.WithHosts` reads the zone of an IPv6 address as a URL writes it:
   `[fe80::1%25eth0]` now matches the URL it was copied from. `[fe80::1%eth0]` works as
   before. If your entry has a numeric zone that starts with 25, write it with `%25`:
-  `[fe80::1%251]` is now zone 1, and zone 251 is `[fe80::1%25251]`.
+  `[fe80::1%251]` is now zone 1, and zone 251 is `[fe80::1%25251]`. The `Host` field of
+  a parsed URL has the zone without the `25`, so for an address with a zone pass the
+  whole URL: `(&url.URL{Scheme: u.Scheme, Host: u.Host}).String()`.
 - `redact.Handler` marks a value that it cuts at 64 KiB with `[REDACTED:truncated]`, and
   drops the token that the cut falls inside. Part of a token could stay, with no sign of
   the cut. This shows only if `WithMaxLen` is off or above 64 KiB. A value that is one
@@ -247,7 +251,9 @@ sigma.
   not be written completely is removed, and a termination signal wipes the password.
 - **`Seal` returned `ErrWiped` for a buffer that was not wiped**, if a
   `WipeAllSecrets` that began before the buffer was made took the seal key at that
-  moment. The secret was still there, unsealed. `Seal` now takes a new key.
+  moment. The secret was still there, unsealed. `Seal` now takes a new key. If the
+  wipe takes the key while `Seal` is already encrypting, it still returns `ErrWiped`,
+  and the contents are lost.
 - **`redact.Handler` showed what a `slog.Attr` or `slog.Value` inside another value
   held**, for example in a logged `[]any` of arguments. The key was not checked against
   your sensitive keys, and a type that hides its value in `LogValue` was printed with

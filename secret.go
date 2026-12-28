@@ -52,8 +52,13 @@ const redacted = "[REDACTED]"
 //
 // Two Secrets cannot be compared with ==, and a Secret cannot be a map key: that
 // would compare which buffer they share and never the contents. The same holds for
-// a struct with a Secret in it. Use [Secret.ConstantTimeEqual]. To see whether a Secret was ever set, use
-// s.Buffer().IsDestroyed(), which is true for the zero value.
+// a struct with a Secret in it. Through an interface such code still compiles, and
+// panics when it runs: a key in a map[any]T or a [sync.Map], == on two any values,
+// [log/slog.Value.Equal]. Use [Secret.ConstantTimeEqual].
+//
+// s.Buffer().IsDestroyed() reports that a Secret cannot be used. That is true for
+// the zero value, and also after Destroy and [WipeAllSecrets]. To tell "never set"
+// from those, keep a *Secret or a bool.
 type Secret struct {
 	_   [0]func() // disallow ==; first, because at the end it would add padding
 	buf *SecureBuffer
