@@ -75,7 +75,7 @@ var ErrNotEncrypted = errors.New("secmemcrypto: private key is not passphrase-pr
 //
 // For an OpenSSH file the protection is KDF bcrypt, up to 2048 rounds
 // (x/crypto's cap: cost is linear in rounds and the count comes from the
-// file), under the ciphers ssh-keygen writes that this package runs:
+// file; a file at the cap takes about ten seconds), under the ciphers ssh-keygen writes that this package runs:
 // AES-128/192/256 in CTR or CBC mode, and chacha20-poly1305@openssh.com,
 // whose authenticator follows the private block and whose 64-byte key
 // material is two ChaCha20 keys, only the first of which a key file uses.

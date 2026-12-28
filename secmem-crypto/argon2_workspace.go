@@ -160,8 +160,11 @@ func (w *Argon2Workspace) DeriveContext(ctx context.Context, password, salt []by
 
 // Destroy wipes and unmaps the workspace. It waits for an in-flight
 // derivation to finish. Derive after Destroy returns an error wrapping
-// [secmem.ErrDestroyed].
+// [secmem.ErrDestroyed]. On a nil or zero-value workspace it does nothing.
 func (w *Argon2Workspace) Destroy() error {
+	if w == nil || w.busy == nil {
+		return nil
+	}
 	w.busy <- struct{}{}
 	defer func() { <-w.busy }()
 	return w.mem.Destroy()
@@ -246,8 +249,12 @@ func (p *Argon2Pool) DeriveContext(ctx context.Context, password, salt []byte, p
 // Destroy waits for in-flight derivations, then destroys every workspace.
 // It returns the first destroy error, if any; Derive after Destroy returns
 // an error wrapping [secmem.ErrDestroyed]. A second Destroy returns nil at
-// once: it does not wait for the first to finish.
+// once: it does not wait for the first to finish. On a nil or zero-value pool
+// it does nothing.
 func (p *Argon2Pool) Destroy() error {
+	if p == nil || p.free == nil {
+		return nil
+	}
 	p.mu.Lock()
 	if p.done {
 		p.mu.Unlock()

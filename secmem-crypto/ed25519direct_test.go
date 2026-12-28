@@ -397,3 +397,33 @@ func isLessThanLE(a, b []byte) bool {
 	}
 	return false
 }
+
+// TestEd25519_MessageChangedDuringSign changes the caller's message between the
+// nonce hash and the challenge hash. The signature must be the one over the
+// message as it was first read: with the nonce of one message and the challenge
+// of another, it and an ordinary signature give the private scalar. Must not
+// call t.Parallel(): it sets a package var.
+func TestEd25519_MessageChangedDuringSign(t *testing.T) {
+	priv := ed25519.NewKeyFromSeed(fipsBytes(32))
+	defer func() { testHookEd25519AfterNonce = nil }()
+	// Either side of the length at which the copy moves to the heap.
+	for _, n := range []int{1, ed25519NonceStackBytes, ed25519NonceStackBytes + 1} {
+		msg := bytes.Repeat([]byte("m"), n)
+		want := ed25519.Sign(priv, msg)
+		called := false
+		testHookEd25519AfterNonce = func() {
+			called = true
+			msg[n-1] ^= 1
+		}
+		got, err := signEd25519Direct(priv.Seed(), msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !called {
+			t.Fatal("the hook did not run")
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("%d bytes: the message was read again after the nonce (same R: %v)", n, bytes.Equal(got[:32], want[:32]))
+		}
+	}
+}

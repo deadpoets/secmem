@@ -229,6 +229,7 @@ func GenerateRSASigner(bits int, opts ...Option) (*RSASigner, error) {
 		return berr
 	})
 	if err != nil {
+		_ = buf.Destroy() // set if only the wipe failed
 		return nil, fmt.Errorf("secmemcrypto: generate rsa key: %w", err)
 	}
 	s, err := newRSASigner(buf, o)
