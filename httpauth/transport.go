@@ -134,7 +134,8 @@ type Transport struct {
 	Token *secmem.SecureBuffer
 
 	// Hosts restricts injection to requests whose URL host (req.URL.Host,
-	// compared case-insensitively, port included as written) is listed. Empty
+	// port included as written) is listed. The case of the letters A to Z does
+	// not matter; letters outside ASCII must be spelled as in the entry. Empty
 	// means every request through this transport — only right when the client
 	// never follows redirects or the API never redirects: this transport sits
 	// BELOW http.Client, so the Client's own rule of dropping Authorization on
@@ -367,7 +368,7 @@ func (t *Transport) decide(req *http.Request) decision {
 	matched := false
 	for _, entry := range t.Hosts {
 		entryScheme, entryHost := splitHostEntry(entry)
-		if !strings.EqualFold(host, entryHost) {
+		if !equalFoldASCII(host, entryHost) {
 			continue
 		}
 		matched = true
@@ -489,4 +490,25 @@ func (t *Transport) copyToken(dst []byte, n int) error {
 		return fmt.Errorf("httpauth: token changed length during read (%d of %d bytes)", got, n)
 	}
 	return nil
+}
+
+// equalFoldASCII reports whether two host names are equal when the case of the
+// letters A to Z is ignored. strings.EqualFold ignores more: it takes the two
+// Greek letters sigma for one, and those make two different domains.
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	lower := func(c byte) byte {
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		return c
+	}
+	for i := 0; i < len(a); i++ {
+		if lower(a[i]) != lower(b[i]) {
+			return false
+		}
+	}
+	return true
 }

@@ -13,8 +13,10 @@ mark the stability commitment.
 > This repo holds three independently versioned Go modules; entries are tagged
 > by module. Untagged entries belong to the core `secmem` module.
 
-For 0.8.5, a maintenance release from the `release/v0.8` branch: the fixes
-below, on top of 0.8.4. Every program should take it.
+## [0.8.5] - 2026-12-28
+
+A maintenance release from the `release/v0.8` branch: the fixes below, on top
+of 0.8.4. Every program should take it.
 
 ### Fixed
 
@@ -46,6 +48,12 @@ below, on top of 0.8.4. Every program should take it.
   Affected: every release before this one, and `1.0.0-rc.1` to `rc.6`.
 - **`redact`: open brackets after `Authorization:` cost time in the square of
   the length** with `WithMaxLen(0)`.
+- **`httpauth` could send the credential to a host that was not listed**, if a
+  listed name has letters outside ASCII. Two Greek names that differ only in the
+  form of the letter sigma are two domains, and `Hosts` took them for one. Now
+  only the letters A to Z match in either case; list a name with other letters
+  as the URL spells it, or in its `xn--` form.
+  Affected: every release with `httpauth`, up to `0.8.4` and `1.0.0-rc.6`.
 
 ## [0.8.4] - 2026-12-27
 
