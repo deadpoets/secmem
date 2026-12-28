@@ -35,7 +35,7 @@ func (c *checker) checkCopyOut(insp *inspector.Inspector) {
 		if !ok || !isCopyOut(mc.method) || len(call.Args) != mc.shift+2 {
 			return true
 		}
-		if !strict && strings.HasSuffix(c.pass.Fset.Position(call.Pos()).Filename, "_test.go") {
+		if c.skipsTestFile(call) {
 			return true
 		}
 		dst := call.Args[mc.shift]
@@ -51,6 +51,12 @@ func (c *checker) checkCopyOut(insp *inspector.Inspector) {
 		c.report(call.Pos(), msg)
 		return true
 	})
+}
+
+// skipsTestFile reports whether n is in a _test.go file, which E5 leaves to
+// strict mode.
+func (c *checker) skipsTestFile(n ast.Node) bool {
+	return !strict && strings.HasSuffix(c.pass.Fset.Position(n.Pos()).Filename, "_test.go")
 }
 
 func wipeArg(v *types.Var) string {

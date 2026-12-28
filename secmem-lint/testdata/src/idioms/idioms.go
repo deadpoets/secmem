@@ -41,9 +41,9 @@ func decryptIntoReversed(key, out *secmem.SecureBuffer) error {
 func stackArray(buf *secmem.SecureBuffer) {
 	_ = buf.WithBytes(func(b []byte) {
 		var a [32]byte
+		defer secmem.SecureWipe(a[:])
 		copy(a[:], b)
 		a[0] = b[0]
-		_ = a
 	})
 }
 
@@ -54,10 +54,10 @@ func wipedScratch(buf *secmem.SecureBuffer) {
 		copy(t, b)
 		t = append(t, b...)
 		u := append([]byte(nil), b...)
-		_ = u
+		defer secmem.SecureWipe(u)
 		var grown []byte
 		grown = append(grown, b...)
-		_ = grown
+		clear(grown)
 	})
 }
 

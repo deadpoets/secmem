@@ -748,7 +748,7 @@ func (s *exitScan) literals(n ast.Node, set pendingSet) {
 	borrow := make(map[*ast.FuncLit]bool)
 	named := make(map[*ast.FuncLit]bool)
 	scope := make(map[*ast.FuncLit]bool)
-	bind := func(lhs, rhs ast.Expr) {
+	bind := func(lhs, rhs ast.Expr, _ int) {
 		if id, ok := lhs.(*ast.Ident); ok && id.Name != "_" {
 			if lit, ok := unparen(rhs).(*ast.FuncLit); ok {
 				named[lit] = true
@@ -762,7 +762,7 @@ func (s *exitScan) literals(n ast.Node, set pendingSet) {
 		case *ast.ValueSpec:
 			for i, v := range n.Values {
 				if i < len(n.Names) {
-					bind(n.Names[i], v)
+					bind(n.Names[i], v, -1)
 				}
 			}
 		case *ast.CallExpr:
