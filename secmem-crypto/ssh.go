@@ -16,10 +16,12 @@ import (
 
 // AsSSH adapts a crypto.Signer into an [ssh.Signer].
 //
-// For Ed25519 and ECDSA keys this is [ssh.NewSignerFromSigner] unchanged —
-// each of those key types has exactly one SSH signature algorithm, so there
-// is nothing to negotiate, and [Ed25519Signer] and [ECDSASigner] already work with
-// x/crypto/ssh directly.
+// For Ed25519, ECDSA and ML-DSA keys this is [ssh.NewSignerFromSigner]
+// unchanged — each of those keys has exactly one SSH signature algorithm, so
+// there is nothing to negotiate, and [Ed25519Signer], [ECDSASigner] and
+// [MLDSASigner] already work with x/crypto/ssh directly. The algorithms for
+// ML-DSA are ssh-mldsa-44, ssh-mldsa-65 and ssh-mldsa-87; the peer has to know
+// them too.
 //
 // RSA is why this function exists. The SSH algorithm family for an RSA key
 // includes legacy ssh-rsa — SHA-1, broken for collision resistance and

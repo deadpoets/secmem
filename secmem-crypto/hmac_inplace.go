@@ -325,18 +325,18 @@ func hmacInPlace(h inPlaceHash, dst, scratch, key []byte, parts ...[]byte) {
 	secmem.SecureWipe(scratch[:max(n, block+size)])
 }
 
-// hmacIntoInPlace computes HMAC-h(key=secret, message=info) into dst. The
+// hmacIntoInPlace computes HMAC-h(key=secret, message) into dst. The
 // working region — pad || message and nothing else — is a stack array when it
 // fits, a locked buffer otherwise. Callers run it inside a Scrub window.
 //
 // Nothing secret is ever captured by a closure: a captured array would be
 // moved to the heap, which is the whole thing this file exists to avoid. The
 // locked path's closure holds only slice headers.
-func hmacIntoInPlace(b bufferOptions, h inPlaceHash, dst, secret, info []byte) error {
-	n := hmacScratchSize(h, len(info))
+func hmacIntoInPlace(b bufferOptions, h inPlaceHash, dst, secret, message []byte) error {
+	n := hmacScratchSize(h, len(message))
 	if n <= hmacStackRegion {
 		var region [hmacStackRegion]byte
-		hmacInPlace(h, dst, region[:n], secret, info)
+		hmacInPlace(h, dst, region[:n], secret, message)
 		return nil
 	}
 	buf, err := b.newEmptyBuffer(n)
@@ -344,7 +344,7 @@ func hmacIntoInPlace(b bufferOptions, h inPlaceHash, dst, secret, info []byte) e
 		return err
 	}
 	err = buf.WithBytesErr(func(region []byte) error {
-		hmacInPlace(h, dst, region, secret, info)
+		hmacInPlace(h, dst, region, secret, message)
 		return nil
 	})
 	return errors.Join(err, buf.Destroy())

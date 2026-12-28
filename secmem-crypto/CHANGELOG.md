@@ -59,6 +59,9 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem/
   errors repeated `secmemcrypto: `, up to three times. `errors.Is` and `errors.As`
   work as before; code that compares the text needs a change.
 
+- **`HMACInto` and its forms named after a hash call the message `message`.** The
+  parameter was called `info`, which is a word of HKDF. Calls do not change.
+
 ### Added
 
 - **Every key type has `Capabilities`**, and so do the `Signer` and `DecapsulationKey`
@@ -91,8 +94,14 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem/
   copy of the key.** The key stayed in locked memory until the garbage collector
   found it. This needs a Go release whose RSA key layout the module does not know.
 
+- **A buffer or key that `WipeAllSecrets` wiped still gives an error matching
+  `secmem.ErrWiped`** with the core from v1.0.0-rc.7 on, where `IsDestroyed` is true
+  for it. Without this change some calls would only match `secmem.ErrDestroyed`.
+
 ### Documentation
 
+- `AsSSH` says that it takes ML-DSA keys, and under which algorithm names. It already
+  did.
 - **Every helper names its suite.** The documentation of each exported key type and
   function that uses an algorithm has a line starting with `Suite:`, which says
   whether the algorithm is in CNSA 2.0. The list and the reasons are in

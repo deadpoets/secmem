@@ -284,7 +284,7 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 	return nil
 }
 
-// HMACInto computes HMAC(h, key=secret, message=info) into out — a
+// HMACInto computes HMAC(h, key=secret, message) into out — a
 // single-block keyed PRF, the primitive for domain-separated subkey
 // derivation from an already-uniform master key (e.g. "derive the
 // checkpoint-signing subkey" or "derive the audit-log subkey" from one root
@@ -294,7 +294,7 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // Extract step is itself HMAC, but with the arguments swapped for its own
 // purpose: HKDFSHA256Into(secret, nil, info, out) computes
 // HMAC-SHA256(zeros, secret) — secret as HKDF's *message*, an all-zero
-// value as the key — not HMAC-SHA256(secret, info). The two calls look
+// value as the key — not HMAC-SHA256(secret, message). The two calls look
 // similar and silently derive completely different bytes from the same
 // inputs; use HMACInto when you need a raw keyed PRF and HKDFInto when you
 // need RFC 5869's full Extract-then-Expand construction.
@@ -310,7 +310,7 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // agreeing with them on a fixed input — HMAC is computed in place: two of the
 // standard library's one-shot hash calls, whose digest state is a stack
 // local, over a working region that holds the padded key and the message. The
-// region is a stack array inside a [secmem.ScrubErr] window for an info up to
+// region is a stack array inside a [secmem.ScrubErr] window for a message up to
 // about 1 KiB and a locked buffer beyond that; where that memory cannot be
 // locked the call fails. The residue test finds neither the key, nor the key
 // XORed into either pad, nor either digest state, outside locked memory.
@@ -323,12 +323,12 @@ func Argon2IntoContext(ctx context.Context, password, salt []byte, p Argon2Param
 // runtimesecret build the objects are erased at the first garbage collection
 // after they become unreachable, not when HMACInto returns.
 //
-// out is borrowed for the call; if secret or info is itself borrowed from
-// another SecureBuffer around it, that is a nested borrow: acquire in
+// out is borrowed for the call; if secret or message is itself borrowed
+// from another SecureBuffer around it, that is a nested borrow: acquire in
 // ascending [secmem.SecureBuffer.LockOrder] (create that buffer before out).
 //
 // Suite: CNSA 2.0 with SHA-384 or SHA-512; not CNSA with other hashes.
-func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
+func HMACInto(h func() hash.Hash, secret, message []byte, out *secmem.SecureBuffer, opts ...Option) error {
 	o := resolveOptions(opts)
 	if err := o.checkFIPS("secmemcrypto: hmac derive"); err != nil {
 		return err
@@ -354,7 +354,7 @@ func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer,
 	if id := inPlaceHashOf(probe); id != hashNone {
 		err := secmem.ScrubErr(func() error {
 			return out.WithBytesErr(func(dst []byte) error {
-				return hmacIntoInPlace(o.buf, id, dst, secret, info)
+				return hmacIntoInPlace(o.buf, id, dst, secret, message)
 			})
 		})
 		if err != nil {
@@ -367,7 +367,7 @@ func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer,
 	}
 	err := secmem.ScrubErr(func() error {
 		mac := hmac.New(h, secret)
-		mac.Write(info)
+		mac.Write(message)
 		return out.WithBytesErr(func(dst []byte) error {
 			mac.Sum(dst[:0])
 			return nil
@@ -384,22 +384,22 @@ func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer,
 // changed default.
 //
 // Suite: not CNSA. NIST-approved. For CNSA 2.0 use [HMACSHA384Into] or [HMACSHA512Into].
-func HMACSHA256Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
-	return HMACInto(sha256.New, secret, info, out, opts...)
+func HMACSHA256Into(secret, message []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return HMACInto(sha256.New, secret, message, out, opts...)
 }
 
 // HMACSHA384Into is [HMACInto] over SHA-384, in place. out.Len() must be 48.
 //
 // Suite: CNSA 2.0. NIST-approved.
-func HMACSHA384Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
-	return HMACInto(sha512.New384, secret, info, out, opts...)
+func HMACSHA384Into(secret, message []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return HMACInto(sha512.New384, secret, message, out, opts...)
 }
 
 // HMACSHA512Into is [HMACInto] over SHA-512, in place. out.Len() must be 64.
 //
 // Suite: CNSA 2.0. NIST-approved.
-func HMACSHA512Into(secret, info []byte, out *secmem.SecureBuffer, opts ...Option) error {
-	return HMACInto(sha512.New, secret, info, out, opts...)
+func HMACSHA512Into(secret, message []byte, out *secmem.SecureBuffer, opts ...Option) error {
+	return HMACInto(sha512.New, secret, message, out, opts...)
 }
 
 // HKDFInto derives out.Len() bytes from secret using HKDF (RFC 5869) over
