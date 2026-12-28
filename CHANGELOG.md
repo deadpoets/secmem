@@ -150,6 +150,9 @@ sigma.
   arena larger than `QuarantineLimits.Bytes`. Such a region is unmapped at once, but
   was reported as held. With the default limits this concerns regions over 4 GiB, or
   over 16 MiB on 32-bit platforms.
+- **`ReadFrom` counts what it took from the source whenever it returns an error.** If
+  the buffer was destroyed, wiped, sealed or made read-only while the source was
+  read, or could not be opened, it returned 0 although the source was used up.
 
 ### Fixed
 
@@ -222,6 +225,9 @@ sigma.
 - **`examples/password-login`: `register` refuses an empty password**, and a colon in
   the user name, which on Windows names a stream of another file. A record that could
   not be written completely is removed, and a termination signal wipes the password.
+- **`Seal` returned `ErrWiped` for a buffer that was not wiped**, if a
+  `WipeAllSecrets` that began before the buffer was made took the seal key at that
+  moment. The secret was still there, unsealed. `Seal` now takes a new key.
 
 ### Added
 
@@ -239,6 +245,9 @@ sigma.
 - **The error for a refused lock gives the size that was asked for.** On Linux and
   macOS, when the limit is already the hard limit, it says that `EnsureMemlockLimit`
   cannot raise it without privilege, where it recommended that call.
+- **`ErrWipeFailed`: `errors.Is` tells that a secret was not wiped**, because the
+  system refused to make its memory writable. `Destroy` and `WipeAllSecrets` said so
+  only in the message.
 - `HardenLevel.String`, for logs: `no-dump|no-new-privs`, or `none`.
 
 ### Documentation
@@ -254,6 +263,12 @@ sigma.
   `Destroy` says what to do with its error. `WipeAllSecrets` covers what is live when it
   starts. `Seal` and `Unseal` are not counted. `Seal` says that a very large buffer
   can pause the program.
+- `NewBuffer` and `NewSecret` say that their input must not be a slice borrowed from
+  another buffer: that wipes the other buffer. `InstallTerminationWipeNoExit` no
+  longer suggests itself for draining connections. `ErrWiped`, `ErrLockBudget`,
+  `CopyIn` and `SecureArena.LiveCount` describe cases they left out. `HardenProcess`
+  says that its set of mitigations is fixed for version 1. `Secret` says that `==`
+  compares which buffer two Secrets share, and never the contents.
 - `Capabilities` says that its bool fields are the form for programs, and how to
   print all of them.
 - The `redact` package comment lists more of what the rules do not catch: a value

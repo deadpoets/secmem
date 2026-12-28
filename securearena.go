@@ -605,7 +605,9 @@ func (a *SecureArena) Acquire() (*ArenaSlot, error) {
 	return &ArenaSlot{arena: a.arenaState, idx: i, generation: gen}, nil
 }
 
-// LiveCount returns the number of currently acquired (live) slots.
+// LiveCount returns the number of slots acquired and not yet released. It still
+// counts handles held after Destroy or [WipeAllSecrets], for which
+// [ArenaSlot.IsLive] is false.
 func (a *SecureArena) LiveCount() int {
 	if a == nil || a.arenaState == nil {
 		return 0

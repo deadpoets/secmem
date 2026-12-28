@@ -140,6 +140,11 @@ func completeTermination(sig os.Signal, forceExit, inheritedIgnore bool, reraise
 //
 //	defer secmem.InstallTerminationWipe()()
 //
+// The wipe happens at the signal. A server that finishes running requests on
+// SIGTERM must not use this, because those requests lose their keys: call
+// [WipeAllSecrets] after the drain instead, as shown in
+// https://github.com/deadpoets/secmem/blob/main/docs/adoption.md.
+//
 // With no arguments it handles [os.Interrupt] (SIGINT) and SIGTERM. Pass
 // explicit signals to override. With SIGQUIT, the Go runtime still prints its
 // goroutine dump and exits, but only after the wipe.
@@ -252,7 +257,8 @@ func InstallTerminationWipe(signals ...os.Signal) (uninstall func()) {
 // termination entirely to the caller.
 //
 // Choose it when your own handler performs a graceful shutdown that must not be
-// truncated — flushing logs, draining connections — and will exit on its own.
+// truncated, such as flushing logs, and will exit on its own. It is not for
+// draining requests that need a secret: this wipes at the signal too.
 // Read the warning in [InstallTerminationWipe] first: after the wipe your
 // secrets are gone, and a
 // shutdown path that keeps doing cryptography gets [ErrWiped] from every key

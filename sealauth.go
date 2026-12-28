@@ -101,6 +101,9 @@ const (
 	sealTagLen    = 32
 	sealNonceLen  = 16
 
+	// prekeyAttempts bounds withPrekey's retries.
+	prekeyAttempts = 100
+
 	// sealChunkLen is how much one Scrub window encrypts. A window holds off
 	// asynchronous preemption on Linux, and with it a garbage collection
 	// waiting to stop this goroutine, so a large buffer is done in pieces. A
@@ -142,24 +145,34 @@ var sealKeys sealKeyring //nolint:gochecknoglobals // one prekey per process, by
 // cannot deadlock against the janitor's passes, which lock one region at a
 // time.
 func (k *sealKeyring) withPrekey(fn func(prekey []byte, gen uint64) error) error {
-	k.mu.Lock()
-	if k.lock == nil || k.wiped.Load() {
-		if err := k.initLocked(); err != nil {
-			k.mu.Unlock()
-			return err
+	// Each further round takes another WipeAllSecrets. The bound only keeps a
+	// program that wipes in a loop from holding the caller here.
+	for range prekeyAttempts {
+		k.mu.Lock()
+		if k.lock == nil || k.wiped.Load() {
+			if err := k.initLocked(); err != nil {
+				k.mu.Unlock()
+				return err
+			}
 		}
-	}
-	lock, region, wiped, gen := k.lock, k.region, k.wiped, k.gen
-	k.mu.Unlock()
+		lock, region, wiped, gen := k.lock, k.region, k.wiped, k.gen
+		k.mu.Unlock()
 
-	lock.rLock()
-	defer lock.rUnlock()
-	if wiped.Load() {
-		// Wiped between the check above and the lock; the caller's own
-		// region is being wiped by the same pass.
-		return ErrWiped
+		lock.rLock()
+		if wiped.Load() {
+			// Wiped between the check above and the lock. The caller's region is
+			// not necessarily part of that pass: a buffer made after it started
+			// is not. Take a fresh prekey; a caller that needs the old one sees
+			// the generation differ and returns ErrWiped.
+			lock.rUnlock()
+			continue
+		}
+		return func() error {
+			defer lock.rUnlock()
+			return fn(region.inner[:sealPrekeyLen], gen)
+		}()
 	}
-	return fn(region.inner[:sealPrekeyLen], gen)
+	return errors.New("secmem: seal prekey: wiped each time before it could be used")
 }
 
 // initLocked allocates and fills a prekey, releasing a wiped predecessor's
@@ -172,7 +185,7 @@ func (k *sealKeyring) initWith(alloc func(int) (secRegion, []byte, allocInfo, er
 	if k.lock != nil {
 		// The emergency wipe left the old region mapped and zero; reclaim it
 		// the way an owner's Destroy would. Nothing can be borrowing it: every
-		// withPrekey saw wiped and returned.
+		// withPrekey saw wiped and let go of the lock.
 		_ = emergencyJanitor.release(k.key, false)
 		k.lock, k.region, k.wiped, k.key = nil, secRegion{}, nil, 0
 	}
