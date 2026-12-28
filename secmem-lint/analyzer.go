@@ -22,8 +22,8 @@ const (
 )
 
 // Analyzer is the secmem-lint analysis pass. It is exported so it can be driven
-// by cmd/secmem-lint (singlechecker, for `go vet -vettool`) or embedded as a
-// golangci-lint module plugin.
+// by cmd/secmem-lint (singlechecker, for `go vet -vettool`) or by another
+// go/analysis driver.
 var Analyzer = &analysis.Analyzer{ //nolint:gochecknoglobals // go/analysis convention: the analyzer is an exported package-level var.
 	Name:      "secmemlint",
 	Doc:       "flags secret material escaping a secmem borrowing closure",
@@ -98,9 +98,10 @@ func (c *checker) checkBorrow(acc accessor, status accessorStatus) {
 		// The closure is something the analyzer cannot see into — a value
 		// returned by a call, a method value, a field. Silence would let a
 		// project believe it is covered; strict mode says so instead.
-		// A wrapper's forwarded parameter is the exception: its closures
+		// A wrapper's forwarded parameter is an exception: its closures
 		// are checked where they are written, at the wrapper's call sites.
-		if strict && !c.isForwardedParam(acc.closureArg) {
+		// Another is secmem.SecureWipe, which only clears the buffer.
+		if strict && !c.isForwardedParam(acc.closureArg) && !c.isSecureWipe(acc.closureArg) {
 			c.report(acc.closureArg.Pos(),
 				"borrowed closure is not a function literal and cannot be checked; pass a func literal, a local variable assigned one, or a function declared in this package")
 		}
@@ -507,6 +508,30 @@ func (c *checker) resolveClosure(arg ast.Expr) (ast.Node, *ast.BlockStmt) {
 		return c.resolveInstantiation(e.X)
 	}
 	return nil, nil
+}
+
+// isSecureWipe reports whether a closure argument is secmem.SecureWipe itself,
+// or a variable that only ever holds it.
+func (c *checker) isSecureWipe(arg ast.Expr) bool {
+	arg = unparen(arg)
+	if id, ok := arg.(*ast.Ident); ok {
+		if v, ok := c.pass.TypesInfo.Uses[id].(*types.Var); ok {
+			def, ok := c.defs.singleDef(v)
+			if !ok {
+				return false
+			}
+			arg = unparen(def)
+		}
+	}
+	id, ok := arg.(*ast.Ident) // under a dot import
+	if sel, isSel := arg.(*ast.SelectorExpr); isSel {
+		id, ok = sel.Sel, true
+	}
+	if !ok {
+		return false
+	}
+	fn, ok := c.pass.TypesInfo.Uses[id].(*types.Func)
+	return ok && fn.Pkg() != nil && fn.Pkg().Path() == secmemPkg && fn.Name() == "SecureWipe"
 }
 
 // resolveInstantiation resolves the function an explicit instantiation

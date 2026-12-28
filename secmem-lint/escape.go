@@ -465,6 +465,11 @@ func (s *escapeScan) inner(expr ast.Expr) bool {
 	case *ast.StarExpr:
 		// The value stored in a pointee (*pp as a slice): not tracked.
 		return false
+	case *ast.CallExpr:
+		// append(append(x, …), b...) writes where append(x, …) does.
+		if base := baseOfAppend(pass, e); base != ast.Expr(e) {
+			return s.inner(base)
+		}
 	}
 	// Not a variable at all: a fresh value written in place, as in
 	// append([]byte(nil), b...) or copy(make([]byte, n), b).
@@ -605,9 +610,10 @@ func (s *escapeScan) innerAt(expr ast.Expr, path accessPath, steps []pathStep) b
 	return true // not mentioned: the zero value
 }
 
-// aliasOfBorrowed reports whether obj is a local bound once to (a slice or
-// element of) a borrowed slice, so that writing through it writes secure
-// memory.
+// aliasOfBorrowed reports whether obj is a local that only ever holds a window
+// onto a borrowed slice, so that writing through it writes secure memory. It
+// may be written more than once: out := q[:0]; out = append(out, b...), or
+// rest = rest[n:].
 func (s *escapeScan) aliasOfBorrowed(obj types.Object, depth int) bool {
 	if depth > 8 {
 		return false
@@ -619,18 +625,88 @@ func (s *escapeScan) aliasOfBorrowed(obj types.Object, depth int) bool {
 	if !ok || !s.isLocal(v) {
 		return false
 	}
-	def, ok := s.c.defs.singleDef(v)
-	if !ok {
+	def := s.c.defs.vars[v]
+	if def == nil || def.opaque != 0 {
 		return false
 	}
-	result := false
-	if root := aliasRoot(def); root != nil {
-		if o := s.c.pass.TypesInfo.ObjectOf(root); o != nil {
-			result = s.acc.params[o] || s.acc.otherBorrowed[o] || s.aliasOfBorrowed(o, depth+1)
+	s.aliases[obj] = false // for a = b; b = a
+	// An append stays in secure memory only while there is room. A window that
+	// was cut shorter has some; the full slice and a nil one have none.
+	bound, appends, full := false, false, def.declared
+	for _, d := range def.defs {
+		if d.tuple {
+			return false
+		}
+		base := baseOfAppend(s.c.pass, d.expr)
+		appended := base != d.expr
+		appends = appends || appended
+		root := aliasRoot(base)
+		if root == nil {
+			return false
+		}
+		o := s.c.pass.TypesInfo.ObjectOf(root)
+		if o == obj {
+			continue
+		}
+		if o == nil || !s.acc.params[o] && !s.acc.otherBorrowed[o] && !s.aliasOfBorrowed(o, depth+1) {
+			return false
+		}
+		bound = true
+		full = full || !cutShorter(base)
+	}
+	s.aliases[obj] = bound && (!appends || !full)
+	return s.aliases[obj]
+}
+
+// cutShorter reports whether expr is x[i:j], which leaves room to append.
+// x[i:j:k] says how much, and usually none.
+func cutShorter(expr ast.Expr) bool {
+	e, ok := unparen(expr).(*ast.SliceExpr)
+	if !ok || e.High == nil || e.Slice3 {
+		return false
+	}
+	call, ok := unparen(e.High).(*ast.CallExpr)
+	return !ok || len(call.Args) != 1 || types.ExprString(call.Fun) != "len" ||
+		types.ExprString(call.Args[0]) != types.ExprString(e.X)
+}
+
+// fullBorrowed reports whether dst is borrowed memory with no room behind it, so
+// that an append to it always moves to the heap: a borrowed slice has no spare
+// capacity, and only a window that was cut shorter has some.
+func (s *escapeScan) fullBorrowed(dst ast.Expr) bool {
+	base := baseOfAppend(s.c.pass, dst)
+	root := aliasRoot(unparen(base))
+	if root == nil {
+		return false
+	}
+	obj := s.c.pass.TypesInfo.ObjectOf(root)
+	borrowed := s.acc.params[obj] || s.acc.otherBorrowed[obj]
+	if !borrowed && !s.aliasOfBorrowed(obj, 0) {
+		return false
+	}
+	for e := unparen(base); ; {
+		sl, ok := e.(*ast.SliceExpr)
+		if !ok {
+			break
+		}
+		if sl.High != nil {
+			return !cutShorter(sl)
+		}
+		e = unparen(sl.X)
+	}
+	if borrowed {
+		return true
+	}
+	for _, d := range s.c.defs.vars[obj.(*types.Var)].defs {
+		b := baseOfAppend(s.c.pass, d.expr)
+		if r := aliasRoot(b); r != nil && s.c.pass.TypesInfo.ObjectOf(r) == obj && !cutShorter(b) {
+			continue // no new room
+		}
+		if !s.fullBorrowed(b) {
+			return false
 		}
 	}
-	s.aliases[obj] = result
-	return result
+	return true
 }
 
 // aliasRoot returns the identifier a slice/index/paren chain is rooted at —
@@ -726,7 +802,8 @@ func (s *escapeScan) checkCall(call *ast.CallExpr) {
 	}
 	switch builtinName(pass, call) {
 	case "append":
-		if len(call.Args) >= 2 && !s.inner(call.Args[0]) && s.anyTainted(call.Args) {
+		if len(call.Args) >= 2 && (!s.inner(call.Args[0]) && s.anyTainted(call.Args) ||
+			s.fullBorrowed(call.Args[0]) && s.anyTainted(call.Args[1:])) {
 			s.c.report(call.Pos(), "append() copies borrowed secret bytes into a slice outside the closure")
 		}
 		return

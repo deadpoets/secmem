@@ -52,7 +52,10 @@ func wipedScratch(buf *secmem.SecureBuffer) {
 		t := make([]byte, len(b))
 		defer secmem.SecureWipe(t)
 		copy(t, b)
-		t = append(t, b...)
+		w := make([]byte, 0, 2*len(b))
+		defer func() { secmem.SecureWipe(w) }()
+		w = append(w, b...)
+		w = append(w, b...)
 		u := append([]byte(nil), b...)
 		defer secmem.SecureWipe(u)
 		var grown []byte

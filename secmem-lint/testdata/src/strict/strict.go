@@ -87,6 +87,21 @@ func unresolvable(buf *secmem.SecureBuffer, cb callbacks, cond bool) {
 	_ = buf.WithBytes(nil)               // ok: not a closure
 }
 
+func overwrite(b []byte) { sink = b }
+
+// wipeAsClosure clears the buffer and needs no look inside.
+func wipeAsClosure(buf *secmem.SecureBuffer, cond bool) {
+	defer buf.Destroy()
+	_ = buf.WithBytes(secmem.SecureWipe) // ok
+	wipe := secmem.SecureWipe
+	_ = buf.WithBytes(wipe) // ok
+	either := secmem.SecureWipe
+	if cond {
+		either = overwrite
+	}
+	_ = buf.WithBytes(either) // want `secmem-lint: borrowed closure is not a function literal and cannot be checked`
+}
+
 // --- a SecureArena method inside a slot borrow of an unknown arena ---
 
 func unknownArena(slot *secmem.ArenaSlot, arena *secmem.SecureArena) {
