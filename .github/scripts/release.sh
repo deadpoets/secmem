@@ -373,7 +373,7 @@ bash .github/scripts/go-current.sh --local ||
 # workspace masks a wrong go.mod by resolving siblings from disk.
 printf '  ...   building and testing %s with GOWORK=off\n' "$module"
 (cd "$src/$dir" && GOWORK=off go build ./... >/dev/null) || die "go build failed with GOWORK=off"
-(cd "$src/$dir" && GOWORK=off go test ./... >/dev/null) || die "go test failed with GOWORK=off"
+(cd "$src/$dir" && GOWORK=off go test -count=1 ./... >/dev/null) || die "go test failed with GOWORK=off"
 ok "builds and tests against released dependencies"
 
 # The changelog heading is NOT always the tag. Keep a Changelog numbers the

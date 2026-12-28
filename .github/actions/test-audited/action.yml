@@ -54,5 +54,7 @@ runs:
           sudo prlimit --pid $$ --memlock=unlimited:unlimited || true
         fi
         echo "memlock soft/hard: $(ulimit -Sl) / $(ulimit -Hl)"
-        go test ${{ inputs.args }} -json ./... \
+        # -count=1: setup-go restores the test cache of an earlier run, and a
+        # cached pass says nothing about this machine and its kernel.
+        go test -count=1 ${{ inputs.args }} -json ./... \
           | "$RUNNER_TEMP/skipaudit$(go env GOEXE)" -allow "$GITHUB_WORKSPACE/.github/skip-allowlist/${{ inputs.allowlist }}.txt" -require '${{ inputs.require }}'
