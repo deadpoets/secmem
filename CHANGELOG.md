@@ -33,7 +33,7 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem`
 |---|---|---|---|
 | every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | 386 only: `Scrub` erased nothing, as `Capabilities` said. In 1.0.0-rc.6 `Seal` relies on it, and could leave keystream and half of its root key in memory. On 0.8 `Seal` does not use that keystream | |
 | before 0.8.5; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `redact` removed only the first value of a list, such as two cookies in a printed `http.Header`, and only part of a quoted value that was cut off | |
-| every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | `redact` left other credentials in the text: a URL password with an unescaped `@`, the parameters of `Authorization: Digest`, a key in terminal colours, a PGP private key, a PEM private key without its footer. `redact.Handler` also wrote the printable bytes of a raw key, and showed what a nested type had hidden in `LogValue` | |
+| every 0.x release, 0.8.5 included; 1.0.0-rc.1 to rc.6 | 1.0.0-rc.7 | `redact` left other credentials in the text: a URL password with an unescaped `@`, the parameters of `Authorization: Digest`, a key in terminal colours, a PGP private key, a PEM private key without its footer, a URL parameter after an `&` written as `\u0026` or `&amp;`, the cookies after one with a space in its value. `redact.Handler` also wrote the printable bytes of a raw key, showed what a nested type had hidden in `LogValue`, and showed what a `slog.Attr` inside another value held, whatever its key | |
 | 0.5.0 to 0.8.4; 1.0.0-rc.1 to rc.6 | 0.8.5, 1.0.0-rc.7 | `httpauth` could send the credential to a host that was not listed, if a listed name has a Greek sigma: the two forms of that letter make two domains | |
 | before 0.8.4; 1.0.0-rc.1 to rc.5 | 0.8.4, 1.0.0-rc.6 | `ReadFrom` and `NewBufferFromReader` accepted a secret cut short by a dropped connection as complete, with a nil error. On a release candidate, compare the length with what you expect | [GHSA-9m7h-5h3v-x3fm](https://github.com/deadpoets/secmem/security/advisories/GHSA-9m7h-5h3v-x3fm) |
 | before 0.8.3; 1.0.0-rc.1 to rc.4 | 0.8.3, 1.0.0-rc.5 | Legacy builds: a garbage collection inside `Scrub` could leave the key in freed stack memory | [GHSA-hrq3-3h3x-4236](https://github.com/deadpoets/secmem/security/advisories/GHSA-hrq3-3h3x-4236) |
@@ -46,7 +46,7 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem`
 | before 0.7.0 | 0.7.0 | `InstallTerminationWipe`: with a signal inherited as ignored (`cmd &` in a script), the process wiped its keys and ran on with zeros | |
 | before 0.7.0 | 0.7.0 | A `WipeAllSecrets` that ran while `NewBuffer` was copying missed the new secret | |
 | 0.6.0 | 0.7.0 | `redact.Handler` wrote the bytes of a `SecureBuffer` in an unexported field to the log | [GHSA-jp56-435h-vxfj](https://github.com/deadpoets/secmem/security/advisories/GHSA-jp56-435h-vxfj) |
-| 0.5.0 to 0.8.3 | 1.0.0-rc.1 | `httpauth` with no hosts named sent the credential to every host, redirect targets included. This was documented; it is now an error. **On 0.8, always name the hosts** | |
+| 0.5.0 and later in the 0.x line, 0.8.5 included | 1.0.0-rc.1 | `httpauth` with no hosts named sent the credential to every host, redirect targets included. This was documented; it is now an error. **On 0.8, always name the hosts** | |
 | 0.5.0 | 0.6.0 | `httpauth` sent the credential over cleartext `http://` to a listed host | |
 | before 0.6.0 | 0.6.0 | When the function passed to `Scrub` panicked, its stack was not wiped | |
 | before 0.6.0 | 0.6.0 | A released `ArenaSlot` handle that waited for the lock could read or overwrite the next owner's secret | |
@@ -159,6 +159,20 @@ sigma.
 - **`ReadFrom` counts what it took from the source whenever it returns an error.** If
   the buffer was destroyed, wiped, sealed or made read-only while the source was
   read, or could not be opened, it returned 0 although the source was used up.
+- **`httpauth.WithHosts` refuses more entries that are not one host name**, with
+  `ErrInvalidConfig`: a list in one string (`"a.com,b.com"`, as an environment variable
+  gives it), and a name with an ASCII character other than letters, digits, `-`, `.` and
+  `_`, such as a quote, `$HOST` or `%2e`. The constructor accepted them, and requests to
+  the intended host went out without the credential. Split a list and pass one host per
+  argument.
+- `httpauth.WithHosts` reads the zone of an IPv6 address as a URL writes it:
+  `[fe80::1%25eth0]` now matches the URL it was copied from. `[fe80::1%eth0]` works as
+  before. If your entry has a numeric zone that starts with 25, write it with `%25`:
+  `[fe80::1%251]` is now zone 1, and zone 251 is `[fe80::1%25251]`.
+- `redact.Handler` marks a value that it cuts at 64 KiB with `[REDACTED:truncated]`, and
+  drops the token that the cut falls inside. Part of a token could stay, with no sign of
+  the cut. This shows only if `WithMaxLen` is off or above 64 KiB. A value that is one
+  unbroken run of token characters longer than that leaves only the marker.
 
 ### Fixed
 
@@ -234,6 +248,19 @@ sigma.
 - **`Seal` returned `ErrWiped` for a buffer that was not wiped**, if a
   `WipeAllSecrets` that began before the buffer was made took the seal key at that
   moment. The secret was still there, unsealed. `Seal` now takes a new key.
+- **`redact.Handler` showed what a `slog.Attr` or `slog.Value` inside another value
+  held**, for example in a logged `[]any` of arguments. The key was not checked against
+  your sensitive keys, and a type that hides its value in `LogValue` was printed with
+  its fields. Pointers to both types are covered too.
+- `redact` finds the credentials of a URL whose `&` is written as `\u0026`, as
+  `encoding/json` does, or as `&amp;`: `code=`, `key=`, `sig=` and the others passed.
+- `redact` removes a `Cookie` header whole when a cookie value is quoted and has a space
+  in it. The cookies after that one stayed in the text.
+- `redact` keeps the other fields of compact JSON. A URL with a port, followed by a
+  field with an email address, lost everything between the two, and `null`, `true` or
+  `false` under a credential key took the fields after it along. In return, a URL
+  password with a double quote followed directly by `,`, `:`, `}` or `]` is no longer
+  recognised; the package documentation lists this.
 
 ### Added
 
@@ -255,6 +282,10 @@ sigma.
   system refused to make its memory writable. `Destroy` and `WipeAllSecrets` said so
   only in the message.
 - `HardenLevel.String`, for logs: `no-dump|no-new-privs`, or `none`.
+- **`httpauth.Transport.CloseIdleConnections`** passes the call on to the base
+  transport. `http.Client.CloseIdleConnections`, which the package recommends for
+  dropping the copies of the credential that idle connections hold, did nothing through
+  a `Transport` and did not say so. A base without the method keeps its connections.
 
 ### Documentation
 
@@ -285,6 +316,11 @@ sigma.
   `http://`.
 - Links from the README and `docs/` to the other modules and the examples are full
   URLs, so that they work from the module cache.
+- `redact`: the names of the built-in rules are kept throughout v1, so a program can
+  pick rules by name. A minor release can add rules.
+- `redact`: the package documentation names what some ordinary messages lose, such as
+  the position in `unexpected token: [ at line 3`. `WithoutDefaultSensitiveKeys` says
+  that adding the default keys back is not the same as keeping them.
 
 ### Repository
 
