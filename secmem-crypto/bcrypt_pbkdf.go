@@ -112,8 +112,8 @@ func BcryptPBKDFInto(password, salt []byte, rounds int, out *secmem.SecureBuffer
 	if out == nil {
 		return errors.New("secmemcrypto: bcrypt_pbkdf derive: nil output buffer")
 	}
-	if out.IsDestroyed() {
-		return fmt.Errorf("secmemcrypto: bcrypt_pbkdf derive: %w", secmem.ErrDestroyed)
+	if err := bufferGone(out); err != nil {
+		return fmt.Errorf("secmemcrypto: bcrypt_pbkdf derive: %w", err)
 	}
 	if err := bcryptpbkdf.Check(out.Len(), password, salt, rounds); err != nil {
 		return fmt.Errorf("secmemcrypto: bcrypt_pbkdf derive: %w", err)

@@ -292,8 +292,8 @@ func validateArgon2(password, salt []byte, p Argon2Params, out *secmem.SecureBuf
 	if out == nil {
 		return 0, errors.New("secmemcrypto: nil output buffer")
 	}
-	if out.IsDestroyed() {
-		return 0, fmt.Errorf("secmemcrypto: argon2 derive: %w", secmem.ErrDestroyed)
+	if err := bufferGone(out); err != nil {
+		return 0, fmt.Errorf("secmemcrypto: argon2 derive: %w", err)
 	}
 	if p.Time < 1 {
 		return 0, fmt.Errorf("secmemcrypto: argon2 derive: time (passes) must be >= 1, got %d", p.Time)

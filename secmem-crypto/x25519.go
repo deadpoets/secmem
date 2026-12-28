@@ -109,8 +109,8 @@ func NewX25519Key(scalarBuf *secmem.SecureBuffer, opts ...Option) (*X25519Key, e
 	if scalarBuf == nil {
 		return nil, errors.New("secmemcrypto: nil SecureBuffer")
 	}
-	if scalarBuf.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: new x25519 key: %w", secmem.ErrDestroyed)
+	if err := bufferGone(scalarBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: new x25519 key: %w", err)
 	}
 	if n := scalarBuf.Len(); n != x25519.ScalarSize {
 		return nil, fmt.Errorf("%w: got %d, want %d", ErrBadScalarLength, n, x25519.ScalarSize)
@@ -166,8 +166,11 @@ func checkX25519Scalar(scalar []byte) error {
 // used as key material; that error wraps [ErrLowOrderPoint] — or if this key
 // is destroyed or sealed.
 func (k *X25519Key) SharedSecret(peerPub [32]byte) (*secmem.SecureBuffer, error) {
-	if k == nil || k.scalarBuf == nil || k.scalarBuf.IsDestroyed() {
+	if k == nil {
 		return nil, fmt.Errorf("secmemcrypto: shared secret: %w", secmem.ErrDestroyed)
+	}
+	if err := bufferGone(k.scalarBuf); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: shared secret: %w", err)
 	}
 	if k.scalarBuf.IsSealed() {
 		return nil, fmt.Errorf("secmemcrypto: shared secret: %w", secmem.ErrSealed)

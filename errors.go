@@ -18,8 +18,9 @@ var ErrDestroyed = errors.New("secmem: secure memory has been destroyed")
 // wrongly kept from an earlier callback does not fault, but nothing new is
 // handed out: a borrow would give the caller zeros to use as a key, and a write
 // would be a new live secret that the emergency wipe already reported as
-// handled. Length and state queries (Len, IsDestroyed, Capabilities) and
-// teardown (Destroy, [ArenaSlot.Release]) still work.
+// handled. IsDestroyed reports true. Len and Capabilities still answer, and
+// teardown (Destroy, [ArenaSlot.Release]) still works; Destroy is what releases
+// the memory.
 //
 // It wraps [ErrDestroyed], so existing errors.Is(err, ErrDestroyed) checks keep
 // working; test for ErrWiped only when you need to tell "the process

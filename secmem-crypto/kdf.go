@@ -339,8 +339,8 @@ func HMACInto(h func() hash.Hash, secret, info []byte, out *secmem.SecureBuffer,
 	if out == nil {
 		return errors.New("secmemcrypto: nil output buffer")
 	}
-	if out.IsDestroyed() {
-		return fmt.Errorf("secmemcrypto: hmac derive: %w", secmem.ErrDestroyed)
+	if err := bufferGone(out); err != nil {
+		return fmt.Errorf("secmemcrypto: hmac derive: %w", err)
 	}
 	probe := h()
 	if probe == nil {
@@ -456,8 +456,8 @@ func HKDFInto(h func() hash.Hash, secret, salt, info []byte, out *secmem.SecureB
 	if out == nil {
 		return errors.New("secmemcrypto: nil output buffer")
 	}
-	if out.IsDestroyed() {
-		return fmt.Errorf("secmemcrypto: hkdf derive: %w", secmem.ErrDestroyed)
+	if err := bufferGone(out); err != nil {
+		return fmt.Errorf("secmemcrypto: hkdf derive: %w", err)
 	}
 	size := out.Len()
 	if size <= 0 {

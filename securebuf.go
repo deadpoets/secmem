@@ -421,6 +421,12 @@ func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg confi
 // placing it in quarantine failed, or if write access could not be restored,
 // in which case the range is released without the wipe; several may be
 // joined.
+//
+// Do not retry on an error, and do not fail the operation the secret was used
+// for: nothing is left to destroy. Log it and look into it. [ErrCanaryViolation]
+// is a bug in this process that wrote out of bounds. [ErrIntegrity] means memory
+// changed while the buffer was sealed. An OS error can mean that the secret was
+// not wiped; the message then says that the region was released unwiped.
 func (s *SecureBuffer) Destroy() error {
 	if s == nil || s.bufferState == nil {
 		return nil
@@ -484,16 +490,19 @@ func (s *SecureBuffer) Destroy() error {
 	return nil
 }
 
-// IsDestroyed reports whether the buffer has been destroyed. It is true for a
-// nil or zero-value buffer, and false for one that [WipeAllSecrets] wiped but
-// nobody has destroyed yet.
+// IsDestroyed reports whether the secret is gone and the buffer can no longer be
+// used: after [SecureBuffer.Destroy], after [WipeAllSecrets] wiped it, and for a
+// nil or zero-value buffer. A sealed buffer is not destroyed.
+//
+// True does not mean that the memory was released. After WipeAllSecrets,
+// Destroy is still what does that, so call it whatever IsDestroyed says.
 func (s *SecureBuffer) IsDestroyed() bool {
 	if s == nil || s.bufferState == nil {
 		return true
 	}
 	s.mu.rLock()
 	defer s.mu.rUnlock()
-	return s.region().inner == nil
+	return s.region().inner == nil || s.wiped.Load()
 }
 
 // ---------------------------------------------------------------------------

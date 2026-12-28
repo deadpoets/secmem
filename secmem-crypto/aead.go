@@ -58,8 +58,8 @@ func OpenInto(out *secmem.SecureBuffer, aead cipher.AEAD, nonce, ciphertext, add
 	if out == nil {
 		return errors.New("secmemcrypto: open: nil output buffer")
 	}
-	if out.IsDestroyed() {
-		return fmt.Errorf("secmemcrypto: open: %w", secmem.ErrDestroyed)
+	if err := bufferGone(out); err != nil {
+		return fmt.Errorf("secmemcrypto: open: %w", err)
 	}
 	if len(nonce) != aead.NonceSize() {
 		return fmt.Errorf("secmemcrypto: open: nonce length %d, want %d", len(nonce), aead.NonceSize())
@@ -129,8 +129,8 @@ func SealFrom(dst []byte, aead cipher.AEAD, nonce []byte, plaintext *secmem.Secu
 	if plaintext == nil {
 		return nil, errors.New("secmemcrypto: seal: nil plaintext buffer")
 	}
-	if plaintext.IsDestroyed() {
-		return nil, fmt.Errorf("secmemcrypto: seal: %w", secmem.ErrDestroyed)
+	if err := bufferGone(plaintext); err != nil {
+		return nil, fmt.Errorf("secmemcrypto: seal: %w", err)
 	}
 	if len(nonce) != aead.NonceSize() {
 		return nil, fmt.Errorf("secmemcrypto: seal: nonce length %d, want %d", len(nonce), aead.NonceSize())
