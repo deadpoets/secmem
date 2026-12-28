@@ -6,7 +6,7 @@ toolchain go1.27.5
 
 require (
 	filippo.io/edwards25519 v1.2.0
-	github.com/deadpoets/secmem v0.7.0
+	github.com/deadpoets/secmem v0.8.4
 	golang.org/x/crypto v0.57.0
 )
 
