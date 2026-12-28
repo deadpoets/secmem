@@ -72,7 +72,7 @@ func TestExtractionSealedVictimHelper(t *testing.T) {
 		os.Exit(3)
 	}
 	// Create the prekey, then replace its bytes before anything is sealed.
-	if err := sealKeys.withPrekey(func([]byte, uint64) error { return nil }); err != nil {
+	if err := sealKeys.withPrekey(0, func([]byte, uint64) error { return nil }); err != nil {
 		fail("prekey", err)
 	}
 	if err := mprotectSecretMem(sealKeys.region, 3); err != nil {

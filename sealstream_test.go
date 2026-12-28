@@ -95,7 +95,7 @@ func TestSeal_RegionIsKeystreamCiphertext(t *testing.T) {
 		sealed := atRest(t, buf)
 
 		var ks []byte
-		if err := sealKeys.withPrekey(func(prekey []byte, _ uint64) error {
+		if err := sealKeys.withPrekey(0, func(prekey []byte, _ uint64) error {
 			ks = referenceKeystream(prekey, buf.janitorKey, buf.sealNonce[:], len(sealed))
 			return nil
 		}); err != nil {
@@ -223,9 +223,8 @@ func TestSeal_FailedSealRollsTheKeystreamBack(t *testing.T) {
 	}
 }
 
-// replacePrekey does what WipeAllSecrets and then another buffer's Seal do to
-// the prekey: wipe it, and allocate the next generation.
-func replacePrekey(t *testing.T) {
+// wipePrekey does to the prekey, and to nothing else, what WipeAllSecrets does.
+func wipePrekey(t *testing.T) {
 	t.Helper()
 	sealKeys.mu.Lock()
 	key := sealKeys.key
@@ -233,7 +232,14 @@ func replacePrekey(t *testing.T) {
 	if err := emergencyJanitor.wipeInPlace(key); err != nil {
 		t.Fatalf("wiping the prekey: %v", err)
 	}
-	if err := sealKeys.withPrekey(func([]byte, uint64) error { return nil }); err != nil {
+}
+
+// replacePrekey does what WipeAllSecrets and then another buffer's Seal do to
+// the prekey: wipe it, and allocate the next generation.
+func replacePrekey(t *testing.T) {
+	t.Helper()
+	wipePrekey(t)
+	if err := sealKeys.withPrekey(0, func([]byte, uint64) error { return nil }); err != nil {
 		skipIfLockRefused(t, err)
 		t.Fatalf("regenerating the prekey: %v", err)
 	}

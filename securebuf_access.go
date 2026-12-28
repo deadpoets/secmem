@@ -213,17 +213,18 @@ func (s *SecureBuffer) CopyOut(dst []byte, srcOffset int) (int, error) {
 // CopyIn copies all of src into the buffer, starting at dstOffset, and returns
 // the number of bytes written.
 //
-// If src is longer than Len()-dstOffset it stores nothing and returns 0 and an
-// error that matches [io.ErrShortBuffer] and gives both sizes: part of a secret
-// is a different secret.
+// dstOffset must be in [0, Len). If src is longer than Len()-dstOffset, CopyIn
+// stores nothing and returns 0 and an error that matches [io.ErrShortBuffer] and
+// gives both sizes: part of a secret is a different secret. An offset out of
+// range is another error, also when it is exactly Len.
 //
 // It is a random-access copy, not an [io.Writer]; the streaming counterpart is
 // [SecureBuffer.ReadFrom]. Unlike [NewBuffer] it does not wipe src. The
 // exclusive lock is held for the copy, so it waits for in-flight borrows and
 // cannot race a page-protection change.
 //
-// dstOffset must be in [0, Len). Returns [ErrDestroyed], [ErrWiped],
-// [ErrSealed] or [ErrReadOnly] in those states.
+// Returns [ErrDestroyed], [ErrWiped], [ErrSealed] or [ErrReadOnly] in those
+// states.
 func (s *SecureBuffer) CopyIn(src []byte, dstOffset int) (int, error) {
 	if s == nil || s.bufferState == nil {
 		return 0, ErrDestroyed
@@ -418,8 +419,12 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 // call, and the count is how many bytes were taken from r. That includes
 // [io.ErrUnexpectedEOF], which net/http returns for a response body that was
 // cut off, and an error r returns together with its last bytes. A reader that
-// keeps returning no data and no error fails with [io.ErrNoProgress]. Returns
-// [ErrDestroyed], [ErrWiped], [ErrSealed] or [ErrReadOnly] in those states.
+// keeps returning no data and no error fails with [io.ErrNoProgress].
+//
+// Returns [ErrDestroyed], [ErrWiped], [ErrSealed] or [ErrReadOnly] in those
+// states. If the buffer got into one of them while r was read, or could not be
+// opened, nothing is stored and the count is again how many bytes were taken from
+// r: a repeat needs a fresh source.
 //
 // The data passes through a temporary slice on the Go heap, so that no lock is
 // held while r is read and a stalled peer cannot block Destroy or
@@ -467,26 +472,26 @@ func (s *SecureBuffer) ReadFrom(r io.Reader) (int64, error) {
 	s.mu.lock()
 	if s.data() == nil {
 		s.mu.unlock()
-		return 0, ErrDestroyed
+		return int64(n), ErrDestroyed
 	}
 	if s.wiped.Load() {
 		s.mu.unlock()
-		return 0, ErrWiped
+		return int64(n), ErrWiped
 	}
 	if s.sealed {
 		s.mu.unlock()
-		return 0, ErrSealed
+		return int64(n), ErrSealed
 	}
 	if s.readOnly {
 		// Authoritative check: refuse rather than fault on the PROT_READ page.
 		s.mu.unlock()
-		return 0, ErrReadOnly
+		return int64(n), ErrReadOnly
 	}
-	// The count returned is what was stored: a Truncate between the size
+	// From here the count returned is what was stored: a Truncate between the size
 	// snapshot above and this copy leaves room for fewer bytes than were read.
 	if err := s.open(); err != nil {
 		s.mu.unlock()
-		return 0, err
+		return int64(n), err
 	}
 	n = copy(s.data(), tmp[:n])
 	cerr := s.close()

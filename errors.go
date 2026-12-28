@@ -22,6 +22,11 @@ var ErrDestroyed = errors.New("secmem: secure memory has been destroyed")
 // teardown (Destroy, [ArenaSlot.Release]) still works; Destroy is what releases
 // the memory.
 //
+// [SecureBuffer.Seal] and [SecureBuffer.Unseal] also return it when the wipe
+// destroyed the key that sealed buffers are encrypted with but did not reach the
+// buffer itself. IsDestroyed is then false. If the buffer is sealed, its
+// contents cannot be recovered; Destroy it.
+//
 // It wraps [ErrDestroyed], so existing errors.Is(err, ErrDestroyed) checks keep
 // working; test for ErrWiped only when you need to tell "the process
 // emergency-wiped this" apart from "the owner destroyed this".
@@ -73,7 +78,9 @@ var ErrNoSecureMemory = errors.New(
 // and the first after a [WipeAllSecrets], which lock a key of their own. On
 // Windows so can [SecureBuffer.Unseal] and any use of a [WithClosedAtRest]
 // buffer, because a page loses its lock there while it is inaccessible; the
-// buffer then stays as it was and the call can be repeated.
+// buffer then stays as it was and the call can be repeated. The exception is
+// [SecureBuffer.ReadFrom], which has read its source by then: repeat it with a
+// fresh source.
 //
 // The error also matches the system's own (ENOMEM, EAGAIN or EPERM;
 // ERROR_WORKING_SET_QUOTA), and its message gives the size asked for and the
@@ -86,6 +93,16 @@ var ErrNoSecureMemory = errors.New(
 // mmap+mlock is not an error; see [Capabilities.MemfdSecret].
 var ErrLockBudget = errors.New(
 	"secmem: over the lock budget — the operating system refused to lock more memory for this process (raise it with EnsureMemlockLimit)")
+
+// ErrWipeFailed is matched, with errors.Is, by the error of a call that should
+// have wiped a secret and could not, because the operating system refused to make
+// the memory writable. [SecureBuffer.Destroy] and [SecureArena.Destroy] have then
+// released the memory unwiped: the operating system clears it before anyone else
+// gets it, but nothing says when. After [WipeAllSecrets] the secret is still in
+// place and the buffer still works, although Unseal may return [ErrWiped] if it was
+// sealed, because the key was wiped. Do not count on that: end the process. The error also matches the
+// system's own. This is not known to happen in practice.
+var ErrWipeFailed = errors.New("secmem: a secret could not be wiped")
 
 // ErrIntegrity is returned by [SecureBuffer.Unseal] when the bytes of a sealed
 // buffer are not the bytes [SecureBuffer.Seal] left there: the keyed tag Seal

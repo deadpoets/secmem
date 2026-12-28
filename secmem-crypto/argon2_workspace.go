@@ -78,8 +78,13 @@ func NewArgon2Workspace(memory uint32, threads uint8, opts ...Option) (*Argon2Wo
 	return &Argon2Workspace{mem: buf, memory: memory, threads: threads, busy: make(chan struct{}, 1)}, nil
 }
 
-// Size is the number of locked bytes the workspace holds.
-func (w *Argon2Workspace) Size() int { return w.mem.Len() }
+// Size is the number of locked bytes the workspace holds, 0 for a nil workspace.
+func (w *Argon2Workspace) Size() int {
+	if w == nil {
+		return 0
+	}
+	return w.mem.Len()
+}
 
 // Derive is [Argon2Into] with the derivation's working state in this
 // workspace instead of a fresh heap allocation. p.Memory and p.Threads must
@@ -114,6 +119,9 @@ func (w *Argon2Workspace) Derive(password, salt []byte, p Argon2Params, out *sec
 func (w *Argon2Workspace) DeriveContext(ctx context.Context, password, salt []byte, p Argon2Params, out *secmem.SecureBuffer) error {
 	if ctx == nil {
 		return errors.New("secmemcrypto: argon2 derive: nil context")
+	}
+	if w == nil || w.busy == nil {
+		return fmt.Errorf("secmemcrypto: argon2 workspace: %w", secmem.ErrDestroyed)
 	}
 	mode, err := validateArgon2(password, salt, p, out)
 	if err != nil {
@@ -209,8 +217,13 @@ func NewArgon2Pool(size int, memory uint32, threads uint8, opts ...Option) (*Arg
 	return p, nil
 }
 
-// Len is the number of workspaces in the pool.
-func (p *Argon2Pool) Len() int { return len(p.all) }
+// Len is the number of workspaces in the pool, 0 for a nil one.
+func (p *Argon2Pool) Len() int {
+	if p == nil {
+		return 0
+	}
+	return len(p.all)
+}
 
 // Derive runs [Argon2Workspace.Derive] on the first free workspace, waiting
 // for one if all are busy.
@@ -226,6 +239,9 @@ func (p *Argon2Pool) Derive(password, salt []byte, params Argon2Params, out *sec
 func (p *Argon2Pool) DeriveContext(ctx context.Context, password, salt []byte, params Argon2Params, out *secmem.SecureBuffer) error {
 	if ctx == nil {
 		return errors.New("secmemcrypto: argon2 pool: nil context")
+	}
+	if p == nil || p.free == nil { // a receive from a nil channel never returns
+		return fmt.Errorf("secmemcrypto: argon2 pool: %w", secmem.ErrDestroyed)
 	}
 	p.mu.Lock()
 	done := p.done

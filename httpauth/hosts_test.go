@@ -80,6 +80,15 @@ func TestHosts_WhatEachEntryAdmits(t *testing.T) {
 		{"[2001:db8::1]", false, "https://[2001:db8:0::1]/", mismatch},
 		{"127.0.0.1", false, "https://[::ffff:127.0.0.1]/", mismatch},
 		{"[fe80::1%eth0]", false, "https://[fe80::1%25eth0]/", sent},
+		// A zone may be written as in a URL, and is then read as in a URL.
+		{"[fe80::1%25eth0]", false, "https://[fe80::1%25eth0]/", sent},
+		{"[fe80::1%25eth0]:8443", false, "https://[fe80::1%25eth0]:8443/", sent},
+		{"[fe80::1%25eth0]", false, "https://[fe80::1%25eth0]:8443/", mismatch},
+		{"[fe80::1%25Ethernet%202]", false, "https://[fe80::1%25Ethernet%202]/", sent},
+		{"[fe80::1%251]", false, "https://[fe80::1%251]/", sent},
+		{"[fe80::1%25]", false, "https://[fe80::1%2525]/", sent},
+		{"[fe80::1%25251]", false, "https://[fe80::1%25251]/", sent},
+		{"[fe80::1%251]", false, "https://[fe80::1%25251]/", bare},
 
 		// Outside ASCII, case does matter. The two spellings of sigma are
 		// two domains in DNS.

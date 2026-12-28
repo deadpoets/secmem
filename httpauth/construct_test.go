@@ -162,10 +162,20 @@ func TestWithHosts_InvalidEntriesRefused(t *testing.T) {
 		"[api.example.com]",
 		"[127.0.0.1]:8443",
 		"api].example.com",
+		"$HOST",
+		"${HOST}",
+		`"api.example.com"`,
+		"'api.example.com'",
+		"api.example.com\x00",
+		"api%2eexample.com",
+		"api|example.com",
+		"~api.example.com",
+		"[fe80::1%25]x",
+		"[fe80::1%25eth%zz]",
 	} {
 		for name, mk := range constructors(tok) {
 			tr, err := mk(httpauth.WithHosts("ok.example.com", e))
-			wantErr(t, name+" entry "+strings.NewReplacer("\t", `\t`, "\n", `\n`).Replace(e), tr, err, httpauth.ErrInvalidConfig)
+			wantErr(t, name+" entry "+strings.NewReplacer("\t", `\t`, "\n", `\n`, "\x00", `\x00`).Replace(e), tr, err, httpauth.ErrInvalidConfig)
 		}
 	}
 	for _, e := range []string{
@@ -178,6 +188,9 @@ func TestWithHosts_InvalidEntriesRefused(t *testing.T) {
 		"[::1]",
 		"https://[2001:db8::1]",
 		"[fe80::1%eth0]:8080",
+		"[fe80::1%25eth0]:8080",
+		"my_host",
+		"bücher.example",
 		"127.0.0.1",
 		"api.example.com.",
 	} {
@@ -334,5 +347,26 @@ func TestRoundTrip_ConcurrentMixedHosts(t *testing.T) {
 	cu.mu.Unlock()
 	if cl.count() != 2*n || cu.count() != 2*n {
 		t.Errorf("listed/unlisted received %d/%d, want %d each", cl.count(), cu.count(), 2*n)
+	}
+}
+
+// One string with several hosts is what an environment variable gives. The error
+// has to say what to do about it, whatever else the list would trip over.
+func TestWithHosts_ListInOneEntryNamesTheRemedy(t *testing.T) {
+	t.Parallel()
+	tok := newToken(t, []byte("tok"))
+	for _, e := range []string{
+		"a.example,b.example",
+		"a.example, b.example",
+		"a.example;b.example",
+		"a.example:8443,b.example:8443",
+		"https://a.example,https://b.example",
+		"[::1],[::2]",
+	} {
+		tr, err := httpauth.NewBearer(tok, httpauth.WithHosts(e))
+		wantErr(t, "entry "+e, tr, err, httpauth.ErrInvalidConfig)
+		if err != nil && !strings.Contains(err.Error(), "one host per argument") {
+			t.Errorf("entry %q: the error does not say what to do: %v", e, err)
+		}
 	}
 }

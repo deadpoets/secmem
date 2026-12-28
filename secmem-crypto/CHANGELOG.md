@@ -87,6 +87,9 @@ To see which version your program uses: `go list -m github.com/deadpoets/secmem/
   this for every file that carries one, and an RSA file with another key's public
   half opened. The signer always used the right public key. `NewRSASigner` does not
   look at the field, as before.
+- **`Derive` on a nil or zero-value `Argon2Workspace` or `Argon2Pool` returns an error
+  matching `ErrDestroyed`.** A zero-value pool waited for ever, and a nil one
+  panicked.
 - **`Destroy` on a nil or zero-value `Argon2Workspace` or `Argon2Pool` does nothing**,
   as on the other types. A nil one panicked, so `defer pool.Destroy()` before the
   error check hid the error, and a zero-value workspace blocked for ever.

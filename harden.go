@@ -70,6 +70,9 @@ func (l HardenLevel) String() string {
 // error joins their errors ([errors.Join]) and the level still has the others.
 // An error therefore means less protection than asked for, not none.
 //
+// The set of mitigations is fixed for version 1: a new one will be a separate
+// function, because some of them can break a program and cannot be undone.
+//
 // It affects the whole process, so it is never called implicitly. Call it early
 // in main() before any secret is loaded. Applied per platform:
 //
