@@ -289,8 +289,9 @@ bash .github/scripts/kernel-gauntlet.sh
 It runs each stage a row is defined by the way CI runs it, through the same
 skip audit, and prints a stage table and a draft row. It needs the pinned Go,
 a C compiler, and passwordless sudo for the root lane and for lifting
-`RLIMIT_MEMLOCK` where CI lifts it; a stage it could not run is reported as
-not run, never as passed.
+`RLIMIT_MEMLOCK` where CI lifts it. Without sudo it leaves out the root lane and
+runs the rest within the machine's own limit. A stage that did not run, or ran
+only in part, is reported as such, never as passed.
 
 For the core tests and counted proofs alone, the suite compiles to one binary, and
 the target needs no Go toolchain:

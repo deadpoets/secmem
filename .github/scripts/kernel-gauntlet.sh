@@ -7,9 +7,10 @@
 # Run it from the root of a checkout, on the Linux box under test, as an
 # ordinary user. It needs the pinned Go, a C compiler (for -race and -asan),
 # and passwordless sudo for two things only: lifting RLIMIT_MEMLOCK where CI
-# lifts it, and the root isolation lane. Without sudo every stage that needs
-# either — each secmem-crypto stage, and root — is reported as "NOT RUN", never
-# as passed.
+# lifts it, and the root isolation lane. Without sudo, or with GAUNTLET_SUDO=0,
+# which never calls it, root is "NOT RUN" and the secmem-crypto stages run within
+# the machine's own limit. If tests skip there because that limit is too small,
+# the stage is "PARTIAL", never passed, and its log names them.
 #
 # The stages follow CI's lanes and use the same allowlists, but are not all the
 # same runs: CI has no -asan lane, and it runs runtimesecret with -race, which
@@ -41,9 +42,9 @@
 # output names the lists that were added.
 #
 # It prints a stage table and a draft docs/kernels.md row, and leaves every log in
-# the output directory. It exits non-zero if any stage failed; a stage that was
-# NOT RUN makes the verdict INCOMPLETE but does not fail the exit. The row is a
-# draft: a human reads the logs before it goes in the file.
+# the output directory. It exits non-zero if any stage failed; a stage that is
+# NOT RUN or PARTIAL makes the verdict INCOMPLETE but does not fail the exit. The
+# row is a draft: a human reads the logs before it goes in the file.
 
 set -uo pipefail
 
@@ -70,7 +71,7 @@ else
 fi
 
 have_sudo=0
-sudo -n true 2>/dev/null && have_sudo=1
+[ "${GAUNTLET_SUDO:-1}" = 0 ] || { sudo -n true 2>/dev/null && have_sudo=1; }
 
 go build -o "$out/skipaudit" ./internal/skipaudit || { echo "kernel-gauntlet: cannot build skipaudit" >&2; exit 2; }
 
@@ -124,6 +125,15 @@ allowfile() {
 names=() results=()
 record() { names+=("$1"); results+=("$2"); printf '%-28s %s\n' "$1" "$2"; }
 
+# only_lock_skips <log>: no test failed, and every skip that is not allowed says
+# the machine would not lock enough memory.
+only_lock_skips() {
+  grep -q '^skipaudit: [0-9]* test result' "$1" && ! grep -q '^skipaudit: [0-9]* failure' "$1" || return 1
+  local skips
+  skips=$(grep '^  skip \[NOT ALLOWED\]' "$1") || return 1
+  ! grep -qvE 'refused to lock memory|lock budget|will not lock|mlock' <<<"$skips"
+}
+
 # audited <stage> <dir> <allowlist[,allowlist]> <memlock: keep|unlimited> <go test args...>
 audited() {
   local stage=$1 dir=$2 list=$3 memlock=$4
@@ -131,10 +141,8 @@ audited() {
   selected "$stage" || { record "$stage" "NOT RUN (not selected)"; return; }
   local file
   file=$(allowfile "$stage" ${list//,/ }) || { record "$stage" "FAIL (no allowlist $list)"; return; }
-  if [ "$memlock" = unlimited ] && [ "$have_sudo" = 0 ]; then
-    record "$stage" "NOT RUN (needs sudo to lift RLIMIT_MEMLOCK, as CI does)"
-    return
-  fi
+  local within=0
+  [ "$memlock" = unlimited ] && [ "$have_sudo" = 0 ] && { memlock=keep; within=1; }
   (
     cd "$root/$dir" || exit 2
     if [ "$memlock" = unlimited ]; then
@@ -144,7 +152,10 @@ audited() {
     go test -timeout="$timeout" "$@" -json ./... | "$out/skipaudit" -allow "$file"
   ) > "$out/$stage.log" 2>&1
   local rc=$?
-  if [ $rc -eq 0 ]; then record "$stage" PASS; else record "$stage" "FAIL (exit $rc, see $stage.log)"; fi
+  if [ $rc -eq 0 ]; then record "$stage" PASS
+  elif [ $within = 1 ] && only_lock_skips "$out/$stage.log"; then
+    record "$stage" "PARTIAL ($(grep -c '^  skip \[NOT ALLOWED\]' "$out/$stage.log") skipped: limit on locked memory)"
+  else record "$stage" "FAIL (exit $rc, see $stage.log)"; fi
 }
 
 audited race-core            .             linux keep      -count=1 -race
@@ -202,7 +213,7 @@ record proofs "guard-fault=$p_guard memfd-isolation=$p_memfd canary=$p_canary ($
 
 failed=0 notrun=0
 for r in "${results[@]}"; do
-  case $r in FAIL*) failed=$((failed + 1)) ;; "NOT RUN"*) notrun=$((notrun + 1)) ;; esac
+  case $r in FAIL*) failed=$((failed + 1)) ;; "NOT RUN"* | PARTIAL*) notrun=$((notrun + 1)) ;; esac
 done
 case "$p_guard$p_memfd$p_canary" in *fail* | *absent*) failed=$((failed + 1)) ;; esac
 
