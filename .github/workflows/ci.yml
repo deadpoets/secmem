@@ -350,7 +350,17 @@ jobs:
   # root never touches the Go caches; its output is framed by test2json and
   # audited against an EMPTY allowlist: nothing may skip here.
   test-root-linux:
-    runs-on: ubuntu-latest
+    # Named by label: "test-root-linux" is a required check.
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: test-root-linux
+            runner: ubuntu-latest
+          - name: test-root-linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     env:
       GOWORK: "off" # the core module alone; no sibling resolution needed
     steps:

@@ -9,8 +9,9 @@ feature.
 says how to turn it on. Rows older than v1.0.0-rc.3 tested an earlier way of
 building the `memfd_secret` mapping.
 
-The newest row is for v1.0.0-rc.3. No row has been recorded for a later release;
-CI runs the suite on GitHub's Ubuntu runners for every change.
+The newest rows are for v1.0.0-rc.6, on amd64. The newest arm64 rows are for
+v0.2.0. CI also runs the suite on GitHub's Ubuntu runners, amd64 and arm64, for
+every change.
 
 ## What a row means
 
@@ -33,6 +34,33 @@ security proofs beyond unit tests:
 **secretmem** = whether `memfd_secret(2)` worked on that machine, so that the
 isolated tier itself was exercised and not only the fallback to `mmap` and
 `mlock`, whose guards and canaries every row verifies.
+
+## v1.0.0-rc.6 — verified kernels
+
+Run with `.github/scripts/kernel-gauntlet.sh` and go1.27.5 on a checkout of the
+tag (`9cefa34`, which `secmem-crypto/v0.13.0` and `secmem-lint/v0.8.0` also tag).
+
+| Date | Kernel | Arch | Environment | secretmem | Result |
+|---|---|---|---|---|---|
+| 2026-12-28 | 7.0.0-44-generic | amd64 | Local Hyper-V VM (Secure Boot, lockdown `integrity`), Ubuntu 26.04.1, Intel Core Ultra 7 265KF, 4 vCPU | live | PASS · 3/3 |
+| 2026-12-28 | 6.18.26.1-microsoft-standard-WSL2 | amd64 | WSL2, Ubuntu 26.04.1, Intel Core Ultra 7 265KF, limited to 4 CPUs | live | PASS · 3/3 |
+
+**Each row was made in two runs.** On the tag, two `secmem-crypto` stages failed
+on both machines, because of the tests and not the library:
+
+- `runtimesecret`: two tests skipped, as they should with that experiment, but
+  the allowlist did not name them.
+- `-asan`: one test that reads the stack directly does not work under `-asan`, and
+  two FIPS tests skipped because Go has no FIPS mode there.
+
+[#232](https://github.com/deadpoets/secmem/pull/232) corrected the tests and the
+allowlists. Both stages then passed on both machines at `44ae068`, whose library
+code is identical to the tag's. The key residue and root stages on WSL2 were also
+run at `44ae068`, because the first run there was stopped before them.
+
+The default limits on locked memory, 8 MiB on the VM and 64 MiB on WSL2, were
+lifted only for the stages where CI lifts them. The remaining skips are ones the
+allowlists name.
 
 ## v1.0.0-rc.3 — verified kernels
 
@@ -261,8 +289,9 @@ bash .github/scripts/kernel-gauntlet.sh
 It runs each stage a row is defined by the way CI runs it, through the same
 skip audit, and prints a stage table and a draft row. It needs the pinned Go,
 a C compiler, and passwordless sudo for the root lane and for lifting
-`RLIMIT_MEMLOCK` where CI lifts it; a stage it could not run is reported as
-not run, never as passed.
+`RLIMIT_MEMLOCK` where CI lifts it. Without sudo it leaves out the root lane and
+runs the rest within the machine's own limit. A stage that did not run, or ran
+only in part, is reported as such, never as passed.
 
 For the core tests and counted proofs alone, the suite compiles to one binary, and
 the target needs no Go toolchain:

@@ -80,7 +80,7 @@ is in the module the table is about.
   `X25519Key.SharedSecret`, the first still passed in repeated runs and the second
   failed, because what is left on a stack is soon overwritten. So the jobs that
   run them are required for a merge.
-- **The isolation proofs also run as root** (`test-root-linux`). The test
+- **The isolation proofs also run as root** (`test-root-linux`, on amd64 and arm64). The test
   binary is built unprivileged and executed under `sudo`, where the
   extraction test treats every environmental skip as a failure — root has
   nothing to be refused — and asserts that root's `/proc/<pid>/mem` read of
