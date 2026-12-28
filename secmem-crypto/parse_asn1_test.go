@@ -235,3 +235,81 @@ func TestParsePKCS8_RSAv2PublicKey(t *testing.T) {
 		})
 	}
 }
+
+// TestParsePrivateKey_RefusesIgnoredContent: every place in a PKCS#8 or SEC 1
+// file where an element used to be read past without a word.
+func TestParsePrivateKey_RefusesIgnoredContent(t *testing.T) {
+	d := make([]byte, 32)
+	d[31] = 7
+	k, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecPub := must(k.PublicKey.Bytes())
+	seed := fipsBytes(32)
+
+	// Each file has a NULL where the case says, or nothing for the control.
+	null := func(b *cryptobyte.Builder, here bool) {
+		if here {
+			b.AddASN1NULL()
+		}
+	}
+	p8 := func(oid, curve asn1.ObjectIdentifier, priv []byte, extra bool) []byte {
+		var b cryptobyte.Builder
+		b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+			b.AddASN1Int64(0)
+			b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+				b.AddASN1ObjectIdentifier(oid)
+				if curve != nil {
+					b.AddASN1ObjectIdentifier(curve)
+				}
+				null(b, extra)
+			})
+			b.AddASN1OctetString(priv)
+		})
+		return b.BytesOrPanic()
+	}
+	ec := func(inParams, inPub bool) []byte {
+		var b cryptobyte.Builder
+		b.AddASN1(cbasn1.SEQUENCE, func(b *cryptobyte.Builder) {
+			b.AddASN1Int64(1)
+			b.AddASN1OctetString(d)
+			b.AddASN1(cbasn1.Tag(0).ContextSpecific().Constructed(), func(b *cryptobyte.Builder) {
+				b.AddASN1ObjectIdentifier(oidP256)
+				null(b, inParams)
+			})
+			b.AddASN1(cbasn1.Tag(1).ContextSpecific().Constructed(), func(b *cryptobyte.Builder) {
+				b.AddASN1BitString(ecPub)
+				null(b, inPub)
+			})
+		})
+		return b.BytesOrPanic()
+	}
+	edKey := append([]byte{4, 32}, seed...)
+	for name, file := range map[string]func(extra bool) []byte{
+		"Ed25519 parameters":      func(x bool) []byte { return p8(oidEd25519, nil, edKey, x) },
+		"after the PKCS#8 curve":  func(x bool) []byte { return p8(oidECPublicKey, oidP256, ec(false, false), x) },
+		"after the SEC 1 curve":   func(x bool) []byte { return ec(x, false) },
+		"after the SEC 1 public":  func(x bool) []byte { return ec(false, x) },
+		"after it, inside PKCS#8": func(x bool) []byte { return p8(oidECPublicKey, oidP256, ec(false, x), false) },
+		"curve's, inside PKCS#8":  func(x bool) []byte { return p8(oidECPublicKey, oidP256, ec(x, false), false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := ParsePrivateKey(file(false), AllowHeapTransients())
+			if err != nil {
+				skipIfLockRefused(t, err)
+				t.Fatalf("control: %v", err)
+			}
+			s.Destroy()
+			s, err = ParsePrivateKey(file(true), AllowHeapTransients())
+			if err == nil {
+				s.Destroy()
+				t.Fatal("opened")
+			}
+			if !errors.Is(err, errMalformed) {
+				skipIfLockRefused(t, err)
+				t.Fatalf("got %v, want errMalformed", err)
+			}
+		})
+	}
+}
