@@ -128,7 +128,7 @@ record() { names+=("$1"); results+=("$2"); printf '%-28s %s\n' "$1" "$2"; }
 # only_lock_skips <log>: no test failed, and every skip that is not allowed says
 # the machine would not lock enough memory.
 only_lock_skips() {
-  grep -q '^skipaudit: [0-9]* test result' "$1" && ! grep -q '^skipaudit: [0-9]* failure' "$1" || return 1
+  grep -q '^skipaudit: [0-9]* test result' "$1" && ! grep -qE '^skipaudit: [0-9]+ (failure|test\(s\) started)' "$1" || return 1
   local skips
   skips=$(grep '^  skip \[NOT ALLOWED\]' "$1") || return 1
   ! grep -qvE 'refused to lock memory|lock budget|will not lock|mlock' <<<"$skips"

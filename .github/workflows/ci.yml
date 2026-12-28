@@ -70,10 +70,11 @@ jobs:
   # that runs a proof therefore goes through internal/skipaudit: `go test
   # -json` piped into the audit, which prints each skipped test with its
   # reason and fails the job on any skip that is not on the lane's allowlist
-  # (.github/skip-allowlist/), on any failure, and when no test ran at all —
-  # so a test renamed out from under a -run pattern fails instead of passing
-  # as "no tests to run". Audited, via ./.github/actions/test-audited: every
-  # test step of test, test-arm64-linux, test-runtimesecret, test-386-linux,
+  # (.github/skip-allowlist/), on any failure, on a test that never finished,
+  # and when no test ran at all. `go test -run` drops a renamed test silently
+  # while another name still matches, so a step that selects its tests by name
+  # also lists them under `require`, and fails when one of those did not pass.
+  # Audited, via ./.github/actions/test-audited: every test step of test, test-arm64-linux, test-runtimesecret, test-386-linux,
   # test-noescape, test-residue and test-residue-windows. Audited by the same
   # program fed through test2json: test-root-linux, where only the test binary
   # may run under sudo. argon2-workspace-ran, run by test and test-arm64-linux,
@@ -127,6 +128,7 @@ jobs:
         with:
           allowlist: ${{ runner.os == 'Linux' && 'linux' || runner.os == 'macOS' && 'darwin' || 'windows' }}
           args: "-count=1 -run '^(TestScrub_ClearsGeneralPurposeRegisters|TestBorrowPaths_ClearRegistersOnReturn)$'"
+          require: "^TestScrub_ClearsGeneralPurposeRegisters$ ^TestBorrowPaths_ClearRegistersOnReturn$"
       - uses: ./.github/actions/test-audited
         with:
           working-directory: secmem-crypto
@@ -150,6 +152,7 @@ jobs:
         with:
           allowlist: linux
           args: "-count=1 -run '^(TestScrub_ClearsGeneralPurposeRegisters|TestBorrowPaths_ClearRegistersOnReturn)$'"
+          require: "^TestScrub_ClearsGeneralPurposeRegisters$ ^TestBorrowPaths_ClearRegistersOnReturn$"
       - uses: ./.github/actions/test-audited
         with:
           working-directory: secmem-crypto
@@ -187,6 +190,7 @@ jobs:
         with:
           allowlist: linux
           args: "-count=1 -run '^(TestScrub_ClearsGeneralPurposeRegisters|TestBorrowPaths_ClearRegistersOnReturn)$'"
+          require: "^TestScrub_ClearsGeneralPurposeRegisters$ ^TestBorrowPaths_ClearRegistersOnReturn$"
       - uses: ./.github/actions/test-audited
         with:
           working-directory: secmem-crypto
@@ -266,6 +270,7 @@ jobs:
         with:
           allowlist: ${{ runner.os == 'Linux' && 'linux' || 'windows' }}
           args: "-count=1 -run TestNoHeapEscape"
+          require: "^TestNoHeapEscape_HotPaths$ ^TestNoHeapEscape_Scrub$ ^TestNoHeapEscape_Seal$"
       # memlock: without -run the locked Argon2 workspace tests run here too,
       # and they skip under a hosted runner's default limit.
       - name: allocation proofs, whole suite without -race (secmem-crypto)
@@ -311,6 +316,7 @@ jobs:
           allowlist: linux-residue
           memlock: unlimited
           args: "-count=1 -run '^TestKeyResidue(_UnderCollections)?$'"
+          require: "^TestKeyResidue$ ^TestKeyResidue_UnderCollections$"
 
   # The same proof on windows/amd64, where the scan is a different mechanism:
   # every thread of the victim is suspended to freeze it, VirtualQueryEx and
@@ -337,6 +343,7 @@ jobs:
           working-directory: secmem-crypto
           allowlist: windows-residue
           args: "-count=1 -run '^(TestKeyResidue(_UnderCollections)?|TestResidueLockedPages_.*)$'"
+          require: "^TestKeyResidue$ ^TestKeyResidue_UnderCollections$ ^TestResidueLockedPages_Detected$ ^TestResidueLockedPages_SurvivesStackMove$"
 
   # The isolation proofs as ROOT. memfd_secret's claim is that the pages are
   # unreadable through /proc/<pid>/mem and process_vm_readv even by a reader
@@ -373,13 +380,25 @@ jobs:
           go test -c -o "$RUNNER_TEMP/secmem.test" .
           go build -o "$RUNNER_TEMP/skipaudit" ./internal/skipaudit
       - name: isolation, extraction and madvise proofs as root
+        env:
+          REQUIRE: >-
+            ^TestExternalExtraction_SecureBufferUnreadable$
+            ^TestExternalExtraction_SealedBufferIsCiphertext$
+            ^TestMemfdIsolation_HoldsOnSecretMapping$
+            ^TestMemfdSecret_PopulatedAtAllocation$
+            ^TestMemfdSecret_PopulateRefusalFallsThrough$
+            ^TestMadviseBeforeFree_DiscardsLockedAnonFrames$
+            ^TestMadviseBeforeFree_MemfdSecretZapsOnlyPageTables$
+            ^TestMadvise_AnonTierFlagsInForce$
+            ^TestMadvise_MemfdSecretTierFlagsInForce$
+            ^TestMadvise_UnmergeableInForce$
         run: |
           set -o pipefail
           echo "kernel $(uname -r); memfd_secret and ptrace as euid $(sudo id -u)"
           sudo "$RUNNER_TEMP/secmem.test" -test.v=test2json -test.count=1 \
               -test.run 'Extraction|Isolation|MemfdSecret|Madvise' \
             | go tool test2json -t -p github.com/deadpoets/secmem \
-            | "$RUNNER_TEMP/skipaudit" -allow .github/skip-allowlist/linux-root.txt
+            | "$RUNNER_TEMP/skipaudit" -allow .github/skip-allowlist/linux-root.txt -require "$REQUIRE"
 
   # The dependent modules against what is actually PUBLISHED. Every other Go
   # job runs under setup-workspace, which resolves secmem-crypto's core

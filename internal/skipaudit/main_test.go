@@ -144,6 +144,67 @@ func TestReport_EmptyPipeFails(t *testing.T) {
 	}
 }
 
+func TestReport_UnfinishedTestFails(t *testing.T) {
+	in := events(
+		[4]string{"run", "p", "TestDone", ""},
+		[4]string{"run", "p", "TestDone/sub", ""},
+		[4]string{"pass", "p", "TestDone/sub", ""},
+		[4]string{"pass", "p", "TestDone", ""},
+		[4]string{"run", "p", "TestSkipped", ""},
+		[4]string{"skip", "p", "TestSkipped", ""},
+		[4]string{"run", "p", "TestLost", ""},
+		[4]string{"run", "q", "TestDone", ""}, // same name, another package
+	)
+	al := mustAllow(t, "p TestSkipped\n")
+	res, err := audit(strings.NewReader(in), &bytes.Buffer{}, al)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = report(res, al, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "2 test(s) started and never finished: p TestLost, q TestDone") {
+		t.Fatalf("tests without a result must fail the audit and be named: %v", err)
+	}
+}
+
+func TestCheckRequired(t *testing.T) {
+	in := events(
+		[4]string{"pass", "p", "TestKept", ""},
+		[4]string{"pass", "p", "TestParent/TestOnlyASubtest", ""},
+		[4]string{"skip", "p", "TestSkipped", ""},
+		[4]string{"fail", "p", "TestFailed", ""},
+	)
+	res, err := audit(strings.NewReader(in), &bytes.Buffer{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ require, missing string }{
+		{"", ""},
+		{"^TestKept$", ""},
+		{"^TestKept$ ^TestRenamed$", "^TestRenamed$"},
+		{"^TestSkipped$", "^TestSkipped$"},
+		{"^TestFailed$", "^TestFailed$"},
+		{"TestOnlyASubtest", "TestOnlyASubtest"},
+	} {
+		patterns, err := parseRequire(tc.require)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = res.checkRequired(patterns)
+		if tc.missing == "" {
+			if err != nil {
+				t.Errorf("require %q: %v", tc.require, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "no passing test matched: "+tc.missing+" (") {
+			t.Errorf("require %q: error = %v, want it to name only %s", tc.require, err, tc.missing)
+		}
+	}
+	if _, err := parseRequire("Test("); err == nil {
+		t.Error("a pattern that does not compile must be rejected")
+	}
+}
+
 func TestParseAllowlist_RejectsMalformedLine(t *testing.T) {
 	if _, err := parseAllowlist(strings.NewReader("just-one-field\n")); err == nil {
 		t.Fatal("a line without two fields must be rejected")
