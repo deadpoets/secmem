@@ -7,7 +7,9 @@ package secmemcrypto
 
 import (
 	"crypto"
+	"fmt"
 	"io"
+	"log/slog"
 
 	"github.com/deadpoets/secmem"
 )
@@ -172,7 +174,15 @@ func (k *X25519Key) MarshalPKCS8PrivateKeyWithPassphrase(passphrase []byte) (*se
 	return nil, nil
 }
 
-type PKCS8PassphraseParams struct{ KDF int }
+type PKCS8KDF int
+
+const (
+	PKCS8PBKDF2 PKCS8KDF = iota + 1
+	PKCS8Scrypt
+	PKCS8PBKDF2SHA512
+)
+
+type PKCS8PassphraseParams struct{ KDF PKCS8KDF }
 
 func (s *Ed25519Signer) MarshalPKCS8PrivateKeyWithPassphraseParams(passphrase []byte, p PKCS8PassphraseParams) (*secmem.SecureBuffer, error) {
 	return nil, nil
@@ -207,3 +217,47 @@ func (k *MLKEM768Key) Seal() error     { return nil }
 func (k *MLKEM768Key) Unseal() error   { return nil }
 func (k *MLKEM1024Key) Seal() error    { return nil }
 func (k *MLKEM1024Key) Unseal() error  { return nil }
+
+// The reports and the redaction, on every key type.
+
+func (s *Ed25519Signer) Capabilities() secmem.Capabilities { return secmem.Capabilities{} }
+func (s Ed25519Signer) String() string                     { return "" }
+func (s Ed25519Signer) GoString() string                   { return "" }
+func (s Ed25519Signer) Format(f fmt.State, _ rune)         {}
+func (s Ed25519Signer) LogValue() slog.Value               { return slog.Value{} }
+
+func (s *ECDSASigner) Capabilities() secmem.Capabilities { return secmem.Capabilities{} }
+func (s ECDSASigner) String() string                     { return "" }
+func (s ECDSASigner) GoString() string                   { return "" }
+func (s ECDSASigner) Format(f fmt.State, _ rune)         {}
+func (s ECDSASigner) LogValue() slog.Value               { return slog.Value{} }
+
+func (s *RSASigner) Capabilities() secmem.Capabilities { return secmem.Capabilities{} }
+func (s RSASigner) String() string                     { return "" }
+func (s RSASigner) GoString() string                   { return "" }
+func (s RSASigner) Format(f fmt.State, _ rune)         {}
+func (s RSASigner) LogValue() slog.Value               { return slog.Value{} }
+
+func (k *X25519Key) Capabilities() secmem.Capabilities { return secmem.Capabilities{} }
+func (k X25519Key) String() string                     { return "" }
+func (k X25519Key) GoString() string                   { return "" }
+func (k X25519Key) Format(f fmt.State, _ rune)         {}
+func (k X25519Key) LogValue() slog.Value               { return slog.Value{} }
+
+func (k *MLKEM768Key) Capabilities() secmem.Capabilities { return secmem.Capabilities{} }
+func (k MLKEM768Key) String() string                     { return "" }
+func (k MLKEM768Key) GoString() string                   { return "" }
+func (k MLKEM768Key) Format(f fmt.State, _ rune)         {}
+func (k MLKEM768Key) LogValue() slog.Value               { return slog.Value{} }
+
+func (k *MLKEM1024Key) Capabilities() secmem.Capabilities { return secmem.Capabilities{} }
+func (k MLKEM1024Key) String() string                     { return "" }
+func (k MLKEM1024Key) GoString() string                   { return "" }
+func (k MLKEM1024Key) Format(f fmt.State, _ rune)         {}
+func (k MLKEM1024Key) LogValue() slog.Value               { return slog.Value{} }
+
+func (s *MLDSASigner) Capabilities() secmem.Capabilities { return secmem.Capabilities{} }
+func (s MLDSASigner) String() string                     { return "" }
+func (s MLDSASigner) GoString() string                   { return "" }
+func (s MLDSASigner) Format(f fmt.State, _ rune)         {}
+func (s MLDSASigner) LogValue() slog.Value               { return slog.Value{} }

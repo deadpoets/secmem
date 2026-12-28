@@ -84,6 +84,9 @@ func run(pass *analysis.Pass) (any, error) {
 		checkSecretNamedStrings(pass, insp, c.sup)
 		checkMissingDestroy(pass, insp, c.sup)
 	}
+	if cnsa20 {
+		c.checkCNSA20(insp)
+	}
 	return nil, nil //nolint:nilnil // go/analysis Run returns (nil result, nil error) when it has no Result to publish.
 }
 
@@ -123,15 +126,12 @@ func (c *checker) checkBorrow(acc accessor, status accessorStatus) {
 // variable passed to WithBytes twice); a finding with the same position and
 // message is reported once.
 func (c *checker) report(pos token.Pos, msg string) {
-	if c.sup.suppressed(c.pass, pos) {
-		return
-	}
 	key := reportKey{pos, msg}
 	if c.reported[key] {
 		return
 	}
 	c.reported[key] = true
-	c.pass.Report(analysis.Diagnostic{Pos: pos, Message: diagPrefix + msg})
+	report(c.pass, c.sup, pos, msg)
 }
 
 // accessor is a recognized secmem borrowing-closure call —
@@ -726,56 +726,125 @@ func namedTypeKey(t types.Type) string {
 	return named.Obj().Pkg().Path() + "." + named.Obj().Name()
 }
 
-// --- suppression: //nolint:secmem-lint (or a bare //nolint) on the finding line ---
+// --- suppression: //secmem:allow reason, or //nolint:secmem-lint, for the finding's line ---
 
+// allowDirective is this tool's own directive. It has the form gofmt leaves
+// alone and golangci-lint does not read.
+const allowDirective = "//secmem:allow"
+
+// Added to a finding whose line has a directive that looks as if it should
+// have suppressed it.
+const (
+	hintNoReason   = " (the //secmem:allow here does not count without a reason: write //secmem:allow and why the finding is acceptable)"
+	hintBareNolint = " (the bare //nolint here does not count: write //secmem:allow and a reason)"
+)
+
+// suppressor holds the directives of a package by the line they apply to.
 type suppressor struct {
-	lines map[string]bool
+	allowed map[string]bool
+	hints   map[string]string
 }
 
 func newSuppressor(pass *analysis.Pass) *suppressor {
-	s := &suppressor{lines: make(map[string]bool)}
+	s := &suppressor{allowed: make(map[string]bool), hints: make(map[string]string)}
 	for _, f := range pass.Files {
 		for _, cg := range f.Comments {
 			for _, c := range cg.List {
-				if nolintApplies(c.Text) {
-					p := pass.Fset.Position(c.Pos())
-					s.lines[lineKey(p.Filename, p.Line)] = true
-				}
+				s.add(pass, c)
 			}
 		}
 	}
 	return s
 }
 
-func (s *suppressor) suppressed(pass *analysis.Pass, pos token.Pos) bool {
+func (s *suppressor) add(pass *analysis.Pass, c *ast.Comment) {
+	p := pass.Fset.Position(c.Pos())
+	key := lineKey(p.Filename, p.Line)
+	if reason, ok := parseAllow(c.Text); ok {
+		if aloneOnLine(pass, c.Pos()) {
+			key = lineKey(p.Filename, p.Line+1)
+		}
+		if reason == "" {
+			s.hints[key] = hintNoReason
+		} else {
+			s.allowed[key] = true
+		}
+		return
+	}
+	switch parseNolint(c.Text) {
+	case nolintCovers:
+		s.allowed[key] = true
+	case nolintBare:
+		if s.hints[key] == "" {
+			s.hints[key] = hintBareNolint
+		}
+	}
+}
+
+// check reports whether a finding at pos is suppressed and, when it is not,
+// what to add to its message about a directive that does not count.
+func (s *suppressor) check(pass *analysis.Pass, pos token.Pos) (suppressed bool, hint string) {
 	p := pass.Fset.Position(pos)
-	return s.lines[lineKey(p.Filename, p.Line)]
+	key := lineKey(p.Filename, p.Line)
+	return s.allowed[key], s.hints[key]
 }
 
 func lineKey(file string, line int) string {
 	return file + ":" + strconv.Itoa(line)
 }
 
-// nolintApplies reports whether a //nolint directive covers secmem-lint. The
-// grammar is golangci-lint's: "nolint", optionally ":" and a comma-separated
-// list of linters, then the end of the comment or whitespace and anything
-// after it (conventionally "// explanation"). A bare directive covers every
-// linter; a list covers secmem-lint when it names secmem-lint or all
-// (golangci-lint's spelling of "every linter", honoured here so a line one
-// tool has excused is not failed by the other). //nolintfoo is not a
-// directive, and //nolint:gosec does not cover secmem-lint.
-func nolintApplies(comment string) bool {
+// parseAllow splits a //secmem:allow directive into its reason. The reason is
+// the rest of the comment; a "//" in front of it, the habit from //nolint, is
+// not part of it. //secmem:allowed is not the directive, and neither is
+// // secmem:allow, which gofmt treats as prose.
+func parseAllow(comment string) (reason string, ok bool) {
+	rest, ok := strings.CutPrefix(comment, allowDirective)
+	if !ok || (rest != "" && rest[0] != ' ' && rest[0] != '\t') {
+		return "", false
+	}
+	rest = strings.TrimPrefix(strings.TrimSpace(rest), "//")
+	return strings.TrimSpace(rest), true
+}
+
+// aloneOnLine reports whether only white space precedes pos on its line. If the
+// source cannot be read the answer is no, which suppresses nothing further down.
+func aloneOnLine(pass *analysis.Pass, pos token.Pos) bool {
+	tf := pass.Fset.File(pos)
+	src, err := pass.ReadFile(tf.Name())
+	if err != nil {
+		return false
+	}
+	end := tf.Offset(pos)
+	start := tf.Offset(tf.LineStart(tf.PositionFor(pos, false).Line))
+	return end <= len(src) && strings.TrimSpace(string(src[start:end])) == ""
+}
+
+type nolintKind int
+
+const (
+	nolintOther  nolintKind = iota // no directive, or one that names other linters
+	nolintBare                     // no list
+	nolintCovers                   // the list names secmem-lint or all
+)
+
+// parseNolint classifies a //nolint directive. The grammar is golangci-lint's:
+// "nolint", optionally ":" and a comma-separated list of linters, then the end
+// of the comment or white space and anything after it (conventionally
+// "// explanation"). To golangci-lint a bare directive covers every linter. Here
+// it covers nothing, because it was usually written about another tool's
+// finding. //nolintfoo is not a directive.
+func parseNolint(comment string) nolintKind {
 	t := strings.TrimSpace(strings.TrimPrefix(comment, "//"))
 	rest, ok := strings.CutPrefix(t, "nolint")
 	if !ok {
-		return false
+		return nolintOther
 	}
 	if rest == "" || rest[0] == ' ' || rest[0] == '\t' {
-		return true // bare //nolint, with or without an explanation
+		return nolintBare
 	}
 	list, ok := strings.CutPrefix(rest, ":")
 	if !ok {
-		return false // //nolintfoo
+		return nolintOther // //nolintfoo
 	}
 	if i := strings.IndexAny(list, " \t"); i >= 0 {
 		list = list[:i] // drop the trailing "// explanation"
@@ -783,10 +852,10 @@ func nolintApplies(comment string) bool {
 	for _, name := range strings.Split(list, ",") {
 		switch name {
 		case "secmem-lint", "all":
-			return true
+			return nolintCovers
 		}
 	}
-	return false
+	return nolintOther
 }
 
 // --- shared AST helpers ---
@@ -820,9 +889,14 @@ func withinNode(pos token.Pos, node ast.Node) bool {
 	return pos >= node.Pos() && pos < node.End()
 }
 
-// report emits a finding with the shared secmem-lint prefix. The strict-mode
-// checks, which run over the whole package rather than one closure, use it
-// directly; the closure checks go through checker.report for deduplication.
-func report(pass *analysis.Pass, pos token.Pos, msg string) {
-	pass.Report(analysis.Diagnostic{Pos: pos, Message: diagPrefix + msg})
+// report emits a finding with the shared secmem-lint prefix, unless its line is
+// suppressed. The strict-mode checks, which run over the whole package rather
+// than one closure, use it directly; the closure checks go through
+// checker.report for deduplication.
+func report(pass *analysis.Pass, sup *suppressor, pos token.Pos, msg string) {
+	suppressed, hint := sup.check(pass, pos)
+	if suppressed {
+		return
+	}
+	pass.Report(analysis.Diagnostic{Pos: pos, Message: diagPrefix + msg + hint})
 }

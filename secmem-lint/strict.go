@@ -85,10 +85,7 @@ func reportIfSecretString(pass *analysis.Pass, name *ast.Ident, sup *suppressor)
 	if obj == nil || !isStringType(obj.Type()) {
 		return
 	}
-	if sup.suppressed(pass, name.Pos()) {
-		return
-	}
-	report(pass, name.Pos(), fmt.Sprintf(
+	report(pass, sup, name.Pos(), fmt.Sprintf(
 		"%q is a secret-named identifier held in a plain string; store it in a *secmem.SecureBuffer",
 		name.Name))
 }
@@ -151,8 +148,8 @@ func checkMissingDestroy(pass *analysis.Pass, insp *inspector.Inspector, sup *su
 			if !withinNode(obj.Pos(), body) {
 				continue
 			}
-			if resourceLeaks(pass, body, id, obj) && !sup.suppressed(pass, n.Pos()) {
-				report(pass, id.Pos(), fmt.Sprintf(
+			if resourceLeaks(pass, body, id, obj) {
+				report(pass, sup, id.Pos(), fmt.Sprintf(
 					"%s is never Destroyed or handed off; add `defer %s.Destroy()` (or return/pass it to transfer ownership)",
 					id.Name, id.Name))
 			}

@@ -166,15 +166,57 @@
 //     a variable that is only sometimes a borrowing method value, and an arena
 //     method inside a slot borrow whose arena it cannot identify.
 //
+// # CNSA 2.0
+//
+// The -cnsa20 flag (off by default, independent of -strict; `go vet
+// -vettool=... -cnsa20 ./...`) reports each call to a secmem-crypto function
+// whose algorithm is not in CNSA 2.0, the list the NSA sets for US national
+// security systems, and names the replacement if there is one. It is for code
+// that has to keep to that list. Outside those systems the reported algorithms
+// are sound.
+//
+// Reported are Ed25519, X25519, ECDSA and RSA keys, ML-KEM-768, ML-DSA-44 and
+// ML-DSA-65, HMAC and HKDF with a hash other than SHA-384 or SHA-512, Argon2,
+// bcrypt_pbkdf, and a key file written with PBKDF2-HMAC-SHA-256, scrypt or
+// bcrypt_pbkdf. For ECDSA P-384 and for RSA from 3072 bits the finding
+// adds that they are in CNSA 1.0, the list before. A key is reported where it is made or, for
+// X25519, parsed, not at each use.
+//
+// Not reported, because the source does not tell:
+//
+//   - what ParsePrivateKey and ParseDecapsulationKey find in a file, and what
+//     signer AsSSH is given;
+//   - the cipher OpenInto and SealFrom are given, and the key length in
+//     WithAESGCM: a 16- or 24-byte key is not on the list;
+//   - an ML-DSA parameter set, a hash or a key-file KDF that comes from a
+//     parameter, a field or a variable written more than once.
+//
+// A function that is passed as a value instead of called is not reported, and
+// neither are calls to Go's own packages (crypto/ed25519, crypto/sha256) or TLS
+// and SSH settings. No findings does not mean that a system meets the NSA's
+// requirements, which cover more than the choice of algorithm.
+//
 // # Suppression
 //
-// Any finding can be suppressed with a //nolint:secmem-lint comment on the
-// reported line, for the deliberate egress points a secret sometimes needs.
-// The directive follows golangci-lint's grammar: nolint, an optional
-// comma-separated :list of linters, then the end of the comment or whitespace
-// and an explanation (//nolint:secmem-lint // reason). A bare //nolint
-// (//nolint // reason) and a list naming all are honoured too; a list that
-// does not name secmem-lint or all (//nolint:gosec) is not.
+// A finding is suppressed by a directive that says why it is acceptable, for the
+// deliberate egress points a secret sometimes needs:
+//
+//	stored = string(b) //secmem:allow the caller owns the copy and wipes it
+//
+//	//secmem:allow the caller owns the copy and wipes it
+//	stored = string(b)
+//
+// It covers one line: the reported line it stands on, or, alone on a line, the
+// line directly below. The reason is required. Without one the finding stays and
+// says so. There is no space after the slashes; gofmt keeps the directive as it
+// is, and golangci-lint does not read it.
+//
+// A golangci-lint directive on the reported line that names secmem-lint or all
+// (//nolint:secmem-lint // reason) suppresses a finding too, but golangci-lint
+// warns about secmem-lint as an unknown linter. A bare //nolint does not
+// suppress, because it was usually written about another tool's finding; the
+// secmem-lint finding mentions it. Neither does a list that names other linters
+// only (//nolint:gosec).
 //
 // # Scope and limits
 //

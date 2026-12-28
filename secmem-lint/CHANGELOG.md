@@ -1,7 +1,7 @@
 # Changelog: secmem-lint
 
 What changed in each release of `github.com/deadpoets/secmem/secmem-lint`. The core
-module has [its own changelog](../CHANGELOG.md). The format follows
+module has [its own changelog](https://github.com/deadpoets/secmem/blob/main/CHANGELOG.md). The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -13,6 +13,53 @@ not rewritten: a statement later found wrong has a line marked *Correction* belo
 it, with the date of the correction.
 
 ## [Unreleased]
+
+A lint run that passed may now fail: E5 and E4 report more, and a bare `//nolint` no
+longer counts.
+
+### Changed
+
+- **A bare `//nolint` no longer suppresses a finding**, with or without an
+  explanation. It was usually written for another tool, and could hide a leaking
+  secret. The finding says that the `//nolint` on its line does not count.
+  `//nolint:secmem-lint`, and a list that names `secmem-lint` or `all`, still work.
+
+### Added
+
+- **`//secmem:allow reason` suppresses a finding**, at the end of the reported line or
+  alone on the line directly above. The reason is required: without one the finding
+  stays and says why. golangci-lint does not read this form, so its warning about the
+  unknown linter `secmem-lint` ends once your directives use it.
+- **`-cnsa20` reports calls to `secmem-crypto` whose algorithm is not in CNSA 2.0**,
+  the NSA's list for US national security systems, and names the replacement if there
+  is one. Off by default. Outside those systems the reported algorithms are sound.
+- **E5 reports `copy` and `append` too.** Inside a borrow, `x := append([]byte(nil),
+  b...)`, or `copy` into a slice or array made there, is an ordinary Go copy of the
+  secret. It is now reported when the closure never wipes it, outside `_test.go`
+  files by default. Use the borrowed slice itself, or add
+  `defer secmem.SecureWipe(x)`. Earlier versions called this form the recommended
+  idiom. It is not.
+- **E4 knows more key parsers and decoders**: `tls.X509KeyPair`,
+  `encoding/pem.Decode`, `ecdsa.ParseRawPrivateKey`, `mlkem.NewDecapsulationKey768`
+  and `NewDecapsulationKey1024`, and `encoding/json/v2.Unmarshal`.
+- **E4 finds a sink reached through an embedded type.** `s.Printf("%x", b)` on a
+  struct that embeds `*log.Logger` was silent; the same holds for an embedded
+  `*slog.Logger`, `*bytes.Buffer` or `*testing.T`.
+- **R1 reports `secmem.WipeAllSecrets` inside a borrow.** It waits for that borrow to
+  end, so it always deadlocks.
+
+### Fixed
+
+- **A closure that returns only an error is no longer reported.**
+  `_, err := bytes.NewReader(b).WriteTo(conn); return err` was called a leak, and so
+  was the `bool` of `bytes.Cut`. An error that a method builds from the secret is now
+  missed; `return &myErr{b}` is still reported.
+- **A function given to `time.AfterFunc` or `context.AfterFunc` runs later**, so R1 no
+  longer calls it a deadlock.
+
+### Documentation
+
+- The README gives `go get -tool` as the way to pin the linter in `go.mod`.
 
 ## [secmem-lint/v0.8.0] - 2026-12-27
 
