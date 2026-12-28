@@ -205,10 +205,11 @@ var arenaLocks = map[string]lockUse{ //nolint:gochecknoglobals // immutable look
 // promotion (e.Len()) or on the field (e.SecureBuffer.Len()).
 //
 // Only calls that run synchronously inside the closure count. A func literal
-// that is assigned, returned, sent or launched with go runs after the lease
-// (or on another goroutine) and is skipped; one that is invoked in place,
-// deferred, or passed to a call is walked.
+// that is assigned, returned, sent, launched with go or given to an AfterFunc
+// runs after the lease (or on another goroutine) and is skipped; one that is
+// invoked in place, deferred, or passed to any other call is walked.
 func (c *checker) checkReentrancy(acc accessor) {
+	c.checkWipeAll(acc)
 	if acc.recvExpr == nil {
 		return // a method value bound to several receivers: identity undecidable
 	}
@@ -232,7 +233,7 @@ func (c *checker) checkReentrancy(acc accessor) {
 			return true
 		}
 		stack = append(stack, n)
-		if lit, ok := n.(*ast.FuncLit); ok && !runsSynchronously(lit, stack) {
+		if _, ok := n.(*ast.FuncLit); ok && !c.runsSynchronously(stack) {
 			return false
 		}
 		call, ok := n.(*ast.CallExpr)
@@ -269,6 +270,37 @@ func (c *checker) checkReentrancy(acc accessor) {
 	})
 }
 
+// checkWipeAll flags secmem.WipeAllSecrets inside a borrow of any receiver: it
+// takes every buffer's exclusive lock, so it waits for the borrow it runs in.
+func (c *checker) checkWipeAll(acc accessor) {
+	var stack []ast.Node
+	ast.Inspect(acc.body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		if _, ok := n.(*ast.FuncLit); ok && !c.runsSynchronously(stack) {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if len(stack) >= 2 {
+			if _, ok := stack[len(stack)-2].(*ast.GoStmt); ok {
+				return true
+			}
+		}
+		if sel, ok := calleeSelector(call.Fun); ok {
+			if key, ok := c.packageFuncKey(sel); ok && key == secmemPkg+".WipeAllSecrets" {
+				c.report(call.Pos(), "WipeAllSecrets called inside a borrowing closure; it waits for that borrow to end and will deadlock")
+			}
+		}
+		return true
+	})
+}
+
 // slotArena resolves the arena a slot receiver was acquired from — the
 // receiver of the Acquire call in slot, err := arena.Acquire() — when the slot
 // is a local bound exactly once that way.
@@ -296,8 +328,10 @@ func (c *checker) slotArena(acc accessor) ([]types.Object, bool) {
 
 // runsSynchronously reports whether a func literal (the last node on stack)
 // executes before its enclosing closure returns: it is invoked in place,
-// deferred, or passed as an argument to a call that is not a go statement.
-func runsSynchronously(lit *ast.FuncLit, stack []ast.Node) bool {
+// deferred, or passed as an argument to a call that is not a go statement or
+// an AfterFunc. A literal given to sync.WaitGroup.Go counts as synchronous,
+// because the closure usually waits for the group.
+func (c *checker) runsSynchronously(stack []ast.Node) bool {
 	if len(stack) < 2 {
 		return true
 	}
@@ -311,6 +345,10 @@ func runsSynchronously(lit *ast.FuncLit, stack []ast.Node) bool {
 			return false
 		}
 	}
-	_ = lit
-	return call != nil
+	if sel, ok := calleeSelector(call.Fun); ok {
+		if key, ok := c.packageFuncKey(sel); ok && (key == "time.AfterFunc" || key == "context.AfterFunc") {
+			return false
+		}
+	}
+	return true
 }

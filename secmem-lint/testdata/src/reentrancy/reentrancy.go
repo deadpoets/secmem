@@ -1,7 +1,10 @@
 package reentrancy
 
 import (
+	"context"
 	"crypto"
+	"sync"
+	"time"
 
 	"github.com/deadpoets/secmem"
 	secmemcrypto "github.com/deadpoets/secmem/secmem-crypto"
@@ -361,4 +364,44 @@ func secretBuffer(s, other secmem.Secret) {
 	_ = buf.WithBytes(func([]byte) {
 		_ = s.Destroy() // want `secmem-lint: Destroy called on the same buffer`
 	})
+}
+
+// afterFuncOK: an AfterFunc runs its function later, on another goroutine.
+func afterFuncOK(buf *secmem.SecureBuffer, ctx context.Context) {
+	_ = buf.WithBytes(func([]byte) {
+		time.AfterFunc(time.Hour, func() { _ = buf.Destroy() })
+		context.AfterFunc(ctx, func() { _ = buf.Destroy() })
+		time.AfterFunc(time.Duration(buf.Len()), func() {}) // want `secmem-lint: Len called on the same buffer`
+	})
+}
+
+// waitGroupGo: the usual form waits inside the closure, which deadlocks.
+func waitGroupGo(buf *secmem.SecureBuffer) {
+	_ = buf.WithBytes(func([]byte) {
+		var wg sync.WaitGroup
+		wg.Go(func() { _ = buf.Destroy() }) // want `secmem-lint: Destroy called on the same buffer`
+		wg.Wait()
+	})
+}
+
+// wipeAll: WipeAllSecrets waits for every borrow, whichever buffer it is of.
+func wipeAll(buf *secmem.SecureBuffer, slot *secmem.ArenaSlot, bufs []*secmem.SecureBuffer, s *secmemcrypto.Ed25519Signer) {
+	_ = buf.WithBytes(func([]byte) {
+		_ = secmem.WipeAllSecrets()                    // want `secmem-lint: WipeAllSecrets called inside a borrowing closure`
+		defer secmem.WipeAllSecrets()                  // want `secmem-lint: WipeAllSecrets called inside a borrowing closure`
+		func() { _ = secmem.WipeAllSecrets() }()       // want `secmem-lint: WipeAllSecrets called inside a borrowing closure`
+		go secmem.WipeAllSecrets()                     // ok: another goroutine
+		go func() { _ = secmem.WipeAllSecrets() }()    // ok
+		later = func() { _ = secmem.WipeAllSecrets() } // ok: runs after the lease
+	})
+	_ = slot.WithBytes(func([]byte) {
+		_ = secmem.WipeAllSecrets() // want `secmem-lint: WipeAllSecrets called inside a borrowing closure`
+	})
+	_ = bufs[0].WithBytes(func([]byte) {
+		_ = secmem.WipeAllSecrets() // want `secmem-lint: WipeAllSecrets called inside a borrowing closure`
+	})
+	_ = s.WithSeed(func([]byte) error {
+		return secmem.WipeAllSecrets() // want `secmem-lint: WipeAllSecrets called inside a borrowing closure`
+	})
+	_ = secmem.WipeAllSecrets() // ok: outside every borrow
 }
