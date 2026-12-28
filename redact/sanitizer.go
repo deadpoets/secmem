@@ -38,10 +38,25 @@
 //
 //   - Covered: the shapes above, in plain, quoted, JSON-escaped, `=>` and
 //     `%3D`-separated forms, under a single-quoted or bracketed key
-//     (`user[password]=`), and an Authorization value inside a printed or
-//     JSON-encoded header map (`map[Authorization:[Bearer x]]`). NOT
-//     covered: a credential whose key and value are separated across two
-//     log attributes (`"k", "password=", "v", "x"`);
+//     (`user[password]=`), with terminal colour codes around the key, and with
+//     a value that is a bracketed list, as fmt prints a slice and a header map
+//     (`map[Authorization:[Bearer x]]`, `map[Set-Cookie:[a=1 b=2]]`) and JSON an
+//     array. An opening quote or bracket that is never closed takes the rest of
+//     the text with it, because that is what a cut-off value looks like.
+//
+//   - NOT covered, in text:
+//     a credential whose key and value are separated across two log
+//     attributes (`"k", "password=", "v", "x"`), or by a space only, as in a
+//     command line (`--password hunter2`, a printed [os/exec.Cmd]);
+//     the second and later words of an unquoted value (`password: correct
+//     horse`, a struct printed with %+v);
+//     a list inside a list, or a list element that contains "]", past the
+//     first "]";
+//     a DSN with no scheme (`user:pw@tcp(db:3306)/x`), a printed
+//     [net/url.Userinfo], a token in the user-name place of a URL
+//     (`https://TOKEN@host`), and a URL password with an unescaped "/", "?" or
+//     "#" in it, which ends the part of the URL a password can be in, or with
+//     punctuation in it where the length limit cuts it;
 //     a secret embedded in prose with no key and no recognizable format; a
 //     low-entropy or short secret (fewer than 40 base64/hex characters) with
 //     no key; a long keyless token the entropy rules do not recognise,
@@ -50,8 +65,14 @@
 //     token (base32 or bech32, an age "AGE-SECRET-KEY-1…") and hex glued to
 //     a prefix by an underscore ("dop_v1_<64 hex>") pass unless a rule
 //     names their format; a key name outside the built-in list unless you
-//     add a rule; a PEM body whose header was cut off before the sanitizer
-//     saw it. The [Handler] adds KEY-based redaction for structured log
+//     add a rule — "pin" and "otp" are left out because they are ordinary words
+//     too, and a name with a word after it passes (`password_hash=`,
+//     `token_type=`) except for a few such as `password_confirmation=` and
+//     `DB_PASSWORD_PROD=`; a number under a plural name (`tokens: 512`), which is
+//     taken for a count; a PEM body whose header was cut off before the
+//     sanitizer saw it.
+//
+//   - The [Handler] adds KEY-based redaction for structured log
 //     attributes, which catches any value under a credential-shaped key but
 //     not one logged under an innocent key.
 //
@@ -158,7 +179,9 @@ const truncatedTag = "[REDACTED:truncated]"
 // output. A message longer than n bytes is cut at n (backing up to a UTF-8
 // rune boundary) BEFORE any rule runs, and the cut is suffixed with
 // "[REDACTED:truncated]"; that is what bounds the work a hostile input can
-// cause. The result is cut again the same way if replacement tags grew it
+// cause. If the cut falls inside a run of the characters tokens are made of
+// (letters, digits and "-._~+/"), the start of that run is dropped too: the rules
+// recognise a token by its length or its end, and would let half of one pass. The result is cut again the same way if replacement tags grew it
 // past n, so the output is never longer than n plus the marker. Zero or a
 // negative n disables truncation. The constructor default is 4096.
 func WithMaxLen(n int) SanitizerOption {
@@ -238,7 +261,15 @@ func (s *Sanitizer) Sanitize(message string) string {
 	return prev
 }
 
-// truncate cuts m to maxLen bytes at a rune boundary and appends the marker.
+// tokenByte reports whether c can be part of an unbroken token: RFC 6750's
+// token68 characters without the padding.
+func tokenByte(c byte) bool {
+	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9' ||
+		strings.IndexByte("-._~+/", c) >= 0
+}
+
+// truncate cuts m to maxLen bytes at a rune boundary, drops the token the cut
+// falls inside, if any, and appends the marker.
 // A string that is already a truncation result — it ends with the marker and
 // the text before it fits — is left alone, which is what keeps Sanitize
 // idempotent when the rune-boundary backup left the cut short of maxLen.
@@ -253,16 +284,26 @@ func (s *Sanitizer) truncate(m string) string {
 	for cut > 0 && !utf8.RuneStart(m[cut]) {
 		cut--
 	}
+	if tokenByte(m[cut]) {
+		for cut > 0 && tokenByte(m[cut-1]) {
+			cut--
+		}
+	}
 	return m[:cut] + truncatedTag
 }
 
 // onePass applies the rules once, strips control characters, and truncates.
+// The rules do not see the truncation marker: a value that runs to the end of
+// the text would take it along, and the reader would not know of the cut.
 func (s *Sanitizer) onePass(message string) string {
-	result := message
+	result, truncated := strings.CutSuffix(message, truncatedTag)
 	for _, rule := range s.rules {
 		result = s.applyRule(result, rule)
 	}
 	result = stripNonPrintable(result)
+	if truncated {
+		result += truncatedTag
+	}
 	return s.truncate(result)
 }
 
@@ -400,48 +441,96 @@ func stripNonPrintable(s string) string {
 
 // ── Credential field grammar ────────────────────────────────────────────────
 
+// ansiSeq is one terminal colour code. A colouring logger puts them around the
+// key and the separator, and the rule that removes them runs after the
+// credential rules, on what those left.
+const ansiSeq = `\x1b\[[0-9;]*[a-zA-Z]`
+
+// credGap is whitespace and colour codes, in any order.
+const credGap = `(?:\s|` + ansiSeq + `)*`
+
 // credSep is what may stand between a credential key and its value: an
 // optional closer on the key — a double quote (plain or JSON-escaped), a
 // single quote, or the "]" of a bracketed form key such as user[password],
 // plain or URL-encoded as "%5D" — then "=", ":", "=>" or the URL-encoded
-// "%3D"/"%3A", with whitespace on either side.
-const credSep = `(?:\\?"|'|\]|%5[dD])?\s*(?:=>|[=:]|%3[dDaA])\s*` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+// "%3D"/"%3A", with whitespace on either side, and colour codes anywhere.
+const credSep = `(?:` + ansiSeq + `)*(?:\\?"|'|\]|%5[dD])?` + credGap + `(?:=>|[=:]|%3[dDaA])` + credGap //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 
-// credValue is the value part. The alternation is ordered so a quoted literal
-// is consumed whole — a JSON-escaped one (\"...\") first, then a plain
-// double- or single-quoted one — before falling back to a run of
-// non-whitespace, which stops at the first space and would leave ` 2"` behind
-// from password="hunter 2".
+// quotedValue is a quoted literal, consumed whole: a JSON-escaped one (\"...\")
+// first, then a plain double- or single-quoted one. The JSON-escaped form stops
+// at the first \" so that one value in an escaped JSON document does not swallow
+// every field after it.
 //
-// The escaped-quoted alternative stops at the first \" so that one value in
-// an escaped JSON document does not swallow every field after it.
-const credValue = `(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\S+)` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+// A quote that is not closed runs to the end of the text: the value was cut off.
+// It is also what keeps the rules linear. If the alternative failed there
+// instead, each key with an open quote would cost a scan to the end.
+const quotedValue = `\\"(?:[^"\\]|\\[^"])*(?:\\"|\\?$)|"(?:[^"\\]|(?s:\\.))*(?:"|\\?$)|'[^']*(?:'|$)`
 
-// credRe builds the matcher for one key=value credential field. field is a
-// regex fragment for the key name(s); it is applied case-insensitively.
+// bracketedValue is a list, as fmt prints a slice ([a b]) and JSON an array
+// (["a", "b"]), to the first "]", or to the end of the text without one.
+const bracketedValue = `\[[^\]]*(?:\]|$)`
+
+// credValue is the value part. The alternation is ordered so a quoted literal or
+// a list is consumed whole before falling back to a run of non-whitespace,
+// which stops at the first space and would leave ` 2"` behind from
+// password="hunter 2".
+const credValue = `(?:` + quotedValue + `|` + bracketedValue + `\S*|\S+)` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+
+// pluralValue is credValue for a plural key, where a bare number is a count
+// and is left alone ("tokens: 512"). Digits that lead into a letter are not a
+// number.
+const pluralValue = `(?:` + quotedValue + `|` + bracketedValue + `\S*|(?:[^\s0-9]|[0-9][0-9.,/+-]*[a-z_])\S*)`
+
+// credRe builds the matcher for one key=value credential field. names is a
+// regex fragment for the key name(s), plurals one for their plural forms, or "";
+// both are applied case-insensitively.
 //
 // A key is deliberately NOT anchored at a word boundary in general, because
 // the common spellings glue a qualifier on with an underscore (client_secret,
 // access_token, DB_PASSWORD) and "_" is a word character. The short names
 // that would otherwise fire inside ordinary words (pass, pwd, key, bearer)
-// carry their own `(?:\b|_)` guard.
-func credRe(field string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)` + field + credSep + credValue)
+// carry their own wordStart guard.
+func credRe(names, plurals string) *regexp.Regexp {
+	expr := names + credSep + credValue
+	if plurals != "" {
+		expr += `|` + plurals + credSep + pluralValue
+	}
+	return regexp.MustCompile(`(?i)(?:` + expr + `)`)
 }
+
+// wordStart is where a guarded name may begin. A colour code ends in a letter,
+// so there is no word boundary after one.
+const wordStart = `(?:\b|_|` + ansiSeq + `)`
 
 // Key-name alternations for the key=value tier. Longest spelling first so
 // the tag says what was matched, though the overall match would be found
 // either way.
 const (
-	passwordNames = `(?:password|passwd|passphrase|(?:\b|_)pass|(?:\b|_)pwd)`
-	secretNames   = `(?:secret(?:[_-]?access)?(?:[_-]?key)?|(?:\b|_)private[_-]?key|(?:\b|_)signing[_-]?key|credentials?)` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
-	tokenNames    = `(?:token|(?:\b|_)bearer)`                                                                             //nolint:gosec // G101: a regex naming credential KEYS, not a credential
-	apiKeyNames   = `(?:\b|_)api[_-]?key`                                                                                  //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+	passwordNames = `(?:password|passwd|passphrase|passcode|` + wordStart + `pass|` + wordStart + `pwd)`
+	secretNames   = `(?:secret(?:[_-]?access)?(?:[_-]?key)?|` + wordStart + `(?:private|signing|encryption)[_-]?key|credentials?)` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+	tokenNames    = `(?:token|` + wordStart + `bearer)`                                                                            //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+	apiKeyNames   = wordStart + `api[_-]?key`                                                                                      //nolint:gosec // G101: a regex naming credential KEYS, not a credential
 	authNames     = `auth`
 
+	passwordPlurals = `(?:passwords|passphrases|passcodes)`
+	secretPlurals   = `(?:secrets|secret(?:[_-]?access)?[_-]?keys|` + wordStart + `(?:private|signing|encryption)[_-]?keys)` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+	tokenPlurals    = `tokens`
+	apiKeyPlurals   = wordStart + `api[_-]?keys` //nolint:gosec // G101: a regex naming credential KEYS, not a credential
+
+	// nameSuffix is what may follow a name and leave it a credential. It is a
+	// list, because most words after one make it something else:
+	// password_length, secret_name, token_type.
+	nameSuffix = `(?:[_-]?confirm(?:ation)?|[_-](?:new|old|prod|production|staging|dev))?`
+	// numberedPasswords is not for "pass": "pass2:" is a compiler's.
+	numberedPasswords = `(?:password|passwd|passphrase)[_-]?[0-9]{1,2}`
+
 	// The two header rules below have value patterns of their own.
-	authorizationNames = `(?:\b|_)(?:proxy[_-])?authorization`
-	cookieNames        = `(?:\b|_)(?:set[_-])?cookies?`
+	authorizationNames = wordStart + `(?:proxy[_-])?authorization`
+	cookieNames        = wordStart + `(?:set[_-])?cookies?`
+
+	// authParam is one name=value of an Authorization scheme that has several,
+	// such as Digest.
+	authParam = `[a-z0-9_*-]+[ \t]*=[ \t]*(?:"(?:[^"\\]|(?s:\\.))*(?:"|\\?$)|[^\s,"]*)`
 )
 
 // ── Generic default rules (provider-agnostic) ────────────────────────────────
@@ -452,21 +541,26 @@ var (
 	// leave only its header line to match. A block whose footer is missing
 	// (cut off by truncation) still has its header tagged, and the body lines
 	// are left to the entropy rules.
-	pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)?`)
+	// PGP's armour adds the word BLOCK.
+	pemKeyRe = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----)?`)
 
 	// Tier 1: header and URL forms. The Authorization value is "<scheme>
-	// <credential>", so both words are consumed. A bracketed value is consumed
-	// to its closing bracket: that is how fmt prints an http.Header
-	// (map[Authorization:[Bearer x]]) and how JSON encodes one (["Bearer x"]).
-	// The scheme may likewise follow an opening bracket or quote whose closer
-	// was cut off.
+	// <credential>", so both words are consumed, or "<scheme> name=value, ..."
+	// (Digest, AWS4-HMAC-SHA256), which is consumed to its last parameter. A
+	// bracketed value is consumed to its closing bracket: that is how fmt prints
+	// an http.Header (map[Authorization:[Bearer x]]) and how JSON encodes one
+	// (["Bearer x"]).
 	authorizationRe = regexp.MustCompile(`(?i)` + authorizationNames + credSep +
-		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|\[[^\]]*\]|(?:[\["']*[a-z0-9_-]+\s+)?\S+)`)
+		`(?:` + quotedValue + `|` + bracketedValue +
+		`|[a-z0-9_-]+\s+` + authParam + `(?:\s*,\s*` + authParam + `)*\S*` +
+		`|(?:[a-z0-9_-]+\s+)?\S+)`)
 	cookieRe = regexp.MustCompile(`(?i)` + cookieNames + credSep +
-		`(?:\\"(?:[^"\\]|\\[^"])*\\"|"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;]+(?:;\s*[^\s;]+)*)`)
+		`(?:` + quotedValue + `|` + bracketedValue + `\S*|[^\s;]+(?:;\s*[^\s;]+)*)`)
 	// userinfo password: scheme://user:PASSWORD@host. Group 1 (scheme, user
-	// and the colon) is re-emitted by the tag so the URL stays readable.
-	urlPasswordRe = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/?#@:]*:)[^\s/?#@]+@`)
+	// and the colon) is re-emitted by the tag so the URL stays readable. The
+	// password goes to the last "@" of the authority, since one in the password
+	// may be unescaped, but not across a quote: that "@" is another JSON field's.
+	urlPasswordRe = regexp.MustCompile(`(?i)(\b[a-z][a-z0-9+.-]*://[^\s/?#@:]*:)(?:[^\s/?#"]+|[^\s/?#@]+)@`)
 	// Query parameters that carry a credential; "code" is an OAuth
 	// authorization code, "key" a bare API key, "sig"/"signature" a signed
 	// URL's proof. Group 1 (separator and name) is re-emitted.
@@ -476,11 +570,11 @@ var (
 
 	// Tier 1: key=value credential fields (high confidence). Built by credRe
 	// so the quoting rules stay identical across all of them.
-	passwordRe    = credRe(passwordNames)
-	secretFieldRe = credRe(secretNames)
-	tokenFieldRe  = credRe(tokenNames)
-	apiKeyRe      = credRe(apiKeyNames)
-	authFieldRe   = credRe(authNames)
+	passwordRe    = credRe(`(?:`+passwordNames+nameSuffix+`|`+numberedPasswords+`)`, passwordPlurals)
+	secretFieldRe = credRe(secretNames+nameSuffix, secretPlurals)
+	tokenFieldRe  = credRe(tokenNames+nameSuffix, tokenPlurals)
+	apiKeyRe      = credRe(apiKeyNames+nameSuffix, apiKeyPlurals)
+	authFieldRe   = credRe(authNames, "")
 
 	// Tier 1: standard token formats with no vendor. A JWT is three
 	// base64url segments, the first two of which are JSON objects and so
@@ -492,7 +586,7 @@ var (
 
 	// Tier 2: injection neutralization (CWE-117).
 	crlfRe     = regexp.MustCompile(`[\r\n]+`)
-	ansiRe     = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
+	ansiRe     = regexp.MustCompile(ansiSeq)
 	shellVarRe = regexp.MustCompile(`\$\{[^}]*\}`)
 	shellCmdRe = regexp.MustCompile(`\$\([^)]*\)`)
 
