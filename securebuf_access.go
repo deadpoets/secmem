@@ -174,6 +174,10 @@ func (s *SecureBuffer) ExposeString() (string, error) {
 // Returns the number of bytes copied, the smaller of len(dst) and
 // Len()-srcOffset; copying fewer than len(dst) bytes is not an error.
 //
+// A partial copy is allowed: a dst shorter than what is left of the secret gets
+// the first part of it, with a nil error. For the whole secret, compare the
+// count with [SecureBuffer.Len].
+//
 // It is a random-access copy, not an [io.Reader]; the streaming counterpart is
 // [SecureBuffer.WriteTo]. The caller is responsible for wiping dst. The copy is
 // as exposed as dst is: on the Go heap it is unlocked and may be swapped or
@@ -206,13 +210,12 @@ func (s *SecureBuffer) CopyOut(dst []byte, srcOffset int) (int, error) {
 	return copy(dst, s.data()[srcOffset:]), nil
 }
 
-// CopyIn copies bytes from src into the buffer, starting at dstOffset.
-// Returns the number of bytes written, the smaller of len(src) and
-// Len()-dstOffset.
+// CopyIn copies all of src into the buffer, starting at dstOffset, and returns
+// the number of bytes written.
 //
-// LONGER INPUT IS CUT: if src does not fit, the rest is dropped WITHOUT an
-// error, as the built-in copy does, and the buffer holds the first part of the
-// secret. To notice, compare the count with len(src).
+// If src is longer than Len()-dstOffset it stores nothing and returns 0 and an
+// error that matches [io.ErrShortBuffer] and gives both sizes: part of a secret
+// is a different secret.
 //
 // It is a random-access copy, not an [io.Writer]; the streaming counterpart is
 // [SecureBuffer.ReadFrom]. Unlike [NewBuffer] it does not wipe src. The
@@ -240,10 +243,21 @@ func (s *SecureBuffer) CopyIn(src []byte, dstOffset int) (int, error) {
 	if s.readOnly {
 		return 0, ErrReadOnly
 	}
-	if dstOffset < 0 || dstOffset >= len(s.data()) {
-		return 0, fmt.Errorf("secmem.SecureBuffer.CopyIn: dstOffset %d out of range [0, %d)", dstOffset, len(s.data()))
+	if dstOffset < 0 || dstOffset >= len(s.data()) || len(src) > len(s.data())-dstOffset {
+		return 0, copyInRefused(len(src), dstOffset, len(s.data()))
 	}
 	return s.store(s.data()[dstOffset:], src)
+}
+
+// copyInRefused is CopyIn's error for an offset outside the buffer or a source
+// that does not fit. One function for both, because CopyIn has no room for
+// another return statement (see store).
+func copyInRefused(srcLen, dstOffset, bufLen int) error {
+	if dstOffset < 0 || dstOffset >= bufLen {
+		return fmt.Errorf("secmem.SecureBuffer.CopyIn: dstOffset %d out of range [0, %d)", dstOffset, bufLen)
+	}
+	return fmt.Errorf("secmem.SecureBuffer.CopyIn: src is %d bytes, only %d fit at dstOffset %d; nothing was stored: %w",
+		srcLen, bufLen-dstOffset, dstOffset, io.ErrShortBuffer)
 }
 
 // ByteAt returns the byte at index i. An index outside [0, Len) is an error,
