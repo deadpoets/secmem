@@ -2,8 +2,8 @@ package secmemlint
 
 import (
 	"go/ast"
+	"go/token"
 	"go/types"
-	"regexp"
 	"strings"
 
 	"golang.org/x/tools/go/ast/inspector"
@@ -26,9 +26,6 @@ import (
 // as a MAC that is about to be published, is not secret.
 const publicHint = "; if the value is public, suppress this with //secmem:allow and the reason"
 
-// wipeNameRE matches the names projects give their own wipe helpers.
-var wipeNameRE = regexp.MustCompile(`(?i)^(secure|mem|must)?_?(wipe|zero|clear|scrub|erase)`) //nolint:gochecknoglobals // immutable.
-
 func (c *checker) checkCopyOut(insp *inspector.Inspector) {
 	insp.WithStack([]ast.Node{(*ast.CallExpr)(nil)}, func(n ast.Node, push bool, stack []ast.Node) bool {
 		if !push {
@@ -44,7 +41,7 @@ func (c *checker) checkCopyOut(insp *inspector.Inspector) {
 		}
 		dst := call.Args[mc.shift]
 		v, local := c.localMemory(dst)
-		if !local || (v != nil && c.wipedIn(outermostFunc(stack), v)) {
+		if !local || (v != nil && c.wipedIn(outermostFunc(stack), v, nil, false)) {
 			return true
 		}
 		msg := "CopyOut copies the secret into a new slice that nothing can wipe; borrow the secret with WithBytes instead"
@@ -64,7 +61,7 @@ func (c *checker) skipsTestFile(n ast.Node) bool {
 }
 
 func wipeArg(v *types.Var) string {
-	if isArrayType(v.Type()) {
+	if isArrayType(v.Type()) || isPointerType(v.Type()) {
 		return v.Name() + "[:]"
 	}
 	return v.Name()
@@ -132,7 +129,7 @@ func (c *checker) allocates(expr ast.Expr) bool {
 	return freshValue(c.pass, expr, nil, func(types.Object) bool { return false })
 }
 
-// sliceVar follows slicing, conversions and single-assignment aliases to the
+// sliceVar follows slicing, conversions, &array and single-assignment aliases to the
 // variable whose memory expr is, or returns nil.
 func (c *checker) sliceVar(expr ast.Expr) *types.Var {
 	const maxSteps = 16 // var a, b []byte; a = b; b = a never ends
@@ -140,6 +137,12 @@ func (c *checker) sliceVar(expr ast.Expr) *types.Var {
 	for range maxSteps {
 		switch e := unparen(expr).(type) {
 		case *ast.SliceExpr:
+			expr = e.X
+		case *ast.UnaryExpr:
+			// &a of an array is a's own memory: wipe32(&a), p := &a.
+			if e.Op != token.AND || !isArrayType(c.pass.TypesInfo.TypeOf(e.X)) {
+				return last
+			}
 			expr = e.X
 		case *ast.CallExpr:
 			if tv, ok := c.pass.TypesInfo.Types[e.Fun]; !ok || !tv.IsType() || len(e.Args) != 1 ||
@@ -163,61 +166,6 @@ func (c *checker) sliceVar(expr ast.Expr) *types.Var {
 		}
 	}
 	return last
-}
-
-// wipedIn reports whether fn wipes v's memory somewhere: with
-// secmem.SecureWipe, with a constructor that wipes its input, with clear, with
-// a function whose name says it wipes, or with a loop that stores zeros.
-func (c *checker) wipedIn(fn ast.Node, v *types.Var) bool {
-	if fn == nil {
-		return false
-	}
-	found := false
-	ast.Inspect(fn, func(n ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.CallExpr:
-			if !c.wipesArgs(n) {
-				break
-			}
-			for _, arg := range n.Args {
-				if c.sliceVar(arg) == v {
-					found = true
-				}
-			}
-		case *ast.AssignStmt:
-			for i, l := range n.Lhs {
-				ix, ok := unparen(l).(*ast.IndexExpr)
-				if !ok || len(n.Lhs) != len(n.Rhs) || c.sliceVar(ix.X) != v {
-					continue
-				}
-				if lit, ok := unparen(n.Rhs[i]).(*ast.BasicLit); ok && lit.Value == "0" {
-					found = true
-				}
-			}
-		}
-		return !found
-	})
-	return found
-}
-
-func (c *checker) wipesArgs(call *ast.CallExpr) bool {
-	if builtinName(c.pass, call) == "clear" {
-		return true
-	}
-	fun := unparen(call.Fun)
-	if sel, ok := fun.(*ast.SelectorExpr); ok {
-		fun = sel.Sel
-	}
-	id, ok := fun.(*ast.Ident)
-	if !ok {
-		return false
-	}
-	if wipeNameRE.MatchString(id.Name) {
-		return true
-	}
-	fn, ok := c.pass.TypesInfo.Uses[id].(*types.Func)
-	return ok && fn.Pkg() != nil && fn.Pkg().Path() == secmemPkg &&
-		(fn.Name() == "NewBuffer" || fn.Name() == "NewSecret")
 }
 
 // outermostFunc returns the function declaration, or failing that the

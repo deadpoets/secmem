@@ -43,7 +43,8 @@ core release can turn it green.
    ```
    CI runs the same checks on every PR, plus the other platforms and a secret
    scan. If your change touches the examples, also run `make examples` (Linux
-   and macOS only).
+   and macOS only). If it touches `.github/scripts/release.sh`, run
+   `bash .github/scripts/release-test.sh`; CI does not.
 4. **Sign your commits.** `main` requires verified signatures. GPG or SSH
    signing both work:
    ```sh

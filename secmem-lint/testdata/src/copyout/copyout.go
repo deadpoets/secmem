@@ -31,6 +31,12 @@ func alias(buf *secmem.SecureBuffer) {
 	_, _ = buf.CopyOut(head, 0) // want `CopyOut copies the secret into dst,`
 }
 
+func throughPointer(buf *secmem.SecureBuffer) {
+	var key [32]byte
+	kp := &key
+	_, _ = buf.CopyOut(kp[:], 0) // want "CopyOut copies the secret into key, .*defer secmem.SecureWipe\\(key\\[:\\]\\)"
+}
+
 func unnamed(buf *secmem.SecureBuffer) {
 	_, _ = buf.CopyOut(make([]byte, 32), 0) // want `CopyOut copies the secret into a new slice that nothing can wipe; borrow the secret with WithBytes instead`
 }
@@ -100,6 +106,24 @@ func wipedByOwnHelper(buf *secmem.SecureBuffer) {
 	dst := make([]byte, 32)
 	defer zeroBytes(dst)
 	_, _ = buf.CopyOut(dst, 0) // ok
+}
+
+func wipe32(k *[32]byte) { clear(k[:]) }
+
+func wipedThroughPointer(buf *secmem.SecureBuffer) {
+	var key [32]byte
+	defer wipe32(&key)
+	_, _ = buf.CopyOut(key[:], 0) // ok
+}
+
+type ownKey []byte
+
+func (k ownKey) Wipe() { clear(k) }
+
+func wipedByMethod(buf *secmem.SecureBuffer) {
+	key := make(ownKey, 32)
+	defer key.Wipe()
+	_, _ = buf.CopyOut(key, 0) // ok
 }
 
 // movedOn: NewBuffer wipes the slice it is given.

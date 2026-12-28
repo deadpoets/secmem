@@ -93,10 +93,14 @@
 //     It makes the heap string string(b) would, inside the library.
 //   - SecureBuffer.CopyOut, or copy or append of a tainted value, into a slice
 //     or array the function made itself and never wipes. Wiping is
-//     secmem.SecureWipe, clear, a loop storing zeros, a function whose name
-//     starts with wipe, zero, clear, scrub or erase, or handing the slice to
-//     secmem.NewBuffer or NewSecret. A borrowed slice, a parameter, a field or
-//     another call's result is not reported, and neither is a _test.go file
+//     secmem.SecureWipe, clear, a loop storing zeros, a function or method
+//     whose name starts with wipe, zero, bzero, clear, cleanse, scrub or erase
+//     (a method only if it takes no argument), or handing the slice to
+//     secmem.NewBuffer or NewSecret. A defer secmem.SecureWipe(x), or of any
+//     other wipe function, before x = append(x, ...) does not count: it gets
+//     only the length x has at the defer. With x[:cap(x)] it counts, and also
+//     when the append writes inside that length, as append(x[:0], ...) does.
+//     A borrowed slice, a parameter, a field or another call's result is not reported, and neither is a _test.go file
 //     (-strict reports those files too). A copy that also leaves the closure is
 //     reported once, where it leaves.
 //   - a call that ends the process, such as os.Exit or log.Fatal, while a
@@ -127,8 +131,13 @@
 //     or key: it waits for that borrow to end.
 //
 // Not flagged, because it is the recommended idiom: copy or append into
-// another borrowed slice (the decrypt-into pattern), and writes into the
-// borrowed slice itself.
+// another borrowed slice (the decrypt-into pattern), also through a local window
+// onto it that the same closure declares (out := q[:0]; out = append(out, b...)), and writes into the borrowed
+// slice itself. Make the other buffer large enough: an append that has to grow
+// moves the secret to the heap, and the analyzer does not see that. An append of
+// borrowed bytes to a whole borrowed slice always has to grow, and is reported. An
+// append of public bytes to one, append(b, '\n'), copies the secret to the heap
+// too, and is not reported.
 //
 // Not flagged either: a func literal that calls the buffer but is only
 // assigned, returned, launched with go, or given to time.AfterFunc or
@@ -137,7 +146,9 @@
 // A copy into memory made inside the closure (a local slice whose every value
 // is a fresh allocation, or an array or struct value declared there) has not
 // left it, but it is ordinary Go memory: wipe it with
-// defer secmem.SecureWipe(x). The check above reports a missing wipe only for a
+// defer secmem.SecureWipe(x), or, if you append to it, with
+// defer func() { secmem.SecureWipe(x) }(). Make it large enough before you
+// append: an append that has to grow leaves the old copy behind. The check above reports a missing wipe only for a
 // slice or array held in a local variable or in none; one held in a field or an
 // element, or filled byte by byte, is not reported. A local struct or array value's OWN storage is inside, but a slice,
 // pointer or map held in one of its fields or elements is wherever that
@@ -234,7 +245,8 @@
 // a possible false positive on an unusual scratch buffer, whose remedy is to
 // declare the scratch as a local value or an array, or as a fresh slice held
 // directly in a local or in a field of a local struct value rather than
-// behind a pointer, slice or map; covers reflection and unsafe only in the
+// behind a pointer, slice or map (body := frame[4:]; copy(body, b) is reported
+// for this reason, copy(frame[4:], b) is not); covers reflection and unsafe only in the
 // shapes listed; and declines to guess the identity of receivers written as
 // index expressions or call results, or reached through a method value bound
 // to several receivers. Nor does it see a sink called through a dot import or a
@@ -242,7 +254,10 @@
 // or whether a wipe runs after the copy and on every path. A function given to
 // sync.WaitGroup.Go or errgroup.Group.Go counts as run inside the closure, which
 // is wrong when nothing in the closure waits for it. An array reset by assigning
-// a zero value (d = [32]byte{}) is not seen as wiped: use clear(d[:]). It reports where a secret provably leaves the closure
+// a zero value (d = [32]byte{}) is not seen as wiped: use clear(d[:]). Neither are
+// slices wiped in a loop over a list of them. The copy that a conversion to an
+// array makes (k := [32]byte(b)) is not reported, and neither is a key read from
+// a file straight to the heap, as tls.LoadX509KeyPair does. It reports where a secret provably leaves the closure
 // in one of those shapes, not everywhere one might.
 //
 // # Usage

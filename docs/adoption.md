@@ -5,8 +5,8 @@ finding every place a secret enters or leaves the process, and sizing the
 locked-memory budget so that no allocation is refused in production. This guide
 covers those steps, then the startup order and the CI checks. Read the
 [threat model](threat-model.md) first: it says what secmem does and does not
-defend against. The function names are those of `v1.0.0-rc.6`; `v0.8` differs in a
-few places, which the README [lists](../README.md#install).
+defend against. The function names are those of `v1.0.0-rc.6`; `v0.8` [differs in some
+places](upgrading-to-v1.md).
 
 ## 1. Inventory the secrets
 
@@ -366,10 +366,13 @@ if err := srv.Shutdown(drain); err != nil {
 }
 
 // WipeAllSecrets waits for a borrow that is still running. Do not wait for ever.
-wiped := make(chan struct{})
-go func() { secmem.WipeAllSecrets(); close(wiped) }()
+wiped := make(chan error, 1) // buffered: nobody receives after the timeout
+go func() { wiped <- secmem.WipeAllSecrets() }()
 select {
-case <-wiped:
+case err := <-wiped:
+    if err != nil {
+        log.Print(err) // a secret was not wiped, or something wrote past a buffer
+    }
 case <-time.After(5 * time.Second):
     log.Print("some secrets were still in use and were not wiped")
 }
@@ -377,6 +380,32 @@ case <-time.After(5 * time.Second):
 
 Give the whole sequence less time than your supervisor waits before it sends
 SIGKILL, which wipes nothing.
+
+### A key that must be in `memfd_secret` memory
+
+`Probe` tells you at startup that `memfd_secret` works. A single allocation can still get
+the weaker `mmap` and `mlock` memory, without an error, when the lock budget for secret
+memory is used up. If your program must not hold a key there, check the empty buffer
+before the key goes in:
+
+```go
+defer secmem.SecureWipe(raw) // CopyIn does not wipe its input
+key, err := secmem.NewEmptyBuffer(len(raw))
+if err != nil {
+    return err
+}
+if !key.Capabilities().MemfdSecret {
+    _ = key.Destroy()
+    return errors.New("no memfd_secret memory for the key")
+}
+if _, err := key.CopyIn(raw, 0); err != nil {
+    _ = key.Destroy()
+    return err
+}
+```
+
+`NewBuffer`, `NewSecret` and the parsers of `secmem-crypto` allocate and fill the buffer
+in one call, so with them you can check only when the key is already there.
 
 ## 6. Keep it true in CI
 

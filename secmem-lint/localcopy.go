@@ -11,13 +11,15 @@ import (
 // buffer is destroyed, as they do when CopyOut makes the copy.
 //
 // Only a slice or array held in a local variable, or in none, is followed. A
-// copy into a field or an element, and one made byte by byte in a loop, are not.
+// copy into a field or an element, one made byte by byte in a loop, and one made
+// by a conversion to an array are not.
 
 // localCopy is one copy or append of borrowed bytes into local memory.
 type localCopy struct {
 	call *ast.CallExpr
 	name string       // "copy" or "append"
 	vars []*types.Var // the variables whose memory may hold the copy
+	lost bool         // the result of the append is in no variable
 }
 
 // recordCopy notes call if it copies borrowed bytes into memory made inside the
@@ -34,15 +36,16 @@ func (s *escapeScan) recordCopy(call *ast.CallExpr, stack []ast.Node) {
 		return
 	}
 	cp := localCopy{call: call, name: name}
-	if v := c.sliceVar(dst); v != nil {
-		if s.acc.params[v] || s.acc.otherBorrowed[v] {
+	base := baseOfAppend(c.pass, dst)
+	if v := c.sliceVar(base); v != nil {
+		if s.acc.params[v] || s.acc.otherBorrowed[v] || s.aliasOfBorrowed(v, 0) {
 			return // secure memory
 		}
 		if def := c.defs.vars[v]; name == "copy" && !isArrayType(v.Type()) && def != nil && len(def.defs) == 0 {
 			return // a slice that is always nil: nothing is copied
 		}
 		cp.vars = append(cp.vars, v)
-	} else if !c.allocates(dst) {
+	} else if !c.allocates(base) {
 		return
 	}
 	if name == "append" {
@@ -50,6 +53,7 @@ func (s *escapeScan) recordCopy(call *ast.CallExpr, stack []ast.Node) {
 		if !ok {
 			return
 		}
+		cp.lost = held == nil
 		if held != nil {
 			cp.vars = append([]*types.Var{held}, cp.vars...)
 		}
@@ -122,7 +126,7 @@ func (s *escapeScan) assignedVar(lhs, rhs []ast.Expr, expr ast.Expr) (*types.Var
 			return nil, true
 		}
 		v, ok := s.c.pass.TypesInfo.ObjectOf(id).(*types.Var)
-		if !ok || !s.isLocal(v) || s.acc.params[v] || s.acc.otherBorrowed[v] {
+		if !ok || !s.isLocal(v) || s.acc.params[v] || s.acc.otherBorrowed[v] || s.aliasOfBorrowed(v, 0) {
 			return nil, false
 		}
 		return v, true
@@ -179,16 +183,28 @@ func (s *escapeScan) reportUnwipedCopies() {
 	}
 copies:
 	for _, cp := range s.copies {
+		var appended *ast.CallExpr
+		if cp.name == "append" {
+			appended = cp.call
+		}
 		for _, v := range cp.vars {
-			if s.escaped[v] || s.c.wipedIn(s.acc.node, v) {
+			if s.escaped[v] || s.c.wipedIn(s.acc.node, v, appended, cp.lost) {
 				continue copies
 			}
 		}
 		msg := cp.name + "() copies borrowed secret bytes into a new slice that nothing wipes; use the borrowed slice itself"
 		if len(cp.vars) > 0 {
 			v := cp.vars[0]
+			wipe := "secmem.SecureWipe(" + wipeArg(v) + ")"
+			if cp.lost && !isArrayType(v.Type()) {
+				// v keeps its length: only its capacity covers the bytes.
+				wipe = "secmem.SecureWipe(" + v.Name() + "[:cap(" + v.Name() + ")])"
+			} else if appended != nil {
+				// A plain defer would wipe only the length v has at that point.
+				wipe = "func() { " + wipe + " }()"
+			}
 			msg = cp.name + "() copies borrowed secret bytes into " + v.Name() + ", ordinary Go memory that this closure never wipes; " +
-				"use the borrowed slice itself, or add `defer secmem.SecureWipe(" + wipeArg(v) + ")`"
+				"use the borrowed slice itself, or add `defer " + wipe + "`"
 		}
 		s.c.report(cp.call.Pos(), msg+publicHint)
 	}

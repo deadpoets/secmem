@@ -40,6 +40,11 @@ go install github.com/deadpoets/secmem/secmem-lint/cmd/secmem-lint@latest
 
 Rules L2 and E5 are new in v0.8.0. `//secmem:allow` and `-cnsa20` are new in v0.9.0.
 
+This module stays at `0.x`, also after the core reaches `v1`: a new minor version can add
+a rule that is on by default, so a clean run may then report something. The core's README
+says [what version 1
+promises](https://github.com/deadpoets/secmem/blob/main/README.md#what-version-1-promises).
+
 ## Use
 
 ```sh
@@ -50,8 +55,7 @@ go vet -vettool=$(command -v secmem-lint) -cnsa20 ./...   # calls outside CNSA 2
 
 It exits non-zero when it finds anything. `go vet` forwards flags it does not
 own to the vettool, so the analyzer's `-strict` and `-cnsa20` are passed as
-written. The exported `Analyzer` can also be embedded in a golangci-lint module
-plugin.
+written.
 
 ## What it looks at
 
@@ -145,10 +149,10 @@ Default (always on):
 | # | Flags |
 |---|---|
 | E1 | `string(tainted)` — a heap string is immutable and can never be wiped, wherever it goes |
-| E2 | `append(dst, tainted...)` or `append(dst, tainted)` where `dst` is memory outside the closure; `copy(dst, tainted)` likewise |
+| E2 | `append(dst, tainted...)` or `append(dst, tainted)` where `dst` is memory outside the closure, or a whole borrowed slice, which has no room for more; `copy(dst, tainted)` likewise |
 | E3 | a tainted value assigned to a variable declared outside the closure, to a struct field, map or slice element, or pointer target whose storage is outside the closure (see the aggregate rule below) — by an assignment or by a `range` clause written with `=` (`for _, outer = range [][]byte{b}`); sent on a channel; returned from the closure, as a return operand (`return &myErr{b}`) or by being stored in one of the closure's **named results** (`err = &myErr{b}; return`, also from a deferred literal — reported at the store, and not cleared by a later overwrite); or handed to a goroutine (`go f(b)`, `go func() { ... b ... }()`); `panic(tainted)` |
 | E4 | a tainted value in **any** argument position of a known sink — or as the **receiver** of a sink method, also one promoted from an embedded field (`s.Printf` where `s` embeds `*log.Logger`) — see the table in [`sinks.go`](sinks.go): `fmt`'s print / format / append functions, `log`, `log/slog` (package functions including `slog.With`, `slog.Any` / `String` / `Group`, and `*Logger` methods including `With`), `testing.T` / `B` / `F` / `TB` log methods, `encoding/json` / `xml` / `gob` decoders, `encoding/json/v2.Unmarshal`, `encoding/pem.Decode`, `json.Marshal` and the `Encoder.Encode` methods of all three, `encoding/hex` / `base64` / `base32` / `pem` encoders, the `bytes` / `slices` helpers that return a **heap copy** (`Clone`, `Concat`, `Join`, `Repeat`, `bytes.ToUpper` / `ToLower` / `ToTitle` / `Title` / `Map` / `Replace` / `ReplaceAll` / `ToValidUTF8` / `Runes`), `math/big.Int.SetBytes` / `SetString`, `os.WriteFile`, `Write` / `WriteString` on `*bytes.Buffer`, `*strings.Builder`, `*bufio.Writer` and `*os.File`, the retaining stores `sync.Map.Store` / `LoadOrStore` / `Swap` / `CompareAndSwap` and `Store` / `Swap` / `CompareAndSwap` on `atomic.Value` / `atomic.Pointer`, and the stdlib / `x/crypto` ciphers, key parsers and KDFs that copy the key into heap state (`aes.NewCipher`, `chacha20poly1305.New`, `hmac.New`, `ed25519.NewKeyFromSeed`, `ed25519.PrivateKey.Sign` / `Seed`, `x509.Parse*PrivateKey`, `tls.X509KeyPair`, `ecdsa.ParseRawPrivateKey`, `mlkem.NewDecapsulationKey768` / `1024`, `ecdh.Curve.NewPrivateKey`, `hkdf` / `pbkdf2` / `scrypt` / `argon2` / `bcrypt`, …). A sink's result is not tainted again: one leak, one finding. Also, **anywhere** — no closure needed — `SecureBuffer.ExposeString`, called or taken as a method value or expression (also through an interface with its shape): it is the immutable heap string E1 reports, made inside the library. A deliberate egress is one `//secmem:allow reason` line at a reviewed boundary |
-| E5 | `CopyOut`, or `copy` or `append` of a tainted value, into a slice or array that the same function made and never wipes. A copy that also leaves the closure is reported once, where it leaves. Wiping means `secmem.SecureWipe`, `clear`, a loop that stores zeros, a function whose name says wipe, zero, clear, scrub or erase, or handing the slice to `NewBuffer` or `NewSecret`, which wipe their input. A destination that came from elsewhere (a parameter, a field, a call result, another buffer's borrow) is not reported. `_test.go` files are covered only with `-strict` |
+| E5 | `CopyOut`, or `copy` or `append` of a tainted value, into a slice or array that the same function made and never wipes. A copy that also leaves the closure is reported once, where it leaves. Wiping means `secmem.SecureWipe`, `clear`, a loop that stores zeros, a function or method whose name starts with wipe, zero, bzero, clear, cleanse, scrub or erase (`secure`, `mem`, `must` or `explicit` may stand in front; a method counts only if it takes no argument), or handing the slice to `NewBuffer` or `NewSecret`, which wipe their input. A `defer secmem.SecureWipe(x)`, or of any other wipe function, before `x = append(x, …)` does not count: it gets only the length `x` has at the `defer`. `defer secmem.SecureWipe(x[:cap(x)])` counts, and so does the plain form when the append writes inside that length, as `append(x[:0], …)` does. A destination that came from elsewhere (a parameter, a field, a call result, another buffer's borrow) is not reported. `_test.go` files are covered only with `-strict` |
 | R1 | a lock-taking secmem or secmem-crypto method called on the **same** buffer or key inside its own closure, synchronously. The borrowing and mutating methods take the buffer lock and are not reentrant; the read-only inspectors (`Len`, `MappedLen`, `IsSealed`, `IsDestroyed`) deadlock too once a writer is queued, because the lock is writer-preferring. A secmem-crypto key borrows its own buffer for every operation that needs the private half, so inside `WithSeed` / `WithScalar` / `WithDER` the same key's `Sign`, `SignMessage`, `SharedSecret`, `ConstantTimeEqual`, `Decapsulate`, `Seal`, `Unseal`, `MarshalOpenSSHPrivateKey*`, `MarshalPKCS8PrivateKey*` and `Destroy` are flagged; `Public`, `PublicKey`, `Equal` and `EncapsulationKeyBytes` read the public half captured at construction and are not. Methods are classified per type in [`reentrancy.go`](reentrancy.go) (a test fails for an exported method of these types that is not classified); through an interface value the method name decides. The receiver is matched by identity through field chains, embedded-field promotions (`e.Len()` and `e.SecureBuffer.Len()` name the same buffer), local aliases bound once (`b2 := buf`) and method values bound once (`l := buf.Len`). The buffer `Secret.Buffer` returns counts as the Secret. Also `secmem.WipeAllSecrets` inside a borrow of any buffer or key: it waits for that borrow to end |
 | R2 | inside an `ArenaSlot` borrow: `Release` on the same slot, and `Destroy` / `ReadOnly` / `ReadWrite` on the slot's arena (they take the arena's exclusive lock, which the borrow holds for reading — a certain deadlock). The arena is known when the slot came from `slot, err := arena.Acquire()` in the same function; otherwise default mode is silent and `-strict` reports the call as unresolvable. `Acquire` and `LiveCount` take only the allocation mutex and are fine |
 | L2 | a call that ends the process while a deferred `Destroy`, `ArenaSlot.Release` or `WipeAllSecrets` is waiting to run: `os.Exit`, `syscall.Exit`, `log.Fatal*`, the fatal calls of logrus, zap and klog, and functions that always end in one, also in other packages. Deferred calls do not run then, so the secret is not wiped: it stays in RAM until the kernel clears the page to reuse it. Return an error and exit after the function has returned, or call `secmem.WipeAllSecrets` first (not inside a borrow, where it would deadlock). `t.Fatal` runs deferred calls and is not reported. Panics are not covered |
@@ -157,11 +161,17 @@ What is deliberately **not** flagged:
 
 - `copy` / `append` into another borrowed slice (the decrypt-into pattern,
   nested either way round), and writes into the borrowed slice itself. This is
-  the recommended idiom;
+  the recommended idiom. A window onto the other slice is fine too, if the closure that
+  borrows `b` declares it: `out := q[:0]; out = append(out, b...)`. Make the other buffer large enough: an append
+  that has to grow moves the secret to the heap, and the analyzer does not see that. An
+  append to a whole borrowed slice, `append(q, b...)`, always has to grow and is reported
+  under E2;
 - a copy into memory made inside the closure is not reported as *leaving* it: a
   local slice / map / pointer whose every value is a fresh allocation (`make`,
   `new`, a literal, `&local`), or an array or struct value declared there. It is
-  still ordinary Go memory, so wipe it with `defer secmem.SecureWipe(x)`. E5
+  still ordinary Go memory, so wipe it with `defer secmem.SecureWipe(x)`. If you
+  append to it, use `defer func() { secmem.SecureWipe(x) }()`, and make it large
+  enough first: an append that has to grow leaves the old copy behind. E5
   reports a missing wipe only for a slice or array held in a local variable or
   in none, not for one held in a field or an element, or filled byte by byte.
   The **aggregate rule**: a local struct or array
@@ -301,12 +311,30 @@ silent — by default — wherever it cannot decide. Specifically it does **not*
   (`t := make([]byte, n)`), wiped the same way, or in a field of a local struct value
   (`s.buf = make([]byte, n)`), not behind a pointer, slice or map
   (`p := &holder{…}`, `ss[0]`, `m["k"]`), in the aggregate that is written
-  through, and not to take its address;
+  through, and not to take its address. Two common shapes are reported this way
+  although nothing leaves: a second variable for a part of a local slice
+  (`body := frame[4:]; copy(body, b)`; write `copy(frame[4:], b)`), and a slice
+  that a function returned (`frame := binary.BigEndian.AppendUint32(nil, n)`;
+  `make` the frame and use `PutUint32`);
 - see a sink called through a dot import or a function variable, a lock taken
   inside a local closure that is called by name, an error that a method builds
   from the secret, or whether a wipe runs after the copy and on every path. An
   array reset by assigning a zero value (`d = [32]byte{}`) is not seen as wiped:
-  use `clear(d[:])`;
+  use `clear(d[:])`. Neither are slices wiped in a loop over a list of them
+  (`for _, s := range [][]byte{x, y} { secmem.SecureWipe(s) }`): wipe each by
+  name;
+- report an append of public bytes to the borrowed slice itself: `append(b, '\n')`
+  always copies the whole secret to the heap. Make a buffer that is one byte larger and
+  copy into it;
+- see that a window belongs to a borrowed slice if it is declared in the closure around
+  the one that copies: `out := q[:0]` there and `append(out, b...)` in the inner closure
+  is reported although nothing leaves. Use `q[:0]` directly, or declare `out` inside;
+- report the copy that a conversion to an array makes: `k := [32]byte(b)` and
+  `k := *(*[32]byte)(b)` leave the secret in `k`. Wipe it with
+  `defer secmem.SecureWipe(k[:])`;
+- report a key that is read from a file straight to the heap, because no borrow
+  is involved: `tls.LoadX509KeyPair`, or `os.ReadFile` followed by
+  `x509.ParsePKCS8PrivateKey`;
 - know whether the closure waits for a function given to `sync.WaitGroup.Go` or
   `errgroup.Group.Go`. R1 treats it as run inside the closure, which is wrong
   when nothing there waits for it;

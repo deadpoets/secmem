@@ -85,44 +85,20 @@ go get github.com/deadpoets/secmem@v1.0.0-rc.6
 **These documents describe the `main` branch.** Their examples compile against
 `v1.0.0-rc.6` unless they say otherwise. What you may have installed differs:
 
-- **On `v0.8`** there is no `Capabilities.ProbeErr`, `WithClosedAtRest`,
-  `WithoutMemfdSecret` or destroy quarantine; `HardenProcess` takes a context;
-  `NewBufferFromReader` also returns a byte count; and the `httpauth`
-  constructors take the hosts as plain arguments. **Always name the hosts there.**
-  With none, `v0.8` sends the credential to every host the client contacts,
-  including one a redirect points to.
-- **New in `v1.0.0-rc.6`, `secmem-crypto` `v0.13.0` and `secmem-lint` `v0.8.0`, and
-  can break a program that upgrades:**
-  - `Secret.ConstantTimeEqual` and `X25519Key.ConstantTimeEqual` return an error
-    as well as the result.
-  - `httpauth` refuses a request to a listed host on a port that is not listed, and
-    `WithHosts` refuses entries that could never match.
-  - `redact.NewSanitizer` panics on a rule without a pattern.
-  - In `secmem-crypto`, `WipeEd25519Scalar` is gone, `NewX25519Key` refuses a
-    sealed buffer, and only the module itself can implement `Signer`.
-  - Two new `secmem-lint` rules are on by default, so a clean run may now report.
-- **New in the same releases, and only adds:**
-  - `Seal` encrypts on every platform. `v0.8` and earlier candidates encrypt on Windows
-    only; elsewhere they make the pages no-access and detect changes.
-  - `Secret.Buffer` and `Secret.WithBytesErr`.
-  - In `secmem-crypto`: `Seal` and `Unseal` on every key type, key files for
-    ML-DSA, ML-KEM and X25519, and writing PKCS#8 files.
-- **Fixed in `v0.8.4` and `v1.0.0-rc.6`:** `ReadFrom` and `NewBufferFromReader`
-  accepted a secret cut short by a dropped connection. On anything older, upgrade.
-- **Fixed in `v0.8.5` and `v1.0.0-rc.7`:** `reflect.DeepEqual` on equal secrets ended
-  the process, `redact` left part of a list in the log, and `httpauth` could send the
-  credential to a host whose name differs in a Greek sigma.
-- **New in `v1.0.0-rc.7`, and can change what a program does:** `CopyIn` refuses input
-  that does not fit, where it cut it; a zero field in `QuarantineLimits` means the
-  default, where it turned the quarantine off; `IsDestroyed` is true after
-  `WipeAllSecrets`; and `HardenProcess` tries every step and joins the errors, where it
-  stopped at the first.
-- **Fixed only in `v1.0.0-rc.7`, not in `v0.8`:** among others, `Scrub` on 386 erases
-  the stack and the registers.
+- **On `v0.8`, always name the hosts in the `httpauth` constructors.** With none, the
+  credential goes to every host the client contacts, including one a redirect points to.
+- **On anything older than `v0.8.5`, upgrade.** The [table of security
+  fixes](CHANGELOG.md#security-fixes) says what each release fixes, and which fixes are
+  not in `v0.8`.
+- **From `v0.8` to `v1`** some functions behave differently, and some have a new name or
+  signature. [docs/upgrading-to-v1.md](docs/upgrading-to-v1.md) lists them, with what to
+  write instead.
+- **From one release candidate to the next**, the [changelog](CHANGELOG.md) lists what
+  can break or change a program.
 
-The changelogs of [the core](CHANGELOG.md), [secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md)
-and [secmem-lint](https://github.com/deadpoets/secmem/blob/main/secmem-lint/CHANGELOG.md) say what is in which release. The first two
-list the security fixes with the versions they affect.
+[secmem-crypto](https://github.com/deadpoets/secmem/blob/main/secmem-crypto/CHANGELOG.md)
+and [secmem-lint](https://github.com/deadpoets/secmem/blob/main/secmem-lint/CHANGELOG.md)
+have their own changelogs.
 
 ## Quick start
 
@@ -270,6 +246,35 @@ independently, so neither adds anything to the core's dependency graph:
   documented set of shapes, not every possible escape. Depends only on
   `golang.org/x/tools`.
 
+## What version 1 promises
+
+From `v1.0.0` on, code that uses `secmem`, `secmem/redact` and `secmem/httpauth` as
+documented keeps working with every later `v1` release. The promise covers the exported
+API and its documented behaviour, which sentinel errors `errors.Is` matches, and the bit
+values of `HardenLevel`.
+
+It does not cover:
+
+- **Texts:** error messages, log lines, and what `String` and `Warnings` return. Use
+  `errors.Is` and the fields instead.
+- **Which strings `redact` hides.** Any release may hide more.
+- **New fields in structs** such as `Capabilities`. Name the fields when you write a
+  literal, and do not compare two values with `==`.
+- **Measured times and sizes, and the mechanism behind a protection.**
+- **What a given machine provides.** A new kernel or operating system can take a
+  protection away. `Capabilities` then reports it as absent.
+
+Three more rules:
+
+- The minimum Go version is the older of the two releases that the Go team supports. It
+  can rise in any release, also in one that only fixes a bug.
+- A security fix may change documented behaviour. The changelog says so when it does.
+- The set of mitigations that `HardenProcess` applies is fixed for `v1`. A new one would
+  be a separate function.
+
+`secmem-crypto` and `secmem-lint` stay at `0.x`. A new minor version of either can break
+code that uses it, and its changelog says so.
+
 ## Documentation
 
 API documentation and runnable examples are on
@@ -284,6 +289,7 @@ agent.
 | [docs/cnsa.md](docs/cnsa.md) | which algorithms are in CNSA 2.0, and what secmem does not claim |
 | [docs/adoption.md](docs/adoption.md) | putting secmem into an existing service, and sizing the lock budget |
 | [docs/pitfalls.md](docs/pitfalls.md) | the mistakes that quietly defeat it |
+| [docs/upgrading-to-v1.md](docs/upgrading-to-v1.md) | moving a program from `v0.8` to `v1` |
 | [docs/design.md](docs/design.md) | why each mechanism exists |
 | [docs/testing.md](docs/testing.md) | how each claim is tested, and which are not |
 | [docs/linux-environments.md](docs/linux-environments.md) | root, non-root and containers on Linux |

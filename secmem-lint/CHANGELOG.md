@@ -29,6 +29,15 @@ longer counts.
   suppress the finding with `//secmem:allow` and the reason. What is reported is the
   same.
 
+- **E5 accepts more ways to wipe.** `wipe32(&k)` and `kp := &k` for an array, a method
+  on the variable such as `k.Wipe()`, and helpers named `bzero`, `explicitBzero` or
+  `cleanse` now count as a wipe, for `CopyOut` too. A `CopyOut` through a pointer to a
+  local array (`kp := &k`) is now reported when nothing wipes the array.
+
+- **E2 reports an append of borrowed bytes to a whole borrowed slice**, `append(q, b...)`. A borrowed slice
+  has no spare capacity, so this always copies the secret to the heap. Append to a window
+  that leaves room, such as `q[:0]`, or use `copy`.
+
 ### Added
 
 - **`//secmem:allow reason` suppresses a finding**, at the end of the reported line or
@@ -40,10 +49,13 @@ longer counts.
   is one. Off by default. Outside those systems the reported algorithms are sound.
 - **E5 reports `copy` and `append` too.** Inside a borrow, `x := append([]byte(nil),
   b...)`, or `copy` into a slice or array made there, is an ordinary Go copy of the
-  secret. It is now reported when the closure never wipes it, outside `_test.go`
-  files by default. Use the borrowed slice itself, or add
-  `defer secmem.SecureWipe(x)`. Earlier versions called this form the recommended
-  idiom. It is not.
+  secret. It is now reported when the closure never wipes it, outside `_test.go` files
+  by default. Use the borrowed slice itself, or wipe the copy: `defer
+  secmem.SecureWipe(x)` after a `copy`, `defer func() { secmem.SecureWipe(x) }()` with
+  an `append`. A plain `defer secmem.SecureWipe(x)` before the `append` wipes only the
+  length `x` has at that point, so it does not count, unless the append writes inside
+  that length (`append(x[:0], b...)`). Earlier versions called the unwiped copy the
+  recommended idiom. It is not.
 - **E4 knows more key parsers and decoders**: `tls.X509KeyPair`,
   `encoding/pem.Decode`, `ecdsa.ParseRawPrivateKey`, `mlkem.NewDecapsulationKey768`
   and `NewDecapsulationKey1024`, and `encoding/json/v2.Unmarshal`.
@@ -61,10 +73,25 @@ longer counts.
   missed; `return &myErr{b}` is still reported.
 - **A function given to `time.AfterFunc` or `context.AfterFunc` runs later**, so R1 no
   longer calls it a deadlock.
+- **A window onto another borrowed slice, declared in the closure that copies, is no
+  longer reported as leaving it**: `out := q[:0]; out = append(out, b...)`, which is right as long as `b`
+  fits, and `rest := q; rest = rest[n:]`.
+  Neither is a nested append onto a slice made in the closure, `x = append(append(x,
+  'k'), b...)`, if it is wiped.
+- **`-strict` no longer reports `buf.WithBytes(secmem.SecureWipe)`** as a closure that
+  cannot be checked.
 
 ### Documentation
 
 - The README gives `go get -tool` as the way to pin the linter in `go.mod`.
+- The limits name more shapes: the copy made by a conversion to an array (`k :=
+  [32]byte(b)`), a wipe in a loop over a list of slices, two framing shapes that are
+  reported although nothing leaves, and keys read from a file straight to the heap,
+  such as `tls.LoadX509KeyPair`.
+- The README no longer says that the analyzer can be used as a golangci-lint plugin.
+  No such setup is tested.
+- The README says that this module stays at `0.x`, and that a minor version can add a
+  rule that is on by default.
 
 ## [secmem-lint/v0.8.0] - 2026-12-27
 
