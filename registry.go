@@ -633,9 +633,11 @@ func (j *janitor) wipeAllInPlace() error {
 	return errs
 }
 
-// WipeAllSecrets wipes the contents of every live [SecureBuffer] and
-// [SecureArena] in this process, and the prekey [SecureBuffer.Seal] encrypts
-// with. It does not reach copies of a secret anywhere else: on stacks, on the Go
+// WipeAllSecrets wipes the contents of every [SecureBuffer] and [SecureArena]
+// that is live in this process when the call starts, and the prekey
+// [SecureBuffer.Seal] encrypts with. One constructed while the call runs is not
+// covered and can still hold a secret when it returns: stop the code that makes
+// new ones first. It does not reach copies of a secret anywhere else: on stacks, on the Go
 // heap, or in a [SecureBuffer.WriteTo] or [SecureBuffer.ReadFrom] in progress.
 // It is an emergency / pre-termination wipe you can call from your OWN shutdown
 // or panic-recovery handler:

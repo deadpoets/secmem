@@ -324,8 +324,9 @@ type ArenaSlot struct {
 // every slot.
 //
 // slotSize and count must both be > 0, and count must be <= math.MaxInt32.
-// [WithClosedAtRest] is refused, and [WithUnauthenticatedSeal] has no effect: an
-// arena has no Seal.
+// [WithClosedAtRest] is refused, because slots share pages.
+// [WithUnauthenticatedSeal] is accepted and has no effect, because an arena has
+// no Seal: one list of options can serve buffers and arenas.
 //
 // Common errors: the operating system refuses the lock because the process is
 // over its lock budget; see [NewBuffer]. On

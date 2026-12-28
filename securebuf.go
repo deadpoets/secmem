@@ -212,9 +212,10 @@ func (s *bufferState) region() secRegion { return s.regionRef.region() }
 // ERROR_WORKING_SET_QUOTA). The message then gives the budget; raise it with
 // [EnsureMemlockLimit] at startup, or with `ulimit -l` or systemd
 // LimitMEMLOCK=. On platforms with no lockable off-heap memory the error is
-// [ErrNoSecureMemory] unless [WithInsecureFallback] is passed. If
-// [WipeAllSecrets] ran while the buffer was being constructed, the error is
-// [ErrWiped].
+// [ErrNoSecureMemory] unless [WithInsecureFallback] is passed. If a
+// [WipeAllSecrets] reached the buffer while it was being constructed, the error
+// is [ErrWiped]. That call covers only what exists when it starts, so a buffer
+// constructed while it runs can also succeed and keep its secret.
 func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("secmem.NewBuffer: empty input")
@@ -249,7 +250,9 @@ func NewBuffer(raw []byte, opts ...Option) (*SecureBuffer, error) {
 // NewEmptyBuffer allocates a locked, zero-filled buffer of exactly size bytes,
 // to be filled in place with [SecureBuffer.CopyIn], [SecureBuffer.ReadFrom] or a
 // borrow. It fails like [NewBuffer] when the memory cannot be allocated or
-// locked, and refuses a size that is not positive.
+// locked, and refuses a size that is not positive. With [WithClosedAtRest] it
+// can return [ErrWiped], as NewBuffer does; without it, a buffer that a
+// [WipeAllSecrets] reached during construction refuses its first use instead.
 func NewEmptyBuffer(size int, opts ...Option) (*SecureBuffer, error) {
 	if size <= 0 {
 		return nil, fmt.Errorf("secmem.NewEmptyBuffer: invalid size %d", size)
@@ -643,6 +646,11 @@ func (s *SecureBuffer) ReadWrite() error {
 // Seal is idempotent: calling it on an already-sealed buffer is a no-op. On a
 // destroyed or wiped buffer it returns [ErrDestroyed] or [ErrWiped].
 //
+// Seal and Unseal are not counted: one Seal seals the buffer for every
+// goroutine that holds it, however many called Unseal. It waits for an access
+// already running, but the next one then fails with [ErrSealed]. Goroutines that
+// share a buffer need a mutex held from Unseal to Seal.
+//
 // Seal takes a keyed tag over the bytes it leaves at rest, and Unseal
 // verifies it before anything reads them: a bit that changed while the buffer
 // was dormant — a Rowhammer flip, a DRAM soft error — is refused with
@@ -655,6 +663,11 @@ func (s *SecureBuffer) ReadWrite() error {
 // Most of the cost is the encryption, and it grows with the mapping, not with
 // the secret: a Seal and an Unseal together take about 0.2 ms for a buffer of
 // one 4 KiB page, and about 1.5 ms for 64 KiB, on a 2025 desktop.
+//
+// A very large buffer can also pause the whole program. The tag, and the wipe
+// in Destroy, each cover the mapping in one step that Go cannot interrupt, and
+// a garbage collection that has to stop every goroutine waits for it: measured
+// for 16 MiB, about 22 ms for the tag and 10 ms for the wipe.
 //
 // A Seal that fails normally leaves the buffer unsealed with its contents
 // intact. The contents are encrypted before the page protection is applied; if
@@ -773,7 +786,8 @@ func (s *SecureBuffer) reapplyReadOnly() {
 // or with the wrong protection.
 //
 // After a successful Unseal, all access methods work normally. To re-protect
-// after use, call Seal again.
+// after use, call Seal again. The calls are not counted, so a Seal from another
+// goroutine ends this Unseal: see [SecureBuffer.Seal] on sharing a buffer.
 //
 // Unseal is idempotent: calling it on an already-unsealed buffer is a no-op. On
 // a destroyed buffer it returns [ErrDestroyed]. It returns [ErrWiped] once

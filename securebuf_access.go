@@ -208,8 +208,11 @@ func (s *SecureBuffer) CopyOut(dst []byte, srcOffset int) (int, error) {
 
 // CopyIn copies bytes from src into the buffer, starting at dstOffset.
 // Returns the number of bytes written, the smaller of len(src) and
-// Len()-dstOffset. If that is less than len(src) the rest is dropped WITHOUT an
-// error, so check the count.
+// Len()-dstOffset.
+//
+// LONGER INPUT IS CUT: if src does not fit, the rest is dropped WITHOUT an
+// error, as the built-in copy does, and the buffer holds the first part of the
+// secret. To notice, compare the count with len(src).
 //
 // It is a random-access copy, not an [io.Writer]; the streaming counterpart is
 // [SecureBuffer.ReadFrom]. Unlike [NewBuffer] it does not wipe src. The
@@ -390,6 +393,11 @@ func (s *SecureBuffer) WriteTo(w io.Writer) (int64, error) {
 // with fewer than Len bytes the rest of the buffer keeps its old contents and
 // the error is nil, so check the count.
 //
+// LONGER INPUT IS CUT: if r holds more than Len bytes, the first Len are stored,
+// the error is nil and the rest stays unread. The count is then Len, exactly as
+// for a source that fits. To notice, make the buffer one byte longer than the
+// longest secret you accept: a count equal to Len means the input was too long.
+//
 // Only a plain [io.EOF] is the end of r. Any other error is returned, and then
 // nothing is stored: the buffer still holds exactly what it held before the
 // call, and the count is how many bytes were taken from r. That includes
@@ -511,8 +519,27 @@ func readSource(r io.Reader, dst []byte) (n int, err error) {
 // NewBufferFromReader allocates a SecureBuffer of up to size bytes and fills
 // it from r. The buffer's [SecureBuffer.Len] is the number of bytes read: a
 // source shorter than size gives a shorter buffer, never a zero-padded one,
-// so where a secret must have an exact length, check Len. A source longer
-// than size is read only up to size; the rest stays in r.
+// so where a secret must have an exact length, check Len.
+//
+// LONGER INPUT IS CUT: a source longer than size is read only up to size, the
+// rest stays in r, and the error is nil. For a passphrase, a token or a file
+// that means a different secret, accepted without a word. To notice, pass one
+// byte more than the longest secret you accept, and refuse a buffer whose Len
+// is that size:
+//
+//	buf, err := secmem.NewBufferFromReader(r, maxLen+1)
+//	if err != nil {
+//	    return err
+//	}
+//	if buf.Len() > maxLen {
+//	    _ = buf.Destroy()
+//	    return errors.New("secret is too long")
+//	}
+//
+// It is not an error because finding out takes one more read: that would block
+// on a pipe or terminal that stays open, take a byte from the next reader of a
+// framed stream, and refuse every source without an end, such as
+// [crypto/rand.Reader].
 //
 // A source that yields nothing at all is refused with [io.EOF] and no buffer:
 // an empty key file is far more often a mistake than a secret, and unlike
