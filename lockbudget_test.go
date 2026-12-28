@@ -3,6 +3,7 @@
 package secmem
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -12,22 +13,33 @@ import (
 
 const lockBudgetChildEnv = "SECMEM_TEST_LOCK_BUDGET_CHILD"
 
+// inLockBudgetChild reports whether this process is the child that may change its
+// lock budget. In the parent it runs the calling test again in such a child, and
+// passes on the child's failure or skip.
+func inLockBudgetChild(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(lockBudgetChildEnv) != "" {
+		return true
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+	cmd.Env = append(os.Environ(), lockBudgetChildEnv+"=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("child: %v\n%s", err, out)
+	}
+	if strings.Contains(string(out), "--- SKIP") {
+		t.Skipf("child skipped:\n%s", out)
+	}
+	return false
+}
+
 // TestErrLockBudget_EveryPath spends a lock budget for real and checks that
 // every call that then cannot lock matches ErrLockBudget and the system's own
 // error, and works again once there is budget. The budget is a small one the
 // test sets itself, so this does not depend on the machine's. It is
 // process-wide, so the body runs in a re-executed child.
 func TestErrLockBudget_EveryPath(t *testing.T) {
-	if os.Getenv(lockBudgetChildEnv) == "" {
-		cmd := exec.Command(os.Args[0], "-test.run=^TestErrLockBudget_EveryPath$", "-test.v")
-		cmd.Env = append(os.Environ(), lockBudgetChildEnv+"=1")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("child: %v\n%s", err, out)
-		}
-		if strings.Contains(string(out), "--- SKIP") {
-			t.Skipf("child skipped:\n%s", out)
-		}
+	if !inLockBudgetChild(t) {
 		return
 	}
 
@@ -127,5 +139,24 @@ func requireLockBudget(t *testing.T, what string, err error) {
 	}
 	if !errors.Is(err, errOverLockBudget) {
 		t.Errorf("%s: %v, want a match for the system's error (%v)", what, err, errOverLockBudget)
+	}
+}
+
+// TestNewBuffer_WipesInputOnFailure pins the constructor contract on its error
+// paths: raw is zeroed there too. Otherwise the caller's plaintext stays in an
+// ordinary heap slice that they were told is wiped, and so would not wipe
+// themselves. A lock budget smaller than the secret makes the allocation fail.
+func TestNewBuffer_WipesInputOnFailure(t *testing.T) {
+	if !inLockBudgetChild(t) {
+		return
+	}
+	limitLockBudget, restoreLockBudget := lockBudgetControls(t)
+	raw := bytes.Repeat([]byte{0x5A}, 1<<20)
+	limitLockBudget()
+	_, err := NewBuffer(raw)
+	restoreLockBudget()
+	requireLockBudget(t, "NewBuffer over the budget", err)
+	if left := len(raw) - bytes.Count(raw, []byte{0}); left > 0 {
+		t.Errorf("NewBuffer failed (%v) and left %d of %d plaintext bytes in the caller's slice", err, left, len(raw))
 	}
 }
