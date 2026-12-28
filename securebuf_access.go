@@ -54,7 +54,7 @@ import (
 // [ErrReadOnly] instead.
 //
 // When it returns, the vector and general-purpose registers are cleared (on
-// amd64 and arm64), as they are after CopyIn, CopyOut, ByteAt, SetByteAt,
+// amd64, arm64 and 386), as they are after CopyIn, CopyOut, ByteAt, SetByteAt,
 // ConstantTimeEqual, WriteTo, ReadFrom and the copying constructors. A copy of
 // the secret moves through registers, and left there it could be saved to
 // ordinary memory by the next asynchronous preemption on the thread — measured

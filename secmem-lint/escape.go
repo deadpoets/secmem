@@ -31,6 +31,10 @@ type escapeScan struct {
 	// results are the closure's own named results. They are declared inside
 	// the closure but hold what it returns, so they count as outside storage.
 	results map[types.Object]bool
+	// copies are the byte copies made into local memory, and escaped the
+	// variables reported as leaving the closure (see reportUnwipedCopies).
+	copies  []localCopy
+	escaped map[types.Object]bool
 }
 
 func (c *checker) checkCallbackEscapes(acc accessor) {
@@ -43,9 +47,11 @@ func (c *checker) checkCallbackEscapes(acc accessor) {
 		taint:   make(map[types.Object]bool),
 		aliases: make(map[types.Object]bool),
 		results: c.namedResults(closureType(acc.node)),
+		escaped: make(map[types.Object]bool),
 	}
 	s.propagate()
 	s.reportEscapes()
+	s.reportUnwipedCopies()
 }
 
 // namedResults returns the objects of a function type's named results.
@@ -72,8 +78,8 @@ func (s *escapeScan) propagate() {
 		ast.Inspect(s.acc.body, func(n ast.Node) bool {
 			switch st := n.(type) {
 			case *ast.AssignStmt:
-				forPairs(st.Lhs, st.Rhs, func(l, r ast.Expr) {
-					if s.tainted(r) && s.taintTarget(l) {
+				forPairs(st.Lhs, st.Rhs, func(l, r ast.Expr, i int) {
+					if s.taintedResult(r, i) && s.taintTarget(l) {
 						changed = true
 					}
 				})
@@ -82,8 +88,8 @@ func (s *escapeScan) propagate() {
 				for i, name := range st.Names {
 					lhs[i] = name
 				}
-				forPairs(lhs, st.Values, func(l, r ast.Expr) {
-					if s.tainted(r) && s.taintTarget(l) {
+				forPairs(lhs, st.Values, func(l, r ast.Expr, i int) {
+					if s.taintedResult(r, i) && s.taintTarget(l) {
 						changed = true
 					}
 				})
@@ -186,18 +192,37 @@ func keyCarriesBytes(t types.Type) bool {
 }
 
 // forPairs pairs assignment sides: positionally when the counts match, or every
-// left side with the single tuple-valued right side.
-func forPairs(lhs, rhs []ast.Expr, fn func(l, r ast.Expr)) {
+// left side with the single tuple-valued right side. result is the left side's
+// index in that tuple, or -1 when the right side is one value.
+func forPairs(lhs, rhs []ast.Expr, fn func(l, r ast.Expr, result int)) {
 	switch {
 	case len(lhs) == len(rhs):
 		for i := range lhs {
-			fn(lhs[i], rhs[i])
+			fn(lhs[i], rhs[i], -1)
 		}
 	case len(rhs) == 1:
-		for _, l := range lhs {
-			fn(l, rhs[0])
+		for i, l := range lhs {
+			fn(l, rhs[0], i)
 		}
 	}
+}
+
+// taintedResult is tainted for one side of an assignment pair. Of a tuple,
+// only the results that can hold the bytes are tainted: not the bool of
+// bytes.Cut or of a comma-ok form, a count, or the error a call returns. A byte
+// or rune is one of the secret's own (Reader.ReadByte).
+func (s *escapeScan) taintedResult(expr ast.Expr, result int) bool {
+	if !s.tainted(expr) {
+		return false
+	}
+	tuple, ok := s.c.pass.TypesInfo.TypeOf(expr).(*types.Tuple)
+	if result < 0 || !ok || result >= tuple.Len() {
+		return true
+	}
+	if _, ok := unparen(expr).(*ast.CallExpr); !ok {
+		return result == 0 // v, ok := m[k] and the like
+	}
+	return resultTainted(tuple.At(result).Type())
 }
 
 // taintTarget marks the local a write lands in as tainted. Writes to the
@@ -324,11 +349,27 @@ func (s *escapeScan) callTainted(call *ast.CallExpr) bool {
 	}
 	// A call through a tainted function value, or a method on a tainted
 	// receiver (reflect.ValueOf(b).Interface(), h.bytes()), yields tainted
-	// results unless the result is a plain number or bool.
+	// results unless the result is a plain number or bool, or an error: the
+	// one bytes.Reader.WriteTo returns is about the write, not the bytes.
 	if s.tainted(call.Fun) {
-		return resultCarriesBytes(pass.TypesInfo.TypeOf(call))
+		t := pass.TypesInfo.TypeOf(call)
+		if tuple, ok := t.(*types.Tuple); ok {
+			for i := range tuple.Len() {
+				if resultTainted(tuple.At(i).Type()) {
+					return true
+				}
+			}
+			return false
+		}
+		return !isErrorType(t) && resultCarriesBytes(t)
 	}
 	return false
+}
+
+// resultTainted reports whether one result, of type t, of a call that returns
+// several can hold the secret. A byte or a rune can (Reader.ReadByte).
+func resultTainted(t types.Type) bool {
+	return !isErrorType(t) && (keyCarriesBytes(t) || isRuneType(t))
 }
 
 func (s *escapeScan) anyTainted(exprs []ast.Expr) bool {
@@ -624,11 +665,12 @@ func (s *escapeScan) reportEscapes() {
 		switch node := n.(type) {
 		case *ast.CallExpr:
 			s.checkCall(node)
+			s.recordCopy(node, stack)
 		case *ast.AssignStmt:
 			if node.Tok != token.DEFINE {
-				forPairs(node.Lhs, node.Rhs, func(l, r ast.Expr) {
-					if s.tainted(r) {
-						s.checkAssign(node.Pos(), l)
+				forPairs(node.Lhs, node.Rhs, func(l, r ast.Expr, i int) {
+					if s.taintedResult(r, i) && s.checkAssign(node.Pos(), l) {
+						s.markEscaped(r)
 					}
 				})
 			}
@@ -642,10 +684,12 @@ func (s *escapeScan) reportEscapes() {
 			}
 		case *ast.SendStmt:
 			if s.tainted(node.Value) {
+				s.markEscaped(node.Value)
 				s.c.report(node.Pos(), "borrowed secret bytes sent to a channel; they can outlive the closure")
 			}
 		case *ast.GoStmt:
 			if node.Call != nil && (s.anyTainted(node.Call.Args) || s.tainted(node.Call.Fun)) {
+				s.markEscaped(node.Call)
 				s.c.report(node.Pos(), "borrowed secret bytes handed to a goroutine; they can outlive the closure")
 			}
 		case *ast.ReturnStmt:
@@ -653,6 +697,7 @@ func (s *escapeScan) reportEscapes() {
 			// nested func literal leaves that literal, which is caught where
 			// the literal itself escapes.
 			if !insideFuncLit(stack[:len(stack)-1]) && s.anyTainted(node.Results) {
+				s.markEscaped(node.Results...)
 				s.c.report(node.Pos(), "borrowed secret bytes returned from the closure; they can outlive it")
 			}
 		}
@@ -705,6 +750,9 @@ func (s *escapeScan) checkCall(call *ast.CallExpr) {
 	// A method sink fires on a tainted receiver too: ed25519.PrivateKey(b).Sign
 	// hands the bytes to the FIPS cache exactly as ed25519.Sign(b, …) does.
 	if s.anyTainted(call.Args) || s.taintedReceiver(call) {
+		if reason == reasonRetain {
+			s.markEscaped(call.Args...)
+		}
 		s.c.report(call.Pos(), fmt.Sprintf("borrowed secret bytes passed to %s; %s", name, reason))
 	}
 }
@@ -726,20 +774,20 @@ func (s *escapeScan) taintedReceiver(call *ast.CallExpr) bool {
 // outlive the closure. Assigning to a local VARIABLE never escapes — except
 // to a named result of the closure, which is the return value; writing into a
 // field, element or pointee escapes unless that storage is provably inside
-// (see innerStorage).
-func (s *escapeScan) checkAssign(pos token.Pos, target ast.Expr) {
+// (see innerStorage). It returns whether the target is such a one.
+func (s *escapeScan) checkAssign(pos token.Pos, target ast.Expr) bool {
 	var where string
 	switch t := unparen(target).(type) {
 	case *ast.Ident:
 		if t.Name == "_" {
-			return
+			return false
 		}
 		// A local never escapes, and neither does a borrowed-slice variable
 		// of this or an enclosing borrow: it is a lease variable itself and
 		// dies with its closure.
 		obj := s.c.pass.TypesInfo.ObjectOf(t)
 		if obj == nil || s.isLocal(obj) || s.acc.params[obj] || s.acc.otherBorrowed[obj] {
-			return
+			return false
 		}
 		where = "a variable outside the closure"
 		if s.results[obj] {
@@ -747,12 +795,12 @@ func (s *escapeScan) checkAssign(pos token.Pos, target ast.Expr) {
 		}
 	case *ast.StarExpr:
 		if s.inner(t.X) {
-			return
+			return false
 		}
 		where = "a pointer target"
 	case *ast.SelectorExpr:
 		if s.innerStorage(t) {
-			return
+			return false
 		}
 		where = "a struct field"
 		if _, ok := s.c.pass.TypesInfo.Selections[t]; !ok {
@@ -760,13 +808,14 @@ func (s *escapeScan) checkAssign(pos token.Pos, target ast.Expr) {
 		}
 	case *ast.IndexExpr:
 		if s.innerStorage(t) {
-			return
+			return false
 		}
 		where = "a map or slice element"
 	default:
-		return
+		return false
 	}
 	s.c.report(pos, "borrowed secret bytes assigned to "+where+"; they can outlive the closure")
+	return true
 }
 
 func isUintptr(t types.Type) bool {
@@ -789,6 +838,12 @@ func isByteType(t types.Type) bool {
 	}
 	b, ok := types.Unalias(t).Underlying().(*types.Basic)
 	return ok && b.Kind() == types.Uint8
+}
+
+// isRuneType reports whether t is a rune (int32, or a type defined on it).
+func isRuneType(t types.Type) bool {
+	b, ok := types.Unalias(t).Underlying().(*types.Basic)
+	return ok && b.Kind() == types.Int32
 }
 
 func isPointerType(t types.Type) bool {

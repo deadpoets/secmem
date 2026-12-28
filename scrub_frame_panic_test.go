@@ -1,4 +1,4 @@
-//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64) && !asan
+//go:build (!goexperiment.runtimesecret || !(linux && (amd64 || arm64))) && (amd64 || arm64 || 386) && !asan
 
 // Excluded under -asan for the same reason as scrub_frame_test.go: the
 // sanitizer's redzones move the observed local out of the fixed-offset band

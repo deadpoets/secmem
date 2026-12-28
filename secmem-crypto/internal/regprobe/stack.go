@@ -3,9 +3,11 @@ package regprobe
 import "unsafe"
 
 // StackMark returns an address inside the calling goroutine's stack. Two
-// calls from the same function return the same value unless the runtime
-// copied the stack in between, which it does to grow it and, during a
-// collection, to shrink it.
+// calls from the same function return different values if the runtime copied
+// the stack in between, which it does to grow it and, during a collection, to
+// shrink it. The one move they miss is a pair: a shrink and then a growth back
+// into the segment just freed. A Scrub window used to allow that, by growing the
+// stack again for its exit wipe; since it holds its stack in place it does not.
 //
 // The register proofs need to know, because the copy is a memmove through
 // the vector registers: when it lands between a clear and the dump that

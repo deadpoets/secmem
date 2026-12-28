@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	xargon2 "golang.org/x/crypto/argon2"
 
@@ -286,4 +287,38 @@ func BenchmarkArgon2_HeapVsWorkspace(b *testing.B) {
 			_ = xargon2.IDKey(password, salt, p.Time, p.Memory, p.Threads, 32)
 		}
 	})
+}
+
+// TestArgon2_DestroyNilAndZero: Destroy does nothing on a nil or zero-value
+// workspace or pool, so a defer placed before the error check is harmless. A
+// zero-value workspace used to block for ever.
+func TestArgon2_DestroyNilAndZero(t *testing.T) {
+	var ws *Argon2Workspace
+	var pool *Argon2Pool
+	for name, destroy := range map[string]func() error{
+		"nil workspace":  ws.Destroy,
+		"zero workspace": new(Argon2Workspace).Destroy,
+		"nil pool":       pool.Destroy,
+		"zero pool":      new(Argon2Pool).Destroy,
+	} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan any, 1)
+			go func() {
+				defer func() {
+					if p := recover(); p != nil {
+						done <- p
+					}
+				}()
+				done <- destroy()
+			}()
+			select {
+			case got := <-done:
+				if got != nil {
+					t.Errorf("Destroy: %v, want nil", got)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("Destroy is blocked")
+			}
+		})
+	}
 }

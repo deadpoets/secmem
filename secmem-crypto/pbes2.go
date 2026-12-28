@@ -52,8 +52,10 @@ import (
 // little over three times that. Measured on one core (BenchmarkPBKDF2InPlace)
 // an iteration is about half a microsecond under HMAC-SHA-256 and about one
 // under HMAC-SHA1 — each one-shot hash wipes its digest with the core's
-// fenced, cache-flushing wipe, which is most of the cost — so a file at the
-// cap takes one to two seconds to open, or to refuse a wrong passphrase.
+// fenced, cache-flushing wipe, which is most of the cost. A hash whose output
+// is shorter than the AES key runs the whole count twice. So a file at the cap
+// takes one to five seconds to open, or to refuse a wrong passphrase,
+// depending on the hash.
 //
 // This limit, [MaxScryptMemory] and [MaxScryptWork] may change in a minor
 // release: use the constants, not their values.

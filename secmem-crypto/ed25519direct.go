@@ -62,6 +62,10 @@ var ErrBadSeedLength = errors.New("secmemcrypto: bad seed length")
 // Scrub wipes.
 const ed25519NonceStackBytes = 4096
 
+// testHookEd25519AfterNonce, if set, runs between the two hashes of the
+// message. Only tests set it.
+var testHookEd25519AfterNonce func()
+
 // signEd25519Direct signs message using the 32-byte Ed25519 seed, following
 // RFC 8032 §5.1.6 exactly. It produces signatures byte-identical to
 // crypto/ed25519.Sign.
@@ -100,9 +104,14 @@ func signEd25519Direct(seed, message []byte) ([]byte, error) {
 	// wipe here can reach. The scratch lives on the stack for messages up to
 	// ed25519NonceStackBytes — the common case, and then nothing secret in
 	// this function touches the heap at all (classification_test.go pins Sign
-	// at one allocation, the signature) — and on the heap, wiped immediately
-	// after, for longer ones. One leaked nonce pre-image, with the
-	// signature it made, gives the private scalar.
+	// at one allocation, the signature) — and on the heap for longer ones,
+	// wiped on return. One leaked nonce pre-image, with the signature it made,
+	// gives the private scalar.
+	//
+	// The scratch is also the only copy of the message that is signed: step 6
+	// reads it, not the caller's slice. One nonce used with two different
+	// messages gives the private scalar too, and a message that changed
+	// between two reads would do that.
 	var nonceStack [32 + ed25519NonceStackBytes]byte
 	nonceInput := nonceStack[:0]
 	if len(message) > ed25519NonceStackBytes {
@@ -110,8 +119,12 @@ func signEd25519Direct(seed, message []byte) ([]byte, error) {
 	}
 	nonceInput = append(nonceInput, h[32:]...)
 	nonceInput = append(nonceInput, message...)
+	defer secmem.SecureWipe(nonceInput)
+	message = nonceInput[32:]
 	nonceDigest := sha512.Sum512(nonceInput)
-	secmem.SecureWipe(nonceInput)
+	if testHookEd25519AfterNonce != nil {
+		testHookEd25519AfterNonce()
+	}
 	r, err := edwards25519.NewScalar().SetUniformBytes(nonceDigest[:])
 	secmem.SecureWipe(nonceDigest[:])
 	if err != nil {

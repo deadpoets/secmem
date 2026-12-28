@@ -317,3 +317,20 @@ func TestForceHTTP1_OverridesProtocols(t *testing.T) {
 		t.Errorf("ForceHTTP1 Protocols = %v, want HTTP/1 only", forced.Protocols)
 	}
 }
+
+// A URL without a scheme gets no credential even with every opt-in: only the
+// base transport knows how it would be sent.
+func TestInsecure_EmptySchemeIsNeverAdmitted(t *testing.T) {
+	t.Parallel()
+	tok := newToken(t, []byte("tok"))
+	for _, opts := range [][]httpauth.Option{
+		{httpauth.WithAnyHost()},
+		{httpauth.WithAnyHost(), httpauth.WithInsecureHTTP()},
+	} {
+		base := &seenBase{}
+		tr := mustNew(t)(httpauth.NewBearer(tok, append(opts, httpauth.WithBase(base))...))
+		if err := do(t, tr, "//api.example/"); !errors.Is(err, httpauth.ErrInsecureScheme) || base.calls != 0 {
+			t.Errorf("with %d options: err = %v and %d request(s) sent, want ErrInsecureScheme and none", len(opts), err, base.calls)
+		}
+	}
+}

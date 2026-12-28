@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
 	"errors"
@@ -617,6 +618,31 @@ func rsaFromDER(blob *secmem.SecureBuffer, o options) (Signer, error) {
 	return s, nil
 }
 
+// rsaFromPKCS8 is rsaFromDER for a PrivateKeyInfo that readPKCS8 has accepted.
+// It also checks the v2 public key, if the file has one, against the signer's.
+func rsaFromPKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
+	s, err := newRSASigner(blob, o)
+	if err != nil {
+		_ = blob.Destroy()
+		return nil, err
+	}
+	err = blob.WithBytesErr(func(der []byte) error {
+		f, err := readPKCS8(der)
+		if err != nil {
+			return err
+		}
+		if f.pub != nil && !bytes.Equal(f.pub, x509.MarshalPKCS1PublicKey(s.pub)) {
+			return fmt.Errorf("%w: public key does not match private key", errMalformed)
+		}
+		return nil
+	})
+	if err != nil {
+		_ = s.Destroy()
+		return nil, err
+	}
+	return s, nil
+}
+
 // pkcs8Info is what readPKCS8 takes from a PrivateKeyInfo. Every slice aliases
 // the structure and lives only as long as its borrow.
 type pkcs8Info struct {
@@ -696,6 +722,9 @@ func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 			if !f.params.ReadASN1ObjectIdentifier(&curveOID) {
 				return fmt.Errorf("%w: EC key without a named curve", ErrUnsupportedKey)
 			}
+			if !f.params.Empty() {
+				return errMalformed
+			}
 			curve := curveFromOID(curveOID)
 			if curve == nil {
 				return unsupportedCurve(curveOID)
@@ -704,8 +733,9 @@ func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 			return err
 		case f.oid.Equal(oidEd25519):
 			// CurvePrivateKey ::= OCTET STRING — the seed, wrapped once more.
+			// RFC 8410: parameters MUST be absent.
 			var seed cryptobyte.String
-			if !f.priv.ReadASN1(&seed, cbasn1.OCTET_STRING) || !f.priv.Empty() {
+			if !f.params.Empty() || !f.priv.ReadASN1(&seed, cbasn1.OCTET_STRING) || !f.priv.Empty() {
 				return errMalformed
 			}
 			s, err = ed25519FromSeed(seed, f.pub, o)
@@ -729,7 +759,7 @@ func parsePKCS8(blob *secmem.SecureBuffer, o options) (Signer, error) {
 		return nil, err
 	}
 	if isRSA {
-		return rsaFromDER(blob, o)
+		return rsaFromPKCS8(blob, o)
 	}
 	_ = blob.Destroy()
 	return s, nil
@@ -777,6 +807,9 @@ func ecdsaFromSEC1(der []byte, curve elliptic.Curve, outerPub []byte, o options)
 		if !params.ReadASN1ObjectIdentifier(&curveOID) {
 			return nil, fmt.Errorf("%w: EC parameters are not a named curve", ErrUnsupportedKey)
 		}
+		if !params.Empty() {
+			return nil, errMalformed
+		}
 		named := curveFromOID(curveOID)
 		if named == nil {
 			return nil, unsupportedCurve(curveOID)
@@ -795,7 +828,7 @@ func ecdsaFromSEC1(der []byte, curve elliptic.Curve, outerPub []byte, o options)
 		return nil, errMalformed
 	}
 	var innerPub []byte
-	if havePub && !pubWrap.ReadASN1BitStringAsBytes(&innerPub) {
+	if havePub && (!pubWrap.ReadASN1BitStringAsBytes(&innerPub) || !pubWrap.Empty()) {
 		return nil, errMalformed
 	}
 	// Both trailing fields are OPTIONAL, so a damaged tag reads as "absent"

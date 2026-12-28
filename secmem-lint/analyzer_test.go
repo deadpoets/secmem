@@ -13,7 +13,7 @@ func TestAnalyzer(t *testing.T) {
 	t.Setenv("GOWORK", "off")
 	analysistest.Run(t, analysistest.TestData(), secmemlint.Analyzer,
 		"escape", "flows", "sinks", "idioms", "resolve", "reentrancy", "suppress",
-		"expose", "wrappers", "exits", "exitdep", "copyout")
+		"expose", "wrappers", "exits", "exitdep", "copyout", "localcopy", "results")
 }
 
 // TestStrict covers the opt-in checks, which are off unless -strict is set.

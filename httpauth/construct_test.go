@@ -96,6 +96,17 @@ func TestNewHeader_InvalidHeaderNameRefused(t *testing.T) {
 	}
 }
 
+// net/http leaves these out of what it writes, so a credential in one of them
+// would never be sent.
+func TestNewHeader_HeaderNetHTTPDropsRefused(t *testing.T) {
+	t.Parallel()
+	tok := newToken(t, []byte("tok"))
+	for _, h := range []string{"Host", "host", "Content-Length", "TRANSFER-ENCODING", "Trailer"} {
+		tr, err := httpauth.NewHeader(h, "", tok, httpauth.WithAnyHost())
+		wantErr(t, "header "+h, tr, err, httpauth.ErrInvalidConfig)
+	}
+}
+
 func TestNewHeader_PrefixInjectionRefused(t *testing.T) {
 	t.Parallel()
 	tok := newToken(t, []byte("tok"))
@@ -173,6 +184,27 @@ func TestWithHosts_InvalidEntriesRefused(t *testing.T) {
 		if _, err := httpauth.NewBearer(tok, httpauth.WithHosts(e)); err != nil {
 			skipIfLockRefused(t, err)
 			t.Errorf("valid entry %q refused: %v", e, err)
+		}
+	}
+}
+
+// An entry copied from a URL may carry a password, and an error ends up in a log.
+func TestWithHosts_ErrorDoesNotQuoteUserinfo(t *testing.T) {
+	t.Parallel()
+	tok := newToken(t, []byte("tok"))
+	for _, e := range []string{
+		"https://bob:hunter2@api.example.com",
+		"ftp://bob:hunter2@api.example.com",
+		"bob:hunter2@api.example.com",
+		"https://bob:hunter2@",
+		"https://bob:hunter2@*.example.com",
+	} {
+		_, err := httpauth.NewBearer(tok, httpauth.WithHosts(e))
+		if !errors.Is(err, httpauth.ErrInvalidConfig) {
+			t.Fatalf("err = %v, want ErrInvalidConfig", err)
+		}
+		if strings.Contains(err.Error(), "hunter2") || !strings.Contains(err.Error(), "@") {
+			t.Errorf("the error should name the problem and not the password: %v", err)
 		}
 	}
 }

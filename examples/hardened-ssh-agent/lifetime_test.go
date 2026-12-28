@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -94,4 +95,77 @@ func TestConstraint_Lifetime_IsWallClockAcrossSuspend(t *testing.T) {
 	if err := signerErr(signer); !errors.Is(err, secmem.ErrDestroyed) {
 		t.Errorf("at the first request after resume the expired key answers %v, want ErrDestroyed", err)
 	}
+}
+
+// TestConstraint_Lifetime_EndsAfterTheClockStepsBack: the timer runs on the
+// monotonic clock and the deadline is on the wall clock, so after a step back
+// the timer finds the key not yet due. It has to come back for it: nothing else
+// destroys the key of an agent nobody talks to.
+func TestConstraint_Lifetime_EndsAfterTheClockStepsBack(t *testing.T) {
+	needBuffers(t, 1)
+	var steppedBack atomic.Bool
+	t.Cleanup(func() { timeNow = time.Now })
+	timeNow = func() time.Time {
+		if steppedBack.Load() {
+			return time.Now().Add(-time.Second)
+		}
+		return time.Now()
+	}
+	k := NewKeyring(false)
+	t.Cleanup(k.DestroyAll) // before timeNow is restored
+	if err := k.Add(ed25519Request(t, "one second", 1)); err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	k.mu.Lock()
+	signer := k.keys[0].signer
+	k.mu.Unlock()
+	steppedBack.Store(true)
+
+	// The deadline is now two seconds away. No request is made meanwhile.
+	for start := time.Now(); ; time.Sleep(50 * time.Millisecond) {
+		if errors.Is(signerErr(signer), secmem.ErrDestroyed) {
+			if held := time.Since(start); held < 1500*time.Millisecond {
+				t.Errorf("destroyed after %v, before the wall-clock deadline", held)
+			}
+			return
+		}
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("the key is still held 8 s after its wall-clock deadline")
+		}
+	}
+}
+
+// TestConstraint_Lifetime_OneTimer: adding the same key over and over with a
+// lifetime must not leave anything behind for each add.
+func TestConstraint_Lifetime_OneTimer(t *testing.T) {
+	needBuffers(t, 2)
+	k := NewKeyring(false)
+	defer k.DestroyAll()
+	req := ed25519Request(t, "again", 1<<31)
+	add := func(n int) {
+		for range n {
+			if err := k.Add(req); err != nil {
+				t.Fatalf("Add: %v", err)
+			}
+		}
+	}
+	live := func() uint64 {
+		var m runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&m)
+		return m.HeapObjects
+	}
+	add(100)
+	const adds = 2000
+	before := live()
+	add(adds)
+	// The buffers of the replaced keys take a few collections to go.
+	var grown int64
+	for range 20 {
+		if grown = int64(live()) - int64(before); grown < adds/2 { //nolint:gosec // G115: object counts of a small test
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("%d adds of one key left %d heap objects", adds, grown)
 }

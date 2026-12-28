@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Handler wraps an [slog.Handler] and runs every record through a
@@ -32,7 +33,11 @@ import (
 //     "db.password", "user[password]", "accessToken" and "x-api-key" all
 //     match; a multi-component entry such as "api_key"
 //     matches the same components across an enclosing group ("api" group,
-//     "key" key). A sensitive LogValuer is not resolved. Extend the set with
+//     "key" key). A sensitive LogValuer is not resolved. One exception: under
+//     a default key in the plural, such as "tokens", a number or a bool is
+//     taken for a count or a flag and is kept ("total_tokens", 512). Groups
+//     nested more than 16 deep, which a LogValuer that returns itself would
+//     make without end, are replaced by "[REDACTED:depth]". Extend the set with
 //     [WithSensitiveKeys]; drop the defaults with
 //     [WithoutDefaultSensitiveKeys].
 //
@@ -41,7 +46,9 @@ import (
 //     %+v-like form, by a reflection walk that applies the key set to struct
 //     field names and map keys along the way and treats bytes as text
 //     ([]byte, a defined byte-slice type with no method of its own, and a
-//     byte array alike); the sanitized rendering is then emitted as ONE
+//     byte array alike), or, if they are not valid UTF-8, as one
+//     "[REDACTED:binary]", because a raw key would otherwise show every byte of
+//     it that happens to be printable; the sanitized rendering is then emitted as ONE
 //     STRING attribute. The structured shape of an Any value is therefore
 //     lost at the sink — a JSON handler writes a string where it would
 //     otherwise write an object or an array, and a []byte is written as text
@@ -53,11 +60,13 @@ import (
 //     which is more than fmt does (fmt prints a nested pointer as an
 //     address), because a secret two structs down is still a secret. Where
 //     it can call them it honours a value's own rendering methods: first
+//     [slog.LogValuer] (resolved, at any depth, as slog resolves one at the
+//     attribute level), because it is the form the type chose for logs; then
 //     the ones fmt's %v does — [fmt.Formatter], error, [fmt.Stringer] —
-//     then [encoding.TextMarshaler], [slog.LogValuer] (resolved, at any
-//     depth, as slog resolves one at the attribute level),
-//     [encoding/json.Marshaler] (its JSON text, as text) and
-//     [fmt.GoStringer]. A method declared on the pointer is called for a
+//     then [encoding.TextMarshaler], [encoding/json.Marshaler] (its JSON text,
+//     as text) and [fmt.GoStringer]. So a type that hides its value in
+//     MarshalJSON only, and shows it in String, is shown, as a text handler
+//     would show it: give such a type a LogValue. A method declared on the pointer is called for a
 //     value held directly too. A value with any of these methods is never
 //     walked, even when the method fails: a MarshalText, LogValue or
 //     MarshalJSON that panics leaves "[REDACTED:panic]", a MarshalText or
@@ -77,9 +86,10 @@ import (
 //     an unexported pointer. A defined type over such a struct ("type mine
 //     secmem.SecureBuffer") has none of its methods and is walked like any
 //     other struct; for secmem's types that shows "<ptr>", because they hold
-//     their state behind an unexported pointer. Rendering stops at a fixed
-//     size, so a very large value costs a bounded amount of text before the
-//     Sanitizer truncates it.
+//     their state behind an unexported pointer. The rendered text has a fixed
+//     maximum size. The work has not: a single value or map key is formatted in
+//     full before it is cut, so a map with many large struct keys is slow and
+//     allocates a lot.
 //
 // Same honesty caveat as the package: this reduces blast radius, it does not
 // guarantee no secret ever escapes. What it does not catch: a secret in an
@@ -128,7 +138,9 @@ const keyTag = "[REDACTED:key]"
 // DefaultSensitiveKeys returns the attribute keys whose values [Handler]
 // redacts by default. Each is matched as a whole key or as a component of
 // one, so "password" also covers "db_password", "user.password" and
-// "adminPassword"; "api_key" covers "x-api-key" and "OPENAI_API_KEY".
+// "adminPassword"; "api_key" covers "x-api-key" and "OPENAI_API_KEY". Under the
+// plurals, other than "cookies" and "credentials", numbers and bools are kept.
+// They are not kept under a key given to [WithSensitiveKeys].
 func DefaultSensitiveKeys() []string {
 	return []string{
 		"password", "passwd", "pwd", "pass", "passphrase", "passcode",
@@ -139,8 +151,26 @@ func DefaultSensitiveKeys() []string {
 		"cookie", "cookies", "set_cookie", "session",
 		"private_key", "privatekey", "signing_key", "signingkey", "secret_access_key",
 		"secretkey", "secretaccess", "secretaccesskey",
+		"encryption_key", "encryptionkey",
 		"credential", "credentials",
+		// Names joined in lower case, which the split into components does
+		// not take apart.
+		"dbpassword", "userpassword", "clientsecret", "apisecret",
+		"accesstoken", "refreshtoken", "idtoken", "sessiontoken", "authtoken", "apitoken",
+		"sessionid", "sessionkey",
+		// Plurals; pluralKey tells them from the rest.
+		"passwords", "passphrases", "passcodes", "secrets", "tokens",
+		"api_keys", "apikeys", "private_keys", "privatekeys", "signing_keys", "signingkeys",
+		"encryption_keys", "encryptionkeys", "secretkeys", "secretaccesskeys",
 	}
+}
+
+// pluralKey reports whether name, one of the default keys, is a plural under
+// which a number is a count. "cookies" and "credentials" are not: they have
+// always covered every value.
+func pluralKey(name string) bool {
+	return strings.HasSuffix(name, "s") && name != "pass" && name != "secretaccess" &&
+		name != "cookies" && name != "credentials"
 }
 
 // NewHandler wraps inner so all output is sanitized by s. A nil inner discards
@@ -159,12 +189,16 @@ func NewHandler(inner slog.Handler, s *Sanitizer, opts ...HandlerOption) *Handle
 			opt(&cfg)
 		}
 	}
-	var names []string
+	keys := &keySet{}
 	if !cfg.noDefaults {
-		names = DefaultSensitiveKeys()
+		for _, name := range DefaultSensitiveKeys() {
+			keys.add(name, pluralKey(name))
+		}
 	}
-	names = append(names, cfg.keys...)
-	return &Handler{inner: inner, sanitizer: s, keys: newKeySet(names)}
+	for _, name := range cfg.keys {
+		keys.add(name, false)
+	}
+	return &Handler{inner: inner, sanitizer: s, keys: keys}
 }
 
 // Enabled delegates to the inner handler.
@@ -179,7 +213,7 @@ func (h *Handler) Enabled(ctx context.Context, level slog.Level) bool {
 func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	clean := slog.NewRecord(r.Time, r.Level, h.sanitizer.Sanitize(r.Message), r.PC)
 	r.Attrs(func(a slog.Attr) bool {
-		clean.AddAttrs(h.sanitizeAttr(h.path, h.redactAll, a))
+		clean.AddAttrs(h.sanitizeAttr(h.path, h.redactAll, a, 0))
 		return true
 	})
 	return h.inner.Handle(ctx, clean)
@@ -204,7 +238,7 @@ func (h *Handler) WithAttrs(attrs []slog.Attr) slog.Handler {
 	// Delegating to inner.WithAttrs pins each attribute where it was added.
 	sanitized := make([]slog.Attr, len(attrs))
 	for i, a := range attrs {
-		sanitized[i] = h.sanitizeAttr(h.path, h.redactAll, a)
+		sanitized[i] = h.sanitizeAttr(h.path, h.redactAll, a, 0)
 	}
 	return &Handler{
 		inner:     h.inner.WithAttrs(sanitized),
@@ -230,12 +264,21 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 		sanitizer: h.sanitizer,
 		keys:      h.keys,
 		path:      path,
-		redactAll: h.redactAll || h.keys.match(path, len(comps)),
+		redactAll: h.redactAll || h.keys.match(path, len(comps), false),
 	}
 }
 
+// maxGroupDepth bounds the nesting of group attributes. Without it a LogValuer
+// that resolves to a group containing itself would recurse until the stack or
+// the memory ran out. What lies deeper is replaced, never forwarded unsanitized.
+const maxGroupDepth = 16
+
+// depthTag replaces a group nested deeper than maxGroupDepth.
+const depthTag = "[REDACTED:depth]"
+
 // sanitizeAttr sanitizes one attribute recursively. path is the key path of
-// the enclosing groups; redactAll means an enclosing group was sensitive.
+// the enclosing groups; redactAll means an enclosing group was sensitive; depth
+// counts the group attributes around this one.
 //
 // The key is checked first, whatever the value: a sensitive key replaces the
 // entire value, including a group (as a whole) and a LogValuer (unresolved).
@@ -245,10 +288,10 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 // lazily-built string is still caught; any other Any value is rendered by
 // [Handler.render] and scrubbed as text. Numeric, bool, time, and duration
 // values pass through untouched.
-func (h *Handler) sanitizeAttr(path []string, redactAll bool, a slog.Attr) slog.Attr {
+func (h *Handler) sanitizeAttr(path []string, redactAll bool, a slog.Attr, depth int) slog.Attr {
 	comps := splitKey(a.Key)
 	full := appendPath(path, comps)
-	if redactAll || h.keys.match(full, len(comps)) {
+	if redactAll || h.keys.match(full, len(comps), isCountValue(a.Value)) {
 		return slog.Attr{Key: a.Key, Value: slog.StringValue(keyTag)}
 	}
 	switch a.Value.Kind() {
@@ -257,14 +300,18 @@ func (h *Handler) sanitizeAttr(path []string, redactAll bool, a slog.Attr) slog.
 	case slog.KindGroup:
 		// An empty key is an inline group: slog flattens its members into
 		// the enclosing level, so full == path and the members inherit it.
+		if depth >= maxGroupDepth {
+			a.Value = slog.StringValue(depthTag)
+			return a
+		}
 		src := a.Value.Group()
 		out := make([]slog.Attr, len(src))
 		for i, ga := range src {
-			out[i] = h.sanitizeAttr(full, false, ga)
+			out[i] = h.sanitizeAttr(full, false, ga, depth+1)
 		}
 		a.Value = slog.GroupValue(out...)
 	case slog.KindLogValuer:
-		return h.sanitizeAttr(path, redactAll, slog.Attr{Key: a.Key, Value: a.Value.Resolve()})
+		return h.sanitizeAttr(path, redactAll, slog.Attr{Key: a.Key, Value: a.Value.Resolve()}, depth)
 	case slog.KindAny:
 		v := a.Value.Any()
 		if v == nil {
@@ -426,7 +473,7 @@ func (h *Handler) renderValue(b *strings.Builder, rv reflect.Value, path []strin
 	if rv.CanInterface() {
 		x := rv.Interface()
 		if raw, ok := x.([]byte); ok {
-			_, _ = w.Write(raw)
+			writeBytes(w, raw)
 			return
 		}
 		if h.renderByMethod(b, rv, x, path, depth) {
@@ -507,7 +554,7 @@ func (h *Handler) renderValue(b *strings.Builder, rv reflect.Value, path []strin
 			// byte-slice type, a []byte the walk cannot Interface() and a
 			// byte array all land here, and printed element by element they
 			// would be decimals no value rule can match.
-			_, _ = w.Write(byteView(rv))
+			writeBytes(w, byteView(rv))
 			return
 		}
 		b.WriteByte('[')
@@ -579,15 +626,44 @@ func mapKeyName(k reflect.Value) string {
 	return nb.String()
 }
 
+// binaryTag replaces bytes that are not text.
+const binaryTag = "[REDACTED:binary]"
+
+// writeBytes writes b as text, or binaryTag if what fits under the render cap
+// is not valid UTF-8. Left to the Sanitizer, each invalid byte would become a tag
+// and each printable one stay where it is, over a third of a random key. Valid
+// text with control characters is still text: the Sanitizer replaces those.
+func writeBytes(w capWriter, b []byte) {
+	if len(b) > renderCap {
+		// The cut may fall inside a character. Drop the part of it that is
+		// left, so that it does not make text look like binary.
+		b = b[:renderCap]
+		for i := 1; i < utf8.UTFMax; i++ {
+			if c := b[len(b)-i]; utf8.RuneStart(c) {
+				if !utf8.FullRune(b[len(b)-i:]) {
+					b = b[:len(b)-i]
+				}
+				break
+			}
+		}
+	}
+	if !utf8.Valid(b) {
+		w.b.WriteString(binaryTag)
+		return
+	}
+	_, _ = w.Write(b)
+}
+
 // byteView returns the bytes of rv, a slice or array of a uint8 kind, without
-// reading more than the render cap can use. A slice is returned as it is —
+// reading more than writeBytes can use, which is one byte more than the render
+// cap: that tells it that there was more. A slice is returned as it is —
 // reflect allows that for an unexported field too — and an array, which may
 // not be addressable, is copied element by element.
 func byteView(rv reflect.Value) []byte {
 	if rv.Kind() == reflect.Slice {
 		return rv.Bytes()
 	}
-	out := make([]byte, min(rv.Len(), renderCap))
+	out := make([]byte, min(rv.Len(), renderCap+1))
 	for i := range out {
 		out[i] = byte(rv.Index(i).Uint()) //nolint:gosec // G115: the element kind is uint8
 	}
@@ -595,13 +671,21 @@ func byteView(rv reflect.Value) []byte {
 }
 
 // renderByMethod renders x, the value rv holds, through the first of its own
-// rendering methods and reports whether it had one. The order is fmt's for
-// %v — Format, then Error, then String — followed by what slog and the
-// encoders honour: MarshalText, LogValue, MarshalJSON, and last GoString. A
+// rendering methods and reports whether it had one. LogValue comes first: a
+// type that has it has said what a log may show. Then the order is fmt's for %v
+// — Format, Error, String — followed by what the encoders honour, MarshalText
+// and MarshalJSON, and last GoString. A
 // value that has any of them is never walked, even when the method fails.
 func (h *Handler) renderByMethod(b *strings.Builder, rv reflect.Value, x any, path []string, depth int) bool {
 	w := capWriter{b}
 	switch x := x.(type) {
+	case slog.LogValuer:
+		// Resolved here as slog resolves one at the attribute level, so the
+		// type's chosen log form stands in for it at any depth.
+		var v slog.Value
+		if callGuarded(b, rv, func() { v = x.LogValue() }) {
+			h.renderLogValue(b, v.Resolve(), path, depth+1)
+		}
 	case fmt.Formatter, error, fmt.Stringer:
 		// Through fmt rather than a direct call, because fmt recovers a
 		// panicking method.
@@ -611,13 +695,6 @@ func (h *Handler) renderByMethod(b *strings.Builder, rv reflect.Value, x any, pa
 		var err error
 		if callGuarded(b, rv, func() { text, err = x.MarshalText() }) {
 			writeMarshaled(w, text, err)
-		}
-	case slog.LogValuer:
-		// Resolved here as slog resolves one at the attribute level, so the
-		// type's chosen log form stands in for it at any depth.
-		var v slog.Value
-		if callGuarded(b, rv, func() { v = x.LogValue() }) {
-			h.renderLogValue(b, v.Resolve(), path, depth+1)
 		}
 	case json.Marshaler:
 		// The JSON text as it stands, quotes included: the result is one
@@ -670,7 +747,7 @@ func (h *Handler) renderLogValue(b *strings.Builder, v slog.Value, path []string
 			b.WriteByte('=')
 			comps := splitKey(a.Key)
 			full := appendPath(path, comps)
-			if h.keys.match(full, len(comps)) {
+			if h.keys.match(full, len(comps), isCountValue(a.Value)) {
 				b.WriteString(keyTag)
 				continue
 			}
@@ -687,7 +764,7 @@ func (h *Handler) renderLogValue(b *strings.Builder, v slog.Value, path []string
 func (h *Handler) renderField(b *strings.Builder, name string, rv reflect.Value, path []string, depth int) {
 	comps := splitKey(name)
 	full := appendPath(path, comps)
-	if h.keys.match(full, len(comps)) {
+	if h.keys.match(full, len(comps), isCount(rv)) {
 		b.WriteString(keyTag)
 		return
 	}
@@ -696,34 +773,68 @@ func (h *Handler) renderField(b *strings.Builder, name string, rv reflect.Value,
 
 // ── Sensitive key matching ──────────────────────────────────────────────────
 
-// keySet is the compiled sensitive-key list: each entry split into
-// lower-cased components.
+// keySet is the compiled sensitive-key list.
 type keySet struct {
-	entries [][]string
+	entries []keyEntry
 }
 
-func newKeySet(names []string) *keySet {
-	ks := &keySet{}
-	for _, n := range names {
-		if comps := splitKey(n); len(comps) > 0 {
-			ks.entries = append(ks.entries, comps)
-		}
+// keyEntry is one sensitive key.
+type keyEntry struct {
+	comps  []string // split and lower-cased
+	plural bool     // a number or bool under it is not a secret
+}
+
+func (ks *keySet) add(name string, plural bool) {
+	if comps := splitKey(name); len(comps) > 0 {
+		ks.entries = append(ks.entries, keyEntry{comps, plural})
 	}
-	return ks
+}
+
+// isCountValue is [isCount] for a [slog.Value]. A LogValuer is not one: it is
+// not resolved to find out.
+func isCountValue(v slog.Value) bool {
+	switch v.Kind() {
+	case slog.KindBool, slog.KindDuration, slog.KindFloat64, slog.KindInt64, slog.KindUint64:
+		return true
+	case slog.KindAny:
+		return isCount(reflect.ValueOf(v.Any()))
+	default:
+		return false
+	}
+}
+
+// isCount reports whether rv is a number or a bool, or leads to one.
+func isCount(rv reflect.Value) bool {
+	for range maxRenderDepth {
+		if rv.Kind() != reflect.Pointer && rv.Kind() != reflect.Interface {
+			break
+		}
+		rv = rv.Elem() // invalid for nil
+	}
+	switch rv.Kind() {
+	case reflect.Bool, reflect.Float32, reflect.Float64,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		return true
+	default:
+		return false
+	}
 }
 
 // match reports whether some entry occurs as a contiguous run of components
 // in path that overlaps the last keyComps components — the key's own. The
 // components before those belong to enclosing groups, which were judged on
 // their own when they were opened; they take part here only so that a
-// multi-component entry can span a group name and a key.
-func (ks *keySet) match(path []string, keyComps int) bool {
+// multi-component entry can span a group name and a key. count says that the
+// value is a number or a bool, which the plural entries do not cover.
+func (ks *keySet) match(path []string, keyComps int, count bool) bool {
 	if ks == nil || keyComps == 0 || len(path) == 0 {
 		return false
 	}
 	keyStart := len(path) - keyComps
-	for _, e := range ks.entries {
-		if len(e) > len(path) {
+	for _, entry := range ks.entries {
+		e := entry.comps
+		if len(e) > len(path) || (entry.plural && count) {
 			continue
 		}
 		// The run must reach into the key: its end lies past keyStart.

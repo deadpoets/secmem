@@ -16,12 +16,20 @@ func TestHandler_KeyVocabularyCoversTheSanitizers(t *testing.T) {
 	t.Parallel()
 	s := NewDefaultSanitizer()
 	seen := map[string]bool{}
-	for rule, pattern := range map[string]string{
-		"password_field": passwordNames, "secret_field": secretNames, "token_field": tokenNames,
-		"api_key_field": apiKeyNames, "auth_field": authNames,
-		"authorization_header": authorizationNames, "cookie_header": cookieNames,
+	for _, r := range []struct {
+		rule, pattern string
+		plural        bool
+	}{
+		{"password_field", passwordNames, false}, {"password_field", passwordPlurals, true},
+		{"secret_field", secretNames, false}, {"secret_field", secretPlurals, true},
+		{"token_field", tokenNames, false}, {"token_field", tokenPlurals, true},
+		{"api_key_field", apiKeyNames, false}, {"api_key_field", apiKeyPlurals, true},
+		{"auth_field", authNames, false},
+		{"authorization_header", authorizationNames, false}, {"cookie_header", cookieNames, false},
 	} {
-		re, err := syntax.Parse(pattern, syntax.Perl)
+		rule := r.rule
+		// The guard before a name is not part of it.
+		re, err := syntax.Parse(strings.ReplaceAll(r.pattern, wordStart, ""), syntax.Perl)
 		if err != nil {
 			t.Fatalf("%s: %v", rule, err)
 		}
@@ -36,14 +44,26 @@ func TestHandler_KeyVocabularyCoversTheSanitizers(t *testing.T) {
 				t.Errorf("%s: %q is not a name the text rules match: %q", rule, name, got)
 			}
 			var out bytes.Buffer
-			// A number, so that only the key can get it redacted.
-			slog.New(NewHandler(slog.NewTextHandler(&out, nil), s)).Info("m", slog.Int(name, 424242))
+			// A word that no rule matches, so that only the key can get it redacted.
+			log := slog.New(NewHandler(slog.NewTextHandler(&out, nil), s))
+			log.Info("m", slog.String(name, "plainval"))
 			if !strings.Contains(out.String(), keyTag) {
 				t.Errorf("%s: %q is redacted in text but is not a sensitive attribute key: %s", rule, name, out.String())
 			}
+			// A number too, except under a plural, where it is a count. There the
+			// text rule has to agree. (secret_keys has the component "secret".)
+			out.Reset()
+			log.Info("m", slog.Int(name, 424242))
+			singular := strings.HasPrefix(name, "secret") && strings.ContainsAny(name, "_-")
+			if want := !r.plural || singular; strings.Contains(out.String(), keyTag) != want {
+				t.Errorf("%s: %q with a number: %s", rule, name, out.String())
+			}
+			if got := s.Sanitize(name + "=424242 x"); strings.Contains(got, "424242") != r.plural {
+				t.Errorf("%s: %q with a number, in text: %q", rule, name, got)
+			}
 		}
 	}
-	for _, name := range []string{"password", "secret_access_key", "secretkey", "set-cookie", "proxy_authorization"} {
+	for _, name := range []string{"password", "secret_access_key", "secretkey", "set-cookie", "proxy_authorization", "tokens", "apikeys", "encryption_key"} {
 		if !seen[name] {
 			t.Errorf("the generated names do not include %q: %v", name, seen)
 		}
