@@ -359,12 +359,10 @@ func newSecureBuffer(region secRegion, data []byte, backing allocInfo, cfg confi
 	// it for the copy like any other use (fillInitial). Not on the insecure
 	// heap fallback, where there is no page protection to apply.
 	if cfg.closedAtRest && !backing.insecure {
-		if err := mprotectSecretMem(region, 0 /*PROT_NONE*/); err != nil {
+		if err := st.closeInitial(); err != nil {
 			_ = sb.Destroy()
-			return nil, fmt.Errorf("secmem: closing a closed-at-rest buffer: %w", err)
+			return nil, err
 		}
-		st.closedAtRest = true
-		st.backing.closedAtRest = true
 	}
 
 	return sb, nil

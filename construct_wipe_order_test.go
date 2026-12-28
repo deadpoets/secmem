@@ -129,3 +129,42 @@ func TestSealPrekey_WipeBeforeItIsFilled(t *testing.T) {
 		t.Errorf("withPrekey after the wipe: %v", err)
 	}
 }
+
+func TestClosedAtRest_WipeWhileItIsClosed(t *testing.T) {
+	if !platformHasSecureMemory {
+		t.Skip("no page protection on this platform")
+	}
+	var buf *SecureBuffer
+	err := wipeDuringProtect(t, func() (err error) {
+		buf, err = NewEmptyBuffer(32, WithClosedAtRest())
+		return err
+	})
+	if err != nil {
+		skipIfLockRefused(t, err)
+		t.Fatalf("NewEmptyBuffer: %v", err)
+	}
+	t.Cleanup(func() { _ = buf.Destroy() })
+	// Which of the two gets the lock next is open; neither may see the secret
+	// area of a buffer that is half closed.
+	if err := buf.WithBytes(func([]byte) {}); err != nil && !errors.Is(err, ErrWiped) {
+		skipIfLockRefused(t, err)
+		t.Errorf("WithBytes = %v, want nil or ErrWiped", err)
+	}
+}
+
+func TestClosedAtRest_WipeBeforeItIsClosed(t *testing.T) {
+	if !platformHasSecureMemory {
+		t.Skip("no page protection on this platform")
+	}
+	err := wipeAfterRegister(t, func() error {
+		buf, err := NewEmptyBuffer(32, WithClosedAtRest())
+		if err == nil {
+			_ = buf.Destroy()
+		}
+		return err
+	})
+	if !errors.Is(err, ErrWiped) {
+		skipIfLockRefused(t, err)
+		t.Errorf("NewEmptyBuffer = %v, want ErrWiped", err)
+	}
+}

@@ -55,6 +55,25 @@ func (s *bufferState) restProtection() int {
 	}
 }
 
+// closeInitial makes a buffer that has just been registered closed at rest. It
+// holds the exclusive lock because the janitor can already reach the region: a
+// wipe makes it writable and then writes to it, and closing the region between
+// the two would fault the wipe and end the process with other secrets
+// unwiped. Returns ErrWiped if a wipe came first, as fillInitial does.
+func (s *bufferState) closeInitial() error {
+	s.mu.lock()
+	defer s.mu.unlock()
+	if s.wiped.Load() {
+		return ErrWiped
+	}
+	if err := protectNewRegion(s.region, 0 /*PROT_NONE*/); err != nil {
+		return fmt.Errorf("secmem: closing a closed-at-rest buffer: %w", err)
+	}
+	s.closedAtRest = true
+	s.backing.closedAtRest = true
+	return nil
+}
+
 // open makes a closed-at-rest buffer accessible for one use and counts the
 // use; every successful open is paired with a close. A no-op for an ordinary
 // buffer. The caller holds s.mu, shared or exclusive, and has already
