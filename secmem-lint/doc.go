@@ -132,10 +132,12 @@
 //
 // Not flagged, because it is the recommended idiom: copy or append into
 // another borrowed slice (the decrypt-into pattern), also through a local window
-// onto it (out := q[:0]; out = append(out, b...)), and writes into the borrowed
+// onto it that the same closure declares (out := q[:0]; out = append(out, b...)), and writes into the borrowed
 // slice itself. Make the other buffer large enough: an append that has to grow
-// moves the secret to the heap, and the analyzer does not see that. An append to a
-// whole borrowed slice always has to grow, and is reported.
+// moves the secret to the heap, and the analyzer does not see that. An append of
+// borrowed bytes to a whole borrowed slice always has to grow, and is reported. An
+// append of public bytes to one, append(b, '\n'), copies the secret to the heap
+// too, and is not reported.
 //
 // Not flagged either: a func literal that calls the buffer but is only
 // assigned, returned, launched with go, or given to time.AfterFunc or

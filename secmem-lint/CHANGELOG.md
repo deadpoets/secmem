@@ -34,7 +34,7 @@ longer counts.
   `cleanse` now count as a wipe, for `CopyOut` too. A `CopyOut` through a pointer to a
   local array (`kp := &k`) is now reported when nothing wipes the array.
 
-- **E2 reports an append to a whole borrowed slice**, `append(q, b...)`. A borrowed slice
+- **E2 reports an append of borrowed bytes to a whole borrowed slice**, `append(q, b...)`. A borrowed slice
   has no spare capacity, so this always copies the secret to the heap. Append to a window
   that leaves room, such as `q[:0]`, or use `copy`.
 
@@ -73,8 +73,8 @@ longer counts.
   missed; `return &myErr{b}` is still reported.
 - **A function given to `time.AfterFunc` or `context.AfterFunc` runs later**, so R1 no
   longer calls it a deadlock.
-- **A window onto another borrowed slice is no longer reported as leaving the
-  closure**: `out := q[:0]; out = append(out, b...)`, which is right as long as `b`
+- **A window onto another borrowed slice, declared in the closure that copies, is no
+  longer reported as leaving it**: `out := q[:0]; out = append(out, b...)`, which is right as long as `b`
   fits, and `rest := q; rest = rest[n:]`.
   Neither is a nested append onto a slice made in the closure, `x = append(append(x,
   'k'), b...)`, if it is wiped.

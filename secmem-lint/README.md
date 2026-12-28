@@ -161,8 +161,8 @@ What is deliberately **not** flagged:
 
 - `copy` / `append` into another borrowed slice (the decrypt-into pattern,
   nested either way round), and writes into the borrowed slice itself. This is
-  the recommended idiom. A local window onto the other slice is fine too:
-  `out := q[:0]; out = append(out, b...)`. Make the other buffer large enough: an append
+  the recommended idiom. A window onto the other slice is fine too, if the closure that
+  borrows `b` declares it: `out := q[:0]; out = append(out, b...)`. Make the other buffer large enough: an append
   that has to grow moves the secret to the heap, and the analyzer does not see that. An
   append to a whole borrowed slice, `append(q, b...)`, always has to grow and is reported
   under E2;
@@ -323,6 +323,12 @@ silent — by default — wherever it cannot decide. Specifically it does **not*
   use `clear(d[:])`. Neither are slices wiped in a loop over a list of them
   (`for _, s := range [][]byte{x, y} { secmem.SecureWipe(s) }`): wipe each by
   name;
+- report an append of public bytes to the borrowed slice itself: `append(b, '\n')`
+  always copies the whole secret to the heap. Make a buffer that is one byte larger and
+  copy into it;
+- see that a window belongs to a borrowed slice if it is declared in the closure around
+  the one that copies: `out := q[:0]` there and `append(out, b...)` in the inner closure
+  is reported although nothing leaves. Use `q[:0]` directly, or declare `out` inside;
 - report the copy that a conversion to an array makes: `k := [32]byte(b)` and
   `k := *(*[32]byte)(b)` leave the secret in `k`. Wipe it with
   `defer secmem.SecureWipe(k[:])`;

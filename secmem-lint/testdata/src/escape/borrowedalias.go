@@ -53,6 +53,50 @@ func intoFullBorrowed(src, dst *secmem.SecureBuffer) {
 	})
 }
 
+// Windows that have room, or may have.
+func intoRoomyBorrowed(src, dst *secmem.SecureBuffer, slot *secmem.ArenaSlot, n int) {
+	_ = src.WithBytes(func(p []byte) {
+		_ = dst.WithBytes(func(q []byte) {
+			_ = append(q[:0:32], p...)     // ok
+			_ = append(q[32:32:64], p...)  // ok
+			_ = append(q[:0:len(q)], p...) // ok
+
+			w := q[:0]
+			w = append(w, "k="...)
+			_ = append(w[:len(w)], p...) // ok
+
+			q = append(q[:0], "k="...)
+			q = append(q, p...) // ok
+		})
+		_ = slot.WithBytes(func(q []byte) {
+			for range n {
+				q = q[:0]
+				q = append(q, p...) // ok
+			}
+		})
+		_ = dst.WithBytes(func(q []byte) {
+			_ = append(q[:n:n], p...) // want `append\(\) copies borrowed secret bytes into a slice outside the closure`
+			q = q[4:]
+			w := q
+			q = w
+			_ = append(q, p...) // want `append\(\) copies borrowed secret bytes into a slice outside the closure`
+		})
+	})
+}
+
+// The limits the README names: a window declared in the outer borrow is reported,
+// its parameter is not, and an append of public bytes to the secret is not seen.
+func borrowedAliasLimits(src, dst *secmem.SecureBuffer) {
+	_ = dst.WithBytes(func(q []byte) {
+		out := q[:0]
+		_ = src.WithBytes(func(p []byte) {
+			out = append(out, p...) // want `append\(\) copies borrowed secret bytes into a slice outside the closure`
+			_ = append(q[:0], p...) // ok
+			_ = append(p, '\n')
+		})
+	})
+}
+
 func notOnlyBorrowed(src, dst *secmem.SecureBuffer, callers []byte, cond bool) {
 	_ = src.WithBytes(func(p []byte) {
 		_ = dst.WithBytes(func(q []byte) {
