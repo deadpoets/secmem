@@ -20,8 +20,9 @@
 # AFTER the go.mod PR merges. Tag a moment early and you publish a version that
 # claims a dependency it does not have. The Go module proxy and the checksum
 # database are both append-only, so that version is permanent: it cannot be
-# re-pointed, only superseded. secmem-crypto/v0.3.0 is exactly that mistake,
-# left published because retracting it is not a thing that exists.
+# re-pointed or withdrawn, only superseded. secmem-crypto/v0.3.0 is exactly that
+# mistake. A later go.mod retracts it, which warns people off the version but
+# leaves it published.
 #
 # A checklist cannot prevent this, because the failure looks identical to
 # success at the keyboard. A precondition check can, because the proxy will
@@ -39,10 +40,22 @@ version="$2"
 cd "$(git rev-parse --show-toplevel)"
 [ -d "$dir" ] || die "no such directory: $dir"
 
-case "$version" in
-  v[0-9]*.[0-9]*.[0-9]*) ;;
-  *) die "version must look like v1.2.3, got: $version" ;;
-esac
+# Exactly the two forms this repository tags. Go ignores a tag that is not valid
+# semver, and rc7 without the dot would sort above rc.8.
+num='(0|[1-9][0-9]*)'
+[[ $version =~ ^v$num\.$num\.$num(-rc\.[1-9][0-9]*)?$ ]] ||
+  die "version must look like v1.2.3 or v1.2.3-rc.4, got: $version"
+
+# Everything below judges this one commit, and this commit is what gets tagged,
+# whatever another terminal does to the checkout meanwhile. Files are read, built
+# and tested from an export of it, so a git-ignored file that exists only on this
+# machine cannot make the build pass.
+commit=$(git rev-parse HEAD)
+src=$(mktemp -d)
+notes=$(mktemp)
+trap 'rm -rf "$src" "$notes"' EXIT
+git archive "$commit" | tar -x -C "$src" || die "could not export $commit."
+[ -f "$src/$dir/go.mod" ] || die "$dir has no go.mod at $commit."
 
 # The tag name is the module path suffix plus the version. Deriving it rather
 # than taking it as an argument removes the chance of tagging secmem-crypto's
@@ -54,9 +67,31 @@ else
   prefix="${dir%/}/"
 fi
 tag="${prefix}${version}"
-module=$(cd "$dir" && GOWORK=off go list -m)
+module=$(cd "$src/$dir" && GOWORK=off go list -m)
+
+# v2 and later must end the module path; v0 and v1 must not.
+major="${version%%.*}"
+case "$major" in v0 | v1) major="" ;; esac
+pathmajor=""
+[[ $module =~ /(v[0-9]+)$ ]] && pathmajor="${BASH_REMATCH[1]}"
+[ "$major" = "$pathmajor" ] || die "$version does not fit the module path $module: Go could never select that tag."
 
 printf '\nreleasing %s as %s\n\n' "$module" "$tag"
+
+# semver_lt reports whether $1 is an older semver than $2. A release candidate is
+# older than its release (v1.0.0-rc.5 < v1.0.0). A version that does not parse on
+# either side reports "not older".
+semver_lt() {
+  python3 -c 'import re, sys
+def parse(v):
+    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$", v or "")
+    if not m:
+        return None
+    pre = [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in m.group(4).split(".")] if m.group(4) else []
+    return tuple(int(x) for x in m.groups()[:3]), not pre, pre
+a, b = parse(sys.argv[1]), parse(sys.argv[2])
+sys.exit(0 if (a and b and a < b) else 1)' "$1" "$2"
+}
 
 # ---------------------------------------------------------------------------
 # Preconditions. Each one is a way this has gone wrong or could.
@@ -86,13 +121,103 @@ ok "on $branch"
 ok "working tree clean"
 
 git fetch --quiet origin "$branch" || die "origin has no branch '$branch'. Push it first."
-[ "$(git rev-list --count "origin/$branch..HEAD")" = "0" ] || die "local $branch has commits origin/$branch does not. Push first."
-[ "$(git rev-list --count "HEAD..origin/$branch")" = "0" ] || die "origin/$branch is ahead. Run: git pull --ff-only"
+[ "$(git rev-list --count "origin/$branch..$commit")" = "0" ] || die "local $branch has commits origin/$branch does not. Push first."
+[ "$(git rev-list --count "$commit..origin/$branch")" = "0" ] || die "origin/$branch is ahead. Run: git pull --ff-only"
 ok "$branch matches origin/$branch"
 
-git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already exists locally. Pick the next version."
+# Fetched first: ls-remote below fails the same way for "no such tag" and "no
+# network", and the comparisons with other versions need every tag.
+git fetch --quiet --tags origin || die "could not fetch origin's tags (or a local tag differs from origin's)."
+git rev-parse -q --verify "refs/tags/$tag" >/dev/null && die "tag $tag already exists. Pick the next version."
 git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1 && die "tag $tag already exists on origin. Pick the next version."
 ok "tag $tag is free in git"
+
+# The version must continue the history of the commit it names. Without this,
+# v0.8.5 typed on main publishes main's code to every v0.8 user, and a nested
+# module's next version typed on release/v0.8 publishes that branch's old code.
+# So: higher than every version of this module in the commit's history, and
+# every version of the same X.Y line is in that history.
+vline="${version%-*}"
+vline="${vline%.*}"
+contained=$(git tag --list "${prefix}v*" --merged "$commit") || die "could not list the tags in this history."
+for t in $contained; do
+  semver_lt "${t#"$prefix"}" "$version" ||
+    die "$version is not higher than $t, which this commit already contains.
+             A patch for an older line comes off its release/vX.Y branch."
+done
+elsewhere=$(git tag --list "${prefix}${vline}.*" --no-merged "$commit") || die "could not list the $vline tags."
+[ -z "$elsewhere" ] || die "$branch does not contain these releases of the $vline line: ${elsewhere//$'\n'/ }
+             It is the wrong branch for $version."
+# Before the line's first patch there is no such tag yet, but the branch exists.
+# Core only: the branch is named after the core's version.
+if [ -z "$prefix" ] && [ "$branch" = main ]; then
+  rc=0
+  git ls-remote --exit-code origin "refs/heads/release/$vline" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    2) ;;
+    0) die "origin has release/$vline. Patches of $vline come off that branch, not main." ;;
+    *) die "could not ask origin whether release/$vline exists." ;;
+  esac
+fi
+ok "$version follows the releases in this commit's history"
+
+# CI ran the race detector, the skip audit and every platform; the go test below
+# is one machine. Every ci.yml job must have succeeded on this very commit.
+#
+# ci.yml runs on a push to main only. A commit on a maintenance branch has no run
+# of its own, so there the pull request it was squashed from counts, if its head
+# is the same tree. A run of the commit's own always decides.
+#
+# One exception: released-deps tests secmem-crypto against the core that is
+# already PUBLISHED. When that core is what is broken, only a core release can
+# turn the job green, so it does not block one.
+command -v gh >/dev/null 2>&1 || die "gh is needed to read CI's result for this commit."
+api="repos/deadpoets/secmem"
+
+# ci_verdict prints "ok...", "none" (ci.yml has no such run) or what is wrong, for
+# the newest ci.yml run of commit $1 that matches the query $2. gh prints the
+# body of an error answer on stdout, so its exit status is checked every time.
+ci_verdict() {
+  local run id status conclusion jobs bad
+  run=$(gh api "$api/actions/workflows/ci.yml/runs?head_sha=$1&per_page=100&$2" \
+    --jq 'if .total_count == 0 then "none" else (.workflow_runs | max_by(.run_number) | "\(.id) \(.status) \(.conclusion)") end' 2>/dev/null) ||
+    { echo "GitHub did not say how ci.yml ended"; return; }
+  [ "$run" != none ] || { echo none; return; }
+  read -r id status conclusion <<<"$run"
+  [[ $id =~ ^[0-9]+$ ]] || { echo "GitHub's answer about ci.yml was not understood"; return; }
+  [ "$status" = completed ] || { echo "ci.yml has not finished ($status)"; return; }
+  jobs=$(gh api --paginate "$api/actions/runs/$id/jobs?per_page=100" \
+    --jq '.jobs[] | "\(.conclusion) \(.name)"' 2>/dev/null) ||
+    { echo "GitHub did not list the jobs of run $id"; return; }
+  [ -n "$jobs" ] || { echo "ci.yml ended as $conclusion without any job"; return; }
+  bad=$(grep -v '^success ' <<<"$jobs") || true
+  # A run that did not succeed must have a job that says why.
+  [ "$conclusion" = success ] || [ -n "$bad" ] || { echo "ci.yml ended as $conclusion"; return; }
+  if [ -z "$prefix" ] && [ "$bad" = "failure released-deps" ]; then
+    echo "ok, except released-deps, which does not block a core release"
+    return
+  fi
+  [ -z "$bad" ] || { echo "${bad//$'\n'/, }"; return; }
+  echo ok
+}
+
+ci=$(ci_verdict "$commit" "event=push&branch=$branch")
+cisource="this commit"
+if [ "$ci" = none ] && [ "$branch" != main ]; then
+  ci="ci.yml has no run for this commit, nor for a pull request into $branch with the same tree"
+  if pr=$(gh api "$api/commits/$commit/pulls" \
+    --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$commit\" and .base.ref == \"$branch\") | .head.sha][0] // \"\"" 2>/dev/null) &&
+    [ -n "$pr" ] &&
+    prtree=$(gh api "$api/git/commits/$pr" --jq .tree.sha 2>/dev/null) &&
+    [ "$prtree" = "$(git rev-parse "$commit^{tree}")" ]; then
+    ci=$(ci_verdict "$pr" "event=pull_request")
+    cisource="the pull request head ${pr:0:7}, the same tree"
+  fi
+fi
+[ "$ci" != none ] || ci="ci.yml never ran"
+[[ $ci == ok* ]] || die "CI is not green on $cisource: $ci.
+             Wait for it, or fix or re-run the job, then re-run this."
+ok "CI passed on $cisource${ci#ok}"
 
 # http_code prints the status proxy.golang.org answered $1 with, or 000 when
 # the answer cannot be trusted: curl itself prints 000 for a connection failure
@@ -142,26 +267,23 @@ except Exception:
     print("")' 2>/dev/null || printf ""
 }
 
-# version_lt reports whether $1 is an older semver than $2, i.e. whether this
-# module's go.mod still points at a superseded release. A release candidate is
-# older than its release (v1.0.0-rc.5 < v1.0.0). SECMEM_ALLOW_STALE_DEP=1
-# disables the refusal for a deliberately older floor. A version that does not
-# parse on either side reports "not older".
+# version_lt reports whether this module's go.mod still points at a superseded
+# release. SECMEM_ALLOW_STALE_DEP=1 disables the refusal for a deliberately
+# older floor.
 version_lt() {
   [ "${SECMEM_ALLOW_STALE_DEP:-0}" = "1" ] && return 1
-  python3 -c 'import re, sys
-def parse(v):
-    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$", v or "")
-    if not m:
-        return None
-    pre = [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in m.group(4).split(".")] if m.group(4) else []
-    return tuple(int(x) for x in m.groups()[:3]), not pre, pre
-a, b = parse(sys.argv[1]), parse(sys.argv[2])
-sys.exit(0 if (a and b and a < b) else 1)' "$1" "$2"
+  semver_lt "$1" "$2"
 }
 
-repo_root_module=$(GOWORK=off go list -m)
-deps=$(cd "$dir" && GOWORK=off go mod edit -json | python3 -c '
+# A consumer's build ignores replace, so with one in go.mod the build below, and
+# CI's, would test something nobody downloads.
+(cd "$src/$dir" && GOWORK=off go mod edit -json) |
+  python3 -c 'import json,sys; sys.exit(1 if json.load(sys.stdin).get("Replace") else 0)' ||
+  die "$dir/go.mod has a replace directive (or cannot be read). Remove it before releasing."
+ok "no replace directive"
+
+repo_root_module=$(cd "$src" && GOWORK=off go list -m)
+deps=$(cd "$src/$dir" && GOWORK=off go mod edit -json | python3 -c '
 import json,sys
 root = sys.argv[1]
 d = json.load(sys.stdin)
@@ -216,8 +338,25 @@ else
              This is the ordering footgun: the tag would claim a dependency it
              does not have, permanently. Merge the go.mod floor raise and
              re-run. If the older floor is deliberate, re-run with
-             SECMEM_ALLOW_STALE_DEP=1 and record why in CHANGELOG.md."
+             SECMEM_ALLOW_STALE_DEP=1 and record why in the changelog."
     fi
+    # @latest can lag a new tag by many minutes, and never names a release
+    # candidate while a final version exists. origin's tags (fetched above) have
+    # neither gap. A final requirement is compared with final versions only.
+    reqprefix="${req#"$repo_root_module"}"
+    reqprefix="${reqprefix#/}"
+    reqprefix="${reqprefix:+$reqprefix/}"
+    reqtags=$(git tag --list "${reqprefix}v[01].*") || die "could not list the tags of $req."
+    for t in $reqtags; do
+      t="${t#"$reqprefix"}"
+      case "$reqver" in *-*) ;; *) case "$t" in *-*) continue ;; esac ;; esac
+      if version_lt "$reqver" "$t"; then
+        die "$dir/go.mod requires $req $reqver, but $t is tagged on origin.
+             Merge the go.mod floor raise and re-run. If the older floor is
+             deliberate, re-run with SECMEM_ALLOW_STALE_DEP=1 and record why in
+             the changelog."
+      fi
+    done
     ok "in-repo dependency $req $reqver is the newest published"
   done <<EOF
 $deps
@@ -233,8 +372,8 @@ bash .github/scripts/go-current.sh --local ||
 # Build and test against the RELEASED dependency graph, not the workspace. The
 # workspace masks a wrong go.mod by resolving siblings from disk.
 printf '  ...   building and testing %s with GOWORK=off\n' "$module"
-(cd "$dir" && GOWORK=off go build ./... >/dev/null) || die "go build failed with GOWORK=off"
-(cd "$dir" && GOWORK=off go test ./... >/dev/null) || die "go test failed with GOWORK=off"
+(cd "$src/$dir" && GOWORK=off go build ./... >/dev/null) || die "go build failed with GOWORK=off"
+(cd "$src/$dir" && GOWORK=off go test ./... >/dev/null) || die "go test failed with GOWORK=off"
 ok "builds and tests against released dependencies"
 
 # The changelog heading is NOT always the tag. Keep a Changelog numbers the
@@ -248,27 +387,31 @@ changelog_key() {
 }
 key=$(changelog_key)
 
+# Each module has its own changelog, beside its go.mod.
+changelog="${prefix}CHANGELOG.md"
+[ -f "$src/$changelog" ] || die "there is no $changelog."
+
 # Locate and extract in one step, in Python, so the key is matched with
 # re.escape rather than hand-rolled shell quoting. An earlier revision escaped
 # the key with sed for a grep and got it wrong — the '/' in a nested tag
 # terminated the s/// command, so every lookup silently reported MISSING.
 # Presence and extraction are the same question; asking it twice in two
 # languages was the bug.
-notes=$(mktemp)
-trap 'rm -f "$notes"' EXIT
 # The section is WRITTEN by Python with an explicit encoding rather than
 # printed to stdout: this repo is maintained from Windows, where Python's
-# stdout defaults to cp1252, and CHANGELOG.md is full of em-dashes. Redirecting
+# stdout defaults to cp1252, and the changelogs are full of em-dashes. Redirecting
 # stdout there raises UnicodeEncodeError and the release notes come out either
 # mangled or empty.
 set +e
-python3 - "$key" "$notes" <<'PY'
+python3 - "$key" "$notes" "$src/$changelog" <<'PY'
 import re, sys
-key, out = sys.argv[1], sys.argv[2]
-text = open('CHANGELOG.md', encoding='utf-8').read()
+key, out, changelog = sys.argv[1:4]
+text = open(changelog, encoding='utf-8').read()
 start = re.search(r'^## \[' + re.escape(key) + r'\][^\n]*\n', text, re.M)
 if not start:
     sys.exit(3)
+if not re.search(r'\] - \d{4}-\d\d-\d\d$', start.group().rstrip()):
+    sys.exit(5)
 body = text[start.end():]
 nxt = re.search(r'^## ', body, re.M)
 section = (body[:nxt.start()] if nxt else body).strip()
@@ -281,16 +424,18 @@ extract=$?
 set -e
 case "$extract" in
   0) ;;
-  3) die "CHANGELOG.md has no '## [${key}]' entry.
+  3) die "$changelog has no '## [${key}]' entry.
              (tag is ${tag}; the primary module is numbered bare in the
              changelog — '## [0.4.0]' for tag v0.4.0 — while nested modules
              keep their full prefix.)
              Write the entry, merge it, then release." ;;
   4) die "the '## [${key}]' section is empty. A release with no notes is worse
              than no release; write the entry properly first." ;;
-  *) die "failed to read CHANGELOG.md (python exit ${extract})" ;;
+  5) die "the '## [${key}]' heading has no date. Finish the entry, merge it, then
+             release." ;;
+  *) die "failed to read $changelog (python exit ${extract})" ;;
 esac
-ok "CHANGELOG.md has an entry for [$key] ($(wc -l <"$notes" | tr -d ' ') lines)"
+ok "$changelog has an entry for [$key] ($(wc -l <"$notes" | tr -d ' ') lines)"
 
 # ---------------------------------------------------------------------------
 # Confirm, then act.
@@ -298,7 +443,7 @@ ok "CHANGELOG.md has an entry for [$key] ($(wc -l <"$notes" | tr -d ' ') lines)"
 
 printf '\n  all preconditions passed\n\n'
 printf '  tag     %s\n' "$tag"
-printf '  commit  %s\n' "$(git log --format='%h %s' -1)"
+printf '  commit  %s\n' "$(git log --format='%h %s' -1 "$commit")"
 printf '  module  %s\n\n' "$module"
 
 if [ "${RELEASE_YES:-}" = "1" ]; then
@@ -317,11 +462,11 @@ fi
 # -a signs only where tag.gpgSign happens to be configured, and the verify
 # below then refused a perfectly good but unsigned tag. A failed signing
 # creates no tag, so there is nothing to clean up on this branch.
-git tag -s "$tag" -F - <<EOF || die "could not create the signed tag $tag; nothing was created or pushed.
+git tag -s -F - "$tag" "$commit" <<EOF || die "could not create the signed tag $tag; nothing was created or pushed.
              Check the signing setup: git config gpg.format / user.signingkey."
 $module $version
 
-See CHANGELOG.md under [$tag].
+See $changelog under [$key].
 
 Not independently audited — see SECURITY.md.
 EOF
@@ -342,7 +487,11 @@ if ! verify=$(git tag -v "$tag" 2>&1); then
 fi
 ok "tag created and signature verifies"
 
-git push origin "$tag"
+if ! git push origin "refs/tags/$tag"; then
+  git tag -d "$tag" >/dev/null || true
+  die "the push failed, so the local tag was deleted. Re-run; if the tag did reach
+             origin, the re-run says so."
+fi
 ok "tag pushed"
 
 # The GitHub Release. Deliberately AFTER the push and deliberately non-fatal:
@@ -377,10 +526,10 @@ if command -v gh >/dev/null 2>&1; then
     *) if [ -z "$prefix" ] && ! newer_final_exists; then release_flags="--latest"; fi ;;
   esac
   if gh release create "$tag" --title "$tag" --notes-file "$notes" $release_flags >/dev/null 2>&1; then
-    ok "GitHub Release created from the CHANGELOG section"
+    ok "GitHub Release created from the changelog section"
   else
     printf '  warn  could not create the GitHub Release (tag IS published).\n'
-    printf '        retry:  gh release create %s --title %s --notes-file <(section of CHANGELOG.md)\n' "$tag" "$tag"
+    printf '        retry:  gh release create %s --title %s --notes-file <(section of %s)\n' "$tag" "$tag" "$changelog"
   fi
 else
   printf '  warn  gh not found; tag is published but no GitHub Release was created\n'
