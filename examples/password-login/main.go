@@ -198,7 +198,7 @@ func writeRecord(f *os.File, record string) error {
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(f.Name())
+		_ = os.Remove(f.Name()) //nolint:gosec // G703: the file register just created, under a name validated in run().
 	}
 	return err
 }
