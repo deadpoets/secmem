@@ -8,3 +8,4 @@ github.com/deadpoets/secmem TestMadvise_MemfdSecretTierFlagsInForce
 github.com/deadpoets/secmem TestMemfdIsolation_HoldsOnSecretMapping
 github.com/deadpoets/secmem TestMemfdSecret_PopulateRefusalFallsThrough
 github.com/deadpoets/secmem TestMemfdSecret_PopulatedAtAllocation
+github.com/deadpoets/secmem TestMemfdSecret_NotForkableWhilePopulated
