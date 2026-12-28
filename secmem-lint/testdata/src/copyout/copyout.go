@@ -10,7 +10,7 @@ import (
 
 func heapSlice(buf *secmem.SecureBuffer, w io.Writer) {
 	dst := make([]byte, 32)
-	n, _ := buf.CopyOut(dst, 0) // want "secmem-lint: CopyOut copies the secret into dst, ordinary Go memory that this function never wipes; borrow the secret with WithBytes instead, or add `defer secmem.SecureWipe\\(dst\\)`"
+	n, _ := buf.CopyOut(dst, 0) // want "secmem-lint: CopyOut copies the secret into dst, ordinary Go memory that this function never wipes; borrow the secret with WithBytes instead, or add `defer secmem.SecureWipe\\(dst\\)`; if the value is public, suppress this with //secmem:allow and the reason"
 	_, _ = w.Write(dst[:n])
 }
 

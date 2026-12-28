@@ -14,7 +14,7 @@ func use(...[]byte) {}
 
 func made(buf *secmem.SecureBuffer) {
 	_ = buf.WithBytes(func(p []byte) {
-		x := append([]byte(nil), p...) // want "secmem-lint: append\\(\\) copies borrowed secret bytes into x, ordinary Go memory that this closure never wipes; use the borrowed slice itself, or add `defer secmem.SecureWipe\\(x\\)`"
+		x := append([]byte(nil), p...) // want "secmem-lint: append\\(\\) copies borrowed secret bytes into x, ordinary Go memory that this closure never wipes; use the borrowed slice itself, or add `defer secmem.SecureWipe\\(x\\)`; if the value is public, suppress this with //secmem:allow and the reason"
 		y := make([]byte, len(p))
 		copy(y, p) // want `copy\(\) copies borrowed secret bytes into y, ordinary Go memory`
 		var a [32]byte
