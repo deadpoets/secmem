@@ -78,8 +78,13 @@ func NewArgon2Workspace(memory uint32, threads uint8, opts ...Option) (*Argon2Wo
 	return &Argon2Workspace{mem: buf, memory: memory, threads: threads, busy: make(chan struct{}, 1)}, nil
 }
 
-// Size is the number of locked bytes the workspace holds.
-func (w *Argon2Workspace) Size() int { return w.mem.Len() }
+// Size is the number of locked bytes the workspace holds, 0 for a nil workspace.
+func (w *Argon2Workspace) Size() int {
+	if w == nil {
+		return 0
+	}
+	return w.mem.Len()
+}
 
 // Derive is [Argon2Into] with the derivation's working state in this
 // workspace instead of a fresh heap allocation. p.Memory and p.Threads must

@@ -340,6 +340,9 @@ func TestArgon2_DeriveNilAndZero(t *testing.T) {
 	if n := pool.Len(); n != 0 {
 		t.Errorf("Len of a nil pool = %d", n)
 	}
+	if n := ws.Size(); n != 0 {
+		t.Errorf("Size of a nil workspace = %d", n)
+	}
 	type derive func(context.Context, []byte, []byte, Argon2Params, *secmem.SecureBuffer) error
 	for name, fn := range map[string]derive{
 		"nil workspace":  ws.DeriveContext,
