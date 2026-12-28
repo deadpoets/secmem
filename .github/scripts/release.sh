@@ -12,6 +12,18 @@
 # every precondition, shows you the tag it is about to create, and only then
 # asks once for confirmation. Nothing is pushed until every check has passed.
 #
+# The preconditions, in order; each has its reason at the check:
+#   - the branch may release this version, and is clean and level with origin
+#   - the tag is new and continues the versions in the commit's history
+#   - a final core release: README.md and SECURITY.md do not speak of a candidate
+#   - CI passed on this commit
+#   - the version is not on the proxy yet; no replace directive; every in-repo
+#     dependency is the newest published
+#   - the Go toolchain is current; the module builds and passes its tests
+#   - gorelease accepts the version number. Only for a module with a stable v1
+#     release: the core from v1.0.0 on, not secmem-crypto or secmem-lint at 0.x
+#   - the changelog has a dated entry (a date other than today is only a warning)
+#
 # # Why this exists
 #
 # The release sequence has an ordering constraint that is invisible at the
@@ -160,6 +172,31 @@ if [ -z "$prefix" ] && [ "$branch" = main ]; then
   esac
 fi
 ok "$version follows the releases in this commit's history"
+
+# pkg.go.dev shows README.md and SECURITY.md as they were tagged, for good. In a
+# final release of the core they must not call the version a candidate. The search
+# is over the whole text, because the phrase can wrap over two lines.
+if [ -z "$prefix" ] && [[ $version != *-* ]]; then
+  stale=$(cd "$src" && python3 - README.md SECURITY.md <<'PY'
+import os, re, sys
+found = []
+for name in sys.argv[1:]:
+    if not os.path.exists(name):
+        found.append(f"{name} is missing")
+        continue
+    text = open(name, encoding="utf-8").read()
+    lines = text.split("\n")
+    hits = re.finditer(r"release\s+candidate|-rc\.[0-9]", text, re.I)
+    for n in sorted({text.count("\n", 0, m.start()) for m in hits}):
+        found.append(f"{name}:{n + 1}: {lines[n].strip()}")
+sys.stdout.buffer.write("\n".join(found).encode())
+PY
+  ) || die "could not search README.md and SECURITY.md for a release candidate."
+  [ -z "$stale" ] || die "$version is a final release, but its documents still speak of a candidate:
+$stale
+             Update them, merge, then release."
+  ok "README.md and SECURITY.md do not speak of a release candidate"
+fi
 
 # CI ran the race detector, the skip audit and every platform; the go test below
 # is one machine. Every ci.yml job must have succeeded on this very commit.
@@ -376,6 +413,37 @@ printf '  ...   building and testing %s with GOWORK=off\n' "$module"
 (cd "$src/$dir" && GOWORK=off go test -count=1 ./... >/dev/null) || die "go test failed with GOWORK=off"
 ok "builds and tests against released dependencies"
 
+# From v1 on the number has to fit the API change: new API needs a new minor
+# version, and a break is refused. CI's apicompat job lets new API through, and
+# passes when it could not compare. The base is the newest final release of this
+# major version in the commit's history, so a maintenance branch is compared with
+# its own line. -version is given on purpose: without it gorelease suggests a new
+# minor version for every raised requirement, which would block security patches.
+apibase=""
+for t in $contained; do
+  t="${t#"$prefix"}"
+  case "$t" in v0.* | *-*) continue ;; "${version%%.*}".*) ;; *) continue ;; esac
+  if [ -z "$apibase" ] || semver_lt "$apibase" "$t"; then apibase="$t"; fi
+done
+if [ -n "$apibase" ]; then
+  # The same gorelease as CI, read from ci.yml so that there is one pin. It is
+  # built with the module's own toolchain, or it could not read newer Go code.
+  tool=$(grep -oE 'golang\.org/x/exp/cmd/gorelease@v[0-9A-Za-z.-]+' "$src/.github/workflows/ci.yml" | head -1) || true
+  [ -n "$tool" ] || die "ci.yml does not say which gorelease to use."
+  printf '  ...   comparing the API with %s\n' "$apibase"
+  if ! report=$(cd "$src/$dir" && export GOWORK=off && toolchain=$(go env GOVERSION) &&
+    GOTOOLCHAIN="$toolchain" go run "$tool" -base="$apibase" -version="$version" 2>&1) ||
+    ! grep -q "is a valid semantic version for this release" <<<"$report"; then
+    printf '%s\n' "$report" >&2
+    die "gorelease does not accept $version after $apibase, or could not compare them (above).
+             New API needs a new minor version. If a download failed, retry: the
+             proxy can take half an hour to have a new tag."
+  fi
+  ok "gorelease accepts $version after $apibase"
+else
+  printf '  --    API not compared: %s has no stable v1 release in this history\n' "$module"
+fi
+
 # The changelog heading is NOT always the tag. Keep a Changelog numbers the
 # primary module bare — "## [0.3.0]" for tag v0.3.0 — while nested modules are
 # namespaced and keep the v: "## [secmem-crypto/v0.3.1]". Deriving one from the
@@ -401,16 +469,17 @@ changelog="${prefix}CHANGELOG.md"
 # printed to stdout: this repo is maintained from Windows, where Python's
 # stdout defaults to cp1252, and the changelogs are full of em-dashes. Redirecting
 # stdout there raises UnicodeEncodeError and the release notes come out either
-# mangled or empty.
+# mangled or empty. Only the date goes to stdout.
 set +e
-python3 - "$key" "$notes" "$src/$changelog" <<'PY'
+dated=$(python3 - "$key" "$notes" "$src/$changelog" <<'PY'
 import re, sys
 key, out, changelog = sys.argv[1:4]
 text = open(changelog, encoding='utf-8').read()
 start = re.search(r'^## \[' + re.escape(key) + r'\][^\n]*\n', text, re.M)
 if not start:
     sys.exit(3)
-if not re.search(r'\] - \d{4}-\d\d-\d\d$', start.group().rstrip()):
+dated = re.search(r'\] - (\d{4}-\d\d-\d\d)$', start.group().rstrip())
+if not dated:
     sys.exit(5)
 body = text[start.end():]
 nxt = re.search(r'^## ', body, re.M)
@@ -419,7 +488,9 @@ if not section:
     sys.exit(4)
 with open(out, 'w', encoding='utf-8', newline='\n') as f:
     f.write(section + '\n')
+sys.stdout.write(dated.group(1))
 PY
+)
 extract=$?
 set -e
 case "$extract" in
@@ -437,6 +508,10 @@ case "$extract" in
 esac
 ok "$changelog has an entry for [$key] ($(wc -l <"$notes" | tr -d ' ') lines)"
 
+# The changelog dates a release by the day of its tag in US Eastern time. The zone
+# is spelled out: Git Bash has no zone names, and takes an unknown one for UTC.
+today=$(TZ=EST5EDT,M3.2.0,M11.1.0 date +%Y-%m-%d)
+
 # ---------------------------------------------------------------------------
 # Confirm, then act.
 # ---------------------------------------------------------------------------
@@ -445,6 +520,9 @@ printf '\n  all preconditions passed\n\n'
 printf '  tag     %s\n' "$tag"
 printf '  commit  %s\n' "$(git log --format='%h %s' -1 "$commit")"
 printf '  module  %s\n\n' "$module"
+# Only a warning: a refusal near midnight would cost a pull request and a CI run.
+[ "$dated" = "$today" ] ||
+  printf '  warn  %s dates this release %s, but today is %s in US Eastern time\n\n' "$changelog" "$dated" "$today"
 
 if [ "${RELEASE_YES:-}" = "1" ]; then
   printf '  RELEASE_YES=1 set, skipping confirmation\n'
