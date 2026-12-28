@@ -72,7 +72,7 @@ elif command -v gitleaks >/dev/null 2>&1; then
   fi
 else
   say "gitleaks is not installed, so the range was NOT scanned for secrets."
-  say "  go install github.com/zricethezav/gitleaks/v8@latest"
+  say "  go install github.com/zricethezav/gitleaks/v8@v8.30.1"
   fail=1
 fi
 

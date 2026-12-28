@@ -689,22 +689,38 @@ jobs:
       - run: govulncheck ./...
         working-directory: secmem-lint
 
+  # gitleaks over every commit reachable from HEAD. For a pull request HEAD is
+  # the merge commit, so that is main's history plus all of the branch, however
+  # long; -m shows it what a merge commit itself brought in. Go verifies the
+  # download against the checksum database.
+  #
+  # A newer gitleaks can bring rules that flag old history, so a bump may need an
+  # allowlist entry. Bump it with the two scripts that name the same version
+  # (install-hooks.sh, check-commits.sh).
   secret-scan:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Named explicitly rather than left to auto-detection, so the scan
-          # cannot silently fall back to the default rules and start failing
-          # on redact's synthetic corpus again. See .gitleaks.toml.
-          GITLEAKS_CONFIG: ${{ github.workspace }}/.gitleaks.toml
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+      # gitleaks exits 0 with "no leaks found" when git itself fails, so an ERR
+      # line or a scan of no commits fails the step too. The config is named so
+      # the scan cannot fall back to the default rules. See .gitleaks.toml.
+      - name: scan every commit
+        shell: bash
+        run: |
+          test "$(git rev-parse --is-shallow-repository)" = false
+          "$(go env GOPATH)/bin/gitleaks" git --redact --no-banner --no-color \
+            --config .gitleaks.toml --log-opts="-m HEAD" . 2>&1 | tee "$RUNNER_TEMP/gitleaks.log"
+          if grep -qE ' ERR | 0 commits scanned' "$RUNNER_TEMP/gitleaks.log" ||
+            ! grep -q ' commits scanned' "$RUNNER_TEMP/gitleaks.log"; then
+            echo "::error::gitleaks did not scan the history; see its log above"
+            exit 1
+          fi
 
   # gorelease compares each module's exported API with its newest release and
   # posts the report to the job summary. A break against a stable v1 release

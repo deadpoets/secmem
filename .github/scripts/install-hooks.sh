@@ -128,7 +128,7 @@ echo "installed:"
 echo "  $hooks/pre-commit   — blocks agent-tooling and credential paths, secrets and unformatted Go in the staged changes"
 echo "  $hooks/commit-msg   — blocks AI attribution trailers"
 echo "  $hooks/pre-push     — re-checks every commit being pushed: paths, secrets, trailers, signatures, gofmt, and that the local go is CI's pinned toolchain"
-command -v gitleaks >/dev/null 2>&1 || echo "  NOTE: gitleaks is not installed; pre-push will refuse until it is (go install github.com/zricethezav/gitleaks/v8@latest)"
+command -v gitleaks >/dev/null 2>&1 || echo "  NOTE: gitleaks is not installed; pre-push will refuse until it is (go install github.com/zricethezav/gitleaks/v8@v8.30.1)"
 echo
 echo "All are bypassable with --no-verify, deliberately: a hook that cannot be"
 echo "overridden gets deleted the first time it is wrong. The point is to make"
