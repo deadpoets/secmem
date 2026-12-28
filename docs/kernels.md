@@ -37,7 +37,7 @@ isolated tier itself was exercised and not only the fallback to `mmap` and
 
 ## v1.0.0-rc.7 — verified kernels
 
-Run with `.github/scripts/kernel-gauntlet.sh` and go1.27.5 at `7d143cb`, before the
+Run with `.github/scripts/kernel-gauntlet.sh` and go1.27.5 at `031971b`, before the
 release was tagged. `secmem-crypto` was tested against the core of the same commit.
 
 | Date | Kernel | Arch | Environment | secretmem | Result |
@@ -47,7 +47,7 @@ release was tagged. `secmem-crypto` was tested against the core of the same comm
 
 Every stage passed on both machines, the key residue scan and the root stage
 included. The WSL2 row was made in two runs at the same commit. In the first, the
-`secmem-crypto` stages skipped three tests each, because an ordinary user there may
+`secmem-crypto` stages skipped two or three tests each, because an ordinary user there may
 lock 64 MiB. They were run again with that limit lifted, as CI does, together with
 the root stage.
 
