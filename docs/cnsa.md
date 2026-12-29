@@ -27,7 +27,8 @@ advice.
 ## What is on the list
 
 The suite is ML-DSA-87, ML-KEM-1024, SHA-384, SHA-512, AES-256, LMS and XMSS
-([TLS profile](#sources), section 3).
+([NSA advisory](#sources), table I). As a hash of its
+own, SHA-3 is allowed only inside hardware.
 
 | For | In CNSA 2.0 | In `secmem-crypto` |
 |---|---|---|
@@ -91,7 +92,21 @@ It does not see everything. It says nothing about:
 - a function that is passed as a value and not called;
 - calls to Go's own packages, such as `crypto/ed25519`, and TLS and SSH settings.
 
-It does not report `PKCS8PBKDF2SHA512`. No findings does not mean that a system meets
+Nothing refuses a key at run time either: secmem has no switch that allows only CNSA 2.0.
+A key file can hold any kind of key, so check what the parser returned:
+
+```go
+signer, err := secmemcrypto.ParsePrivateKey(data)
+if err != nil {
+    return err
+}
+key, ok := signer.(*secmemcrypto.MLDSASigner)
+if !ok || key.Parameters() != mldsa.MLDSA87() {
+    return errors.Join(errors.New("not an ML-DSA-87 key"), signer.Destroy())
+}
+```
+
+The linter does not report `PKCS8PBKDF2SHA512`. No findings does not mean that a system meets
 the NSA's requirements.
 
 ## Ed25519 and X25519 stay
@@ -152,6 +167,12 @@ has the list.
 
 Everything above was read in the original document, in December 2026.
 
+- NSA, [Immediate Actions to Push Toward Post-Quantum](https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF)
+  (PP-26-4956, version 1.0, December 2026). Its appendix lists the algorithms of CNSA
+  2.0 and 1.0.
+- NSA, [CNSA 2.0 and Quantum Computing FAQ](https://media.defense.gov/2022/Sep/07/2003071836/-1/-1/0/CSI_CNSA_2.0__FAQ_v2.2.PDF)
+  (PP-26-3194, version 2.2, October 2026). It has the dates and says what a national
+  security system has to do.
 - CNSA 2.0 profiles, written by NSA staff:
   [TLS](https://datatracker.ietf.org/doc/draft-becker-cnsa2-tls-profile/) (version 07),
   [SSH](https://datatracker.ietf.org/doc/draft-becker-cnsa2-ssh-profile/) (08),
@@ -162,6 +183,3 @@ Everything above was read in the original document, in December 2026.
 - [NIST IR 8547](https://doi.org/10.6028/NIST.IR.8547), the transition plan, and the
   NIST statement linked above.
 - [Go's FIPS 140-3 page](https://go.dev/doc/security/fips140), and the Go source.
-
-The NSA's own web pages could not be read for this page. Check them for dates and for
-what your system has to do.

@@ -197,38 +197,6 @@ func TestExternalExtraction_SecureBufferUnreadable(t *testing.T) {
 	control := extractionControl()
 	pageSize := os.Getpagesize()
 
-	// readRegion copies [start,end) out of the victim, tolerating holes
-	// (unpopulated or unreadable pages) by zero-filling them and skipping to the
-	// next page, so a marker sitting in a later page of a sparsely-populated heap
-	// arena is still seen — an all-or-nothing read would drop the whole arena the
-	// moment its first page is a hole. Returns the image and bytes actually read.
-	readRegion := func(start, end uint64) ([]byte, int) {
-		size := int(end - start)
-		img := make([]byte, size)
-		read := 0
-		for pos := 0; pos < size; {
-			want := 1 << 20
-			if size-pos < want {
-				want = size - pos
-			}
-			n, rerr := memf.ReadAt(img[pos:pos+want], int64(start)+int64(pos))
-			if n > 0 {
-				read += n
-				pos += n
-			}
-			if rerr != nil {
-				next := ((pos / pageSize) + 1) * pageSize // skip the faulting page
-				if next <= pos {
-					next = pos + pageSize
-				}
-				pos = next
-			} else if n == 0 {
-				break
-			}
-		}
-		return img, read
-	}
-
 	var (
 		controlHits, secretHits int
 		scanned                 int64
@@ -254,7 +222,14 @@ func TestExternalExtraction_SecureBufferUnreadable(t *testing.T) {
 		if err1 != nil || err2 != nil || end <= start || int(end-start) > (1<<30) {
 			continue
 		}
-		img, read := readRegion(start, end)
+		read := scanRegion(memf, start, end, func(img []byte, at uint64, seen int) {
+			secretHits += len(newMatches(img, secret, seen))
+			found := newMatches(img, control, seen)
+			controlHits += len(found)
+			if ctrlLen == 0 && len(found) > 0 {
+				ctrlAddr, ctrlLen = at+uint64(found[0]), len(control) //nolint:gosec // G115: an offset into a slice
+			}
+		})
 		if read == 0 {
 			// A writable-yet-entirely-unreadable mapping is the memfd_secret
 			// hallmark: ordinary writable memory reads fine, and kernel special
@@ -264,14 +239,7 @@ func TestExternalExtraction_SecureBufferUnreadable(t *testing.T) {
 			}
 			continue
 		}
-		scanned += int64(read)
-		controlHits += bytes.Count(img, control)
-		secretHits += bytes.Count(img, secret)
-		if ctrlLen == 0 {
-			if idx := bytes.Index(img, control); idx >= 0 {
-				ctrlAddr, ctrlLen = start+uint64(idx), len(control)
-			}
-		}
+		scanned += read
 	}
 
 	// Environmental guards: skip, or as root fail, when the host can't host the

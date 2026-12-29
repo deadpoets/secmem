@@ -249,19 +249,14 @@ func scanSealedVictim(t *testing.T, mode string) {
 	}
 	hits := map[string][]string{}
 	controlHits, ciphertextHits := 0, 0
-	readable := scanProcess(t, pid, func(img []byte, start uint64, mapping string) {
-		controlHits += bytes.Count(img, control)
-		ciphertextHits += bytes.Count(img, ciphertext)
+	readable := scanProcess(t, pid, func(img []byte, at uint64, seen int, mapping string) {
+		controlHits += len(newMatches(img, control, seen))
+		ciphertextHits += len(newMatches(img, ciphertext, seen))
 		for name, s := range secrets {
 			for i, half := range [][]byte{s[:len(s)/2], s[len(s)/2:]} {
-				for off := 0; ; off++ {
-					n := bytes.Index(img[off:], half)
-					if n < 0 {
-						break
-					}
-					off += n
+				for _, off := range newMatches(img, half, seen) {
 					hits[name] = append(hits[name], fmt.Sprintf("half %d at %#x in %s%s",
-						i+1, start+uint64(off), mapping, signalFrameNote(img, off-i*len(half)))) //nolint:gosec // G115: an offset into a slice
+						i+1, at+uint64(off), mapping, signalFrameNote(img, off-i*len(half)))) //nolint:gosec // G115: an offset into a slice
 				}
 			}
 		}
@@ -302,9 +297,10 @@ func signalFrameNote(img []byte, off int) string {
 }
 
 // scanProcess hands visit every mapping of pid that can be read through
-// /proc/<pid>/mem, PROT_NONE ones included, and returns how many bytes that
-// was. Reservations over 1 GiB (the race detector's) are skipped.
-func scanProcess(t *testing.T, pid int, visit func(img []byte, start uint64, mapping string)) (readable int64) {
+// /proc/<pid>/mem, PROT_NONE ones included, in the pieces that scanRegion makes,
+// and returns how many bytes that was. Reservations over 1 GiB (the race
+// detector's) are skipped.
+func scanProcess(t *testing.T, pid int, visit func(img []byte, at uint64, seen int, mapping string)) (readable int64) {
 	t.Helper()
 	mem, err := os.Open(fmt.Sprintf("/proc/%d/mem", pid))
 	if err != nil {
@@ -318,7 +314,6 @@ func scanProcess(t *testing.T, pid int, visit func(img []byte, start uint64, map
 	if err != nil {
 		t.Fatalf("read the victim's maps: %v", err)
 	}
-	page := os.Getpagesize()
 	for line := range strings.Lines(string(maps)) {
 		lo, hi, ok := strings.Cut(strings.Fields(line)[0], "-")
 		start, err1 := strconv.ParseUint(lo, 16, 64)
@@ -326,20 +321,9 @@ func scanProcess(t *testing.T, pid int, visit func(img []byte, start uint64, map
 		if !ok || err1 != nil || err2 != nil || end-start > 1<<30 {
 			continue
 		}
-		img := make([]byte, end-start)
-		read := 0
-		for pos := 0; pos < len(img); {
-			n, err := mem.ReadAt(img[pos:min(pos+1<<20, len(img))], int64(start)+int64(pos)) //nolint:gosec // G115: a user-space address below 1<<47
-			read += n
-			pos += n
-			if err != nil {
-				pos = (pos/page + 1) * page // a hole: go on from the next page
-			}
-		}
-		if read > 0 {
-			readable += int64(read)
-			visit(img, start, strings.Join(strings.Fields(line), " "))
-		}
+		readable += scanRegion(mem, start, end, func(img []byte, at uint64, seen int) {
+			visit(img, at, seen, strings.Join(strings.Fields(line), " "))
+		})
 	}
 	return readable
 }
